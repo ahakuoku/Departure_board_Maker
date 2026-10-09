@@ -16,4 +16,6 @@ public static class TileAnimationEngine
         if (position < 0) position += cycle;
         return position >= interval;
     }
+
+    public static bool IsDiscreteBlinkVisible(BoardTile tile, TimeSpan elapsed) => !IsAlternateFrame(tile, elapsed);
 }

@@ -82,6 +82,8 @@ var animationTile = new BoardTile { AnimationIntervalSeconds = 2, ScrollSpeed = 
 Assert(!TileAnimationEngine.IsAlternateFrame(animationTile, TimeSpan.FromSeconds(1.99)), "交互表示の第1表示");
 Assert(TileAnimationEngine.IsAlternateFrame(animationTile, TimeSpan.FromSeconds(2)), "交互表示の第2表示への切替");
 Assert(!TileAnimationEngine.IsAlternateFrame(animationTile, TimeSpan.FromSeconds(4)), "交互表示の第1表示への復帰");
+Assert(TileAnimationEngine.IsDiscreteBlinkVisible(animationTile, TimeSpan.FromSeconds(1.99)), "表示／非表示点滅の表示期間");
+Assert(!TileAnimationEngine.IsDiscreteBlinkVisible(animationTile, TimeSpan.FromSeconds(2)), "表示／非表示点滅の非表示期間");
 animationTile.AnimationIntervalSeconds = 0.01;
 animationTile.ScrollSpeed = 5000;
 Assert(TileAnimationEngine.GetIntervalSeconds(animationTile) == 0.2, "表示間隔の下限補正");
@@ -93,7 +95,7 @@ Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り {departures.Count}本�
 Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
 Console.WriteLine("OK: セル結合/解除、行列削除");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
-Console.WriteLine("OK: 横スクロール速度、点滅・交互表示間隔");
+Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");
 
 static void Assert(bool condition, string description)
 {

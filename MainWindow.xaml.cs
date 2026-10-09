@@ -43,14 +43,16 @@ public partial class MainWindow : Window
     [
         new(TileAnimationType.None, "なし"),
         new(TileAnimationType.Marquee, "横スクロール"),
-        new(TileAnimationType.Blink, "点滅"),
+        new(TileAnimationType.Blink, "点滅（フェード）"),
+        new(TileAnimationType.BlinkDiscrete, "点滅（表示／非表示）"),
         new(TileAnimationType.Alternate, "文字・画像の交互表示")
     ];
     private readonly Dictionary<string, BitmapImage> _imageCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<BoardTile, PreviewTileVisual> _previewTileVisuals = [];
     private OudiaDocument? _oudia;
     private string? _projectPath;
     private bool _isEditing = true;
-    private string? _lastPreviewSignature;
+    private string? _lastPreviewSceneId;
     private CellAddress? _selectionStart;
     private CellAddress? _selectionEnd;
 
@@ -74,12 +76,10 @@ public partial class MainWindow : Window
             if (!_isEditing)
             {
                 var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-                var signature = BuildPreviewSignature(activeScene);
-                if (signature != _lastPreviewSignature)
-                {
-                    _lastPreviewSignature = signature;
+                if (activeScene?.Id != _lastPreviewSceneId)
                     RenderCurrentScene();
-                }
+                else
+                    UpdatePreviewTileTexts(activeScene);
             }
         };
         _timer.Start();
@@ -116,6 +116,8 @@ public partial class MainWindow : Window
 
     private void Render(BoardScene? scene)
     {
+        _previewTileVisuals.Clear();
+        if (!_isEditing) _lastPreviewSceneId = scene?.Id;
         BoardGrid.Children.Clear();
         BoardGrid.RowDefinitions.Clear();
         BoardGrid.ColumnDefinitions.Clear();
@@ -174,7 +176,7 @@ public partial class MainWindow : Window
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
         var text = TileContentResolver.Resolve(tile, _project.Departures, _clock.Current.TimeOfDay);
-        var primary = CreateContentLayer(tile, text, tile.ImagePath);
+        var primary = CreateContentLayer(tile, text, tile.ImagePath, ensureTextBlock: !_isEditing);
         layers.Children.Add(primary.Root);
 
         if (!_isEditing)
@@ -182,10 +184,13 @@ public partial class MainWindow : Window
             switch (tile.AnimationType)
             {
                 case TileAnimationType.Marquee when primary.Text is not null:
-                    StartMarquee(border, primary.Text, TileAnimationEngine.GetScrollSpeed(tile));
+                    StartMarquee(border, primary.Root, primary.Text, TileAnimationEngine.GetScrollSpeed(tile));
                     break;
                 case TileAnimationType.Blink:
                     StartBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile));
+                    break;
+                case TileAnimationType.BlinkDiscrete:
+                    StartDiscreteBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile));
                     break;
                 case TileAnimationType.Alternate:
                     var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath);
@@ -196,20 +201,22 @@ public partial class MainWindow : Window
         }
 
         border.Child = layers;
+        if (!_isEditing && primary.Text is not null)
+            _previewTileVisuals[tile] = new PreviewTileVisual(border, primary.Root, primary.Text);
         return border;
     }
 
-    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath)
+    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath, bool ensureTextBlock = false)
     {
         var root = new Grid();
         if (CreateTileImage(imagePath) is { } image) root.Children.Add(image);
 
         TextBlock? textBlock = null;
-        if (!string.IsNullOrEmpty(text))
+        if (ensureTextBlock || !string.IsNullOrEmpty(text))
         {
             textBlock = new TextBlock
             {
-                Text = text,
+                Text = text ?? "",
                 Foreground = ToBrush(tile.TextColor, Brushes.Orange),
                 FontSize = Math.Max(6, tile.FontSize),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -248,30 +255,63 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void StartMarquee(Border viewport, TextBlock text, double pixelsPerSecond)
+    private static void StartMarquee(Border viewport, Grid root, TextBlock text, double pixelsPerSecond)
     {
         text.HorizontalAlignment = HorizontalAlignment.Left;
+        text.VerticalAlignment = VerticalAlignment.Top;
         text.TextAlignment = TextAlignment.Left;
         text.TextWrapping = TextWrapping.NoWrap;
         text.Margin = new Thickness(0);
-        var transform = new TranslateTransform();
-        text.RenderTransform = transform;
-        viewport.Loaded += (_, _) =>
+
+        Canvas canvas;
+        if (text.Parent is Canvas existingCanvas)
         {
-            text.Measure(new Size(double.PositiveInfinity, Math.Max(1, viewport.ActualHeight)));
-            var textWidth = text.DesiredSize.Width;
-            if (textWidth <= viewport.ActualWidth) return;
+            canvas = existingCanvas;
+        }
+        else
+        {
+            if (text.Parent is Panel parent) parent.Children.Remove(text);
+            canvas = new Canvas();
+            canvas.Children.Add(text);
+            root.Children.Add(canvas);
+        }
+
+        var transform = text.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        text.RenderTransform = transform;
+
+        void Configure()
+        {
+            transform.BeginAnimation(TranslateTransform.XProperty, null);
+            transform.X = 0;
+            text.Width = double.NaN;
+            text.Height = double.NaN;
+            text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var textWidth = Math.Ceiling(text.DesiredSize.Width) + 4;
+            var textHeight = Math.Ceiling(text.DesiredSize.Height) + 2;
             text.Width = textWidth;
-            var distance = viewport.ActualWidth + textWidth;
+            text.Height = textHeight;
+            Canvas.SetTop(text, Math.Max(0, (viewport.ActualHeight - textHeight) / 2));
+
+            if (textWidth <= viewport.ActualWidth)
+            {
+                Canvas.SetLeft(text, Math.Max(0, (viewport.ActualWidth - textWidth) / 2));
+                return;
+            }
+
+            Canvas.SetLeft(text, 0);
+            var distance = viewport.ActualWidth + textWidth + 4;
             var animation = new DoubleAnimation(
                 viewport.ActualWidth,
-                -textWidth,
+                -textWidth - 4,
                 TimeSpan.FromSeconds(distance / pixelsPerSecond))
             {
                 RepeatBehavior = RepeatBehavior.Forever
             };
             transform.BeginAnimation(TranslateTransform.XProperty, animation);
-        };
+        }
+
+        if (viewport.IsLoaded) Configure();
+        else viewport.Loaded += (_, _) => Configure();
     }
 
     private static void StartBlink(UIElement content, double intervalSeconds)
@@ -282,6 +322,36 @@ public partial class MainWindow : Window
             RepeatBehavior = RepeatBehavior.Forever
         };
         content.BeginAnimation(OpacityProperty, animation);
+    }
+
+    private static void StartDiscreteBlink(UIElement content, double intervalSeconds)
+    {
+        var cycle = TimeSpan.FromSeconds(intervalSeconds * 2);
+        var switchTime = TimeSpan.FromSeconds(intervalSeconds);
+        var animation = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = cycle,
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(switchTime)));
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(cycle)));
+        content.BeginAnimation(OpacityProperty, animation);
+    }
+
+    private void UpdatePreviewTileTexts(BoardScene? scene)
+    {
+        if (scene is null) return;
+        var now = _clock.Current.TimeOfDay;
+        foreach (var tile in scene.Tiles)
+        {
+            if (!_previewTileVisuals.TryGetValue(tile, out var visual)) continue;
+            var text = TileContentResolver.Resolve(tile, _project.Departures, now);
+            if (visual.Text.Text == text) continue;
+            visual.Text.Text = text;
+            if (tile.AnimationType == TileAnimationType.Marquee)
+                StartMarquee(visual.Viewport, visual.Root, visual.Text, TileAnimationEngine.GetScrollSpeed(tile));
+        }
     }
 
     private static void StartAlternating(UIElement primary, UIElement alternate, double intervalSeconds)
@@ -504,7 +574,7 @@ public partial class MainWindow : Window
     private void ToggleEditMode_Click(object sender, RoutedEventArgs e)
     {
         _isEditing = !_isEditing;
-        _lastPreviewSignature = null;
+        _lastPreviewSceneId = null;
         EditModeButton.Content = _isEditing ? "プレビューへ" : "編集へ戻る";
         CellEditorPanel.IsEnabled = _isEditing && _selectionStart is not null;
         RenderCurrentScene();
@@ -838,21 +908,10 @@ public partial class MainWindow : Window
         catch { return fallback; }
     }
 
-    private string BuildPreviewSignature(BoardScene? scene)
-    {
-        if (scene is null) return "<none>";
-        var now = _clock.Current.TimeOfDay;
-        var values = scene.Tiles
-            .OrderBy(tile => tile.Row)
-            .ThenBy(tile => tile.Column)
-            .ThenBy(tile => tile.Layer)
-            .Select(tile => TileContentResolver.Resolve(tile, _project.Departures, now));
-        return $"{scene.Id}\u001e{string.Join('\u001f', values)}";
-    }
-
     private readonly record struct CellAddress(int Row, int Column);
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
+    private sealed record PreviewTileVisual(Border Viewport, Grid Root, TextBlock Text);
     private sealed record BindingOption(TileContentSource Source, string Label);
     private sealed record TriggerOption(SceneTriggerType TriggerType, string Label);
     private sealed record SpeedOption(double Multiplier, string Label);

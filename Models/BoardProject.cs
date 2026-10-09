@@ -47,7 +47,8 @@ public enum TileAnimationType
     None,
     Marquee,
     Blink,
-    Alternate
+    Alternate,
+    BlinkDiscrete
 }
 
 public enum TileContentSource
