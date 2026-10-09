@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DepartureBoardSimulator.Models;
@@ -38,12 +39,18 @@ public partial class MainWindow : Window
     [
         new(0.5, "0.5倍"), new(1, "1倍"), new(5, "5倍"), new(10, "10倍"), new(60, "60倍")
     ];
+    private readonly List<AnimationOption> _animationOptions =
+    [
+        new(TileAnimationType.None, "なし"),
+        new(TileAnimationType.Marquee, "横スクロール"),
+        new(TileAnimationType.Blink, "点滅"),
+        new(TileAnimationType.Alternate, "文字・画像の交互表示")
+    ];
     private readonly Dictionary<string, BitmapImage> _imageCache = new(StringComparer.OrdinalIgnoreCase);
     private OudiaDocument? _oudia;
     private string? _projectPath;
     private bool _isEditing = true;
-    private long _lastPreviewSecond = long.MinValue;
-    private string? _lastPreviewSceneId;
+    private string? _lastPreviewSignature;
     private CellAddress? _selectionStart;
     private CellAddress? _selectionEnd;
 
@@ -52,6 +59,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         ContentSourceCombo.ItemsSource = _bindingOptions;
         ContentSourceCombo.SelectedIndex = 0;
+        AnimationTypeCombo.ItemsSource = _animationOptions;
+        AnimationTypeCombo.SelectedIndex = 0;
         RuleTriggerCombo.ItemsSource = _triggerOptions;
         RuleTriggerCombo.SelectedIndex = 0;
         SpeedCombo.ItemsSource = _speedOptions;
@@ -65,11 +74,10 @@ public partial class MainWindow : Window
             if (!_isEditing)
             {
                 var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-                var second = _clock.Current.Ticks / TimeSpan.TicksPerSecond;
-                if (second != _lastPreviewSecond || activeScene?.Id != _lastPreviewSceneId)
+                var signature = BuildPreviewSignature(activeScene);
+                if (signature != _lastPreviewSignature)
                 {
-                    _lastPreviewSecond = second;
-                    _lastPreviewSceneId = activeScene?.Id;
+                    _lastPreviewSignature = signature;
                     RenderCurrentScene();
                 }
             }
@@ -165,32 +173,41 @@ public partial class MainWindow : Window
         };
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
+        var text = TileContentResolver.Resolve(tile, _project.Departures, _clock.Current.TimeOfDay);
+        var primary = CreateContentLayer(tile, text, tile.ImagePath);
+        layers.Children.Add(primary.Root);
 
-        if (!string.IsNullOrWhiteSpace(tile.ImagePath) && File.Exists(tile.ImagePath))
+        if (!_isEditing)
         {
-            try
+            switch (tile.AnimationType)
             {
-                if (!_imageCache.TryGetValue(tile.ImagePath, out var bitmap))
-                {
-                    bitmap = new BitmapImage();
-                    bitmap.BeginInit();
-                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                    bitmap.UriSource = new Uri(tile.ImagePath, UriKind.Absolute);
-                    bitmap.EndInit();
-                    bitmap.Freeze();
-                    _imageCache[tile.ImagePath] = bitmap;
-                }
-                var image = new Image { Source = bitmap, Stretch = Stretch.Fill };
-                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
-                layers.Children.Add(image);
+                case TileAnimationType.Marquee when primary.Text is not null:
+                    StartMarquee(border, primary.Text, TileAnimationEngine.GetScrollSpeed(tile));
+                    break;
+                case TileAnimationType.Blink:
+                    StartBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile));
+                    break;
+                case TileAnimationType.Alternate:
+                    var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath);
+                    layers.Children.Add(alternate.Root);
+                    StartAlternating(primary.Root, alternate.Root, TileAnimationEngine.GetIntervalSeconds(tile));
+                    break;
             }
-            catch { /* 壊れた画像でも編集画面全体は表示する */ }
         }
 
-        var text = TileContentResolver.Resolve(tile, _project.Departures, _clock.Current.TimeOfDay);
+        border.Child = layers;
+        return border;
+    }
+
+    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath)
+    {
+        var root = new Grid();
+        if (CreateTileImage(imagePath) is { } image) root.Children.Add(image);
+
+        TextBlock? textBlock = null;
         if (!string.IsNullOrEmpty(text))
         {
-            layers.Children.Add(new TextBlock
+            textBlock = new TextBlock
             {
                 Text = text,
                 Foreground = ToBrush(tile.TextColor, Brushes.Orange),
@@ -200,10 +217,96 @@ public partial class MainWindow : Window
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(4)
-            });
+            };
+            root.Children.Add(textBlock);
         }
-        border.Child = layers;
-        return border;
+        return new ContentLayer(root, textBlock);
+    }
+
+    private Image? CreateTileImage(string? imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return null;
+        try
+        {
+            if (!_imageCache.TryGetValue(imagePath, out var bitmap))
+            {
+                bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.UriSource = new Uri(imagePath, UriKind.Absolute);
+                bitmap.EndInit();
+                bitmap.Freeze();
+                _imageCache[imagePath] = bitmap;
+            }
+            var image = new Image { Source = bitmap, Stretch = Stretch.Fill };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
+            return image;
+        }
+        catch
+        {
+            return null; // 壊れた画像でも編集画面全体は表示する
+        }
+    }
+
+    private static void StartMarquee(Border viewport, TextBlock text, double pixelsPerSecond)
+    {
+        text.HorizontalAlignment = HorizontalAlignment.Left;
+        text.TextAlignment = TextAlignment.Left;
+        text.TextWrapping = TextWrapping.NoWrap;
+        text.Margin = new Thickness(0);
+        var transform = new TranslateTransform();
+        text.RenderTransform = transform;
+        viewport.Loaded += (_, _) =>
+        {
+            text.Measure(new Size(double.PositiveInfinity, Math.Max(1, viewport.ActualHeight)));
+            var textWidth = text.DesiredSize.Width;
+            if (textWidth <= viewport.ActualWidth) return;
+            text.Width = textWidth;
+            var distance = viewport.ActualWidth + textWidth;
+            var animation = new DoubleAnimation(
+                viewport.ActualWidth,
+                -textWidth,
+                TimeSpan.FromSeconds(distance / pixelsPerSecond))
+            {
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            transform.BeginAnimation(TranslateTransform.XProperty, animation);
+        };
+    }
+
+    private static void StartBlink(UIElement content, double intervalSeconds)
+    {
+        var animation = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(intervalSeconds / 2))
+        {
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+        content.BeginAnimation(OpacityProperty, animation);
+    }
+
+    private static void StartAlternating(UIElement primary, UIElement alternate, double intervalSeconds)
+    {
+        var cycle = TimeSpan.FromSeconds(intervalSeconds * 2);
+        var switchTime = TimeSpan.FromSeconds(intervalSeconds);
+        var primaryAnimation = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = cycle,
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+        primaryAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        primaryAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(switchTime)));
+        primaryAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(cycle)));
+
+        var alternateAnimation = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = cycle,
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+        alternateAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        alternateAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(switchTime)));
+        alternateAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(cycle)));
+        primary.BeginAnimation(OpacityProperty, primaryAnimation);
+        alternate.BeginAnimation(OpacityProperty, alternateAnimation);
     }
 
     private void AddGridSplitters()
@@ -291,6 +394,11 @@ public partial class MainWindow : Window
         TextColorBox.Text = tile?.TextColor ?? "#FFFFA000";
         BackgroundColorBox.Text = tile?.BackgroundColor ?? "#FF000000";
         ImagePathBox.Text = tile?.ImagePath ?? "";
+        AnimationTypeCombo.SelectedItem = _animationOptions.First(option => option.AnimationType == (tile?.AnimationType ?? TileAnimationType.None));
+        AnimationIntervalBox.Text = (tile?.AnimationIntervalSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
+        ScrollSpeedBox.Text = (tile?.ScrollSpeed ?? 60).ToString("0.##", CultureInfo.InvariantCulture);
+        AlternateTextBox.Text = tile?.AlternateText ?? "";
+        AlternateImagePathBox.Text = tile?.AlternateImagePath ?? "";
     }
 
     private void ApplyCellProperties_Click(object sender, RoutedEventArgs e)
@@ -314,6 +422,13 @@ public partial class MainWindow : Window
         tile.TextColor = NormalizeColor(TextColorBox.Text, "#FFFFA000");
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
         tile.ImagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
+        tile.AnimationType = (AnimationTypeCombo.SelectedItem as AnimationOption)?.AnimationType ?? TileAnimationType.None;
+        tile.AnimationIntervalSeconds = double.TryParse(AnimationIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval) ? interval : 2;
+        tile.ScrollSpeed = double.TryParse(ScrollSpeedBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var scrollSpeed) ? scrollSpeed : 60;
+        tile.AnimationIntervalSeconds = TileAnimationEngine.GetIntervalSeconds(tile);
+        tile.ScrollSpeed = TileAnimationEngine.GetScrollSpeed(tile);
+        tile.AlternateText = AlternateTextBox.Text;
+        tile.AlternateImagePath = string.IsNullOrWhiteSpace(AlternateImagePathBox.Text) ? null : AlternateImagePathBox.Text;
         RenderCurrentScene();
     }
 
@@ -324,6 +439,14 @@ public partial class MainWindow : Window
     }
 
     private void ClearImage_Click(object sender, RoutedEventArgs e) => ImagePathBox.Text = "";
+
+    private void BrowseAlternateImage_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|すべてのファイル (*.*)|*.*" };
+        if (dialog.ShowDialog() == true) AlternateImagePathBox.Text = dialog.FileName;
+    }
+
+    private void ClearAlternateImage_Click(object sender, RoutedEventArgs e) => AlternateImagePathBox.Text = "";
 
     private void MergeCells_Click(object sender, RoutedEventArgs e)
     {
@@ -381,8 +504,7 @@ public partial class MainWindow : Window
     private void ToggleEditMode_Click(object sender, RoutedEventArgs e)
     {
         _isEditing = !_isEditing;
-        _lastPreviewSecond = long.MinValue;
-        _lastPreviewSceneId = null;
+        _lastPreviewSignature = null;
         EditModeButton.Content = _isEditing ? "プレビューへ" : "編集へ戻る";
         CellEditorPanel.IsEnabled = _isEditing && _selectionStart is not null;
         RenderCurrentScene();
@@ -716,9 +838,23 @@ public partial class MainWindow : Window
         catch { return fallback; }
     }
 
+    private string BuildPreviewSignature(BoardScene? scene)
+    {
+        if (scene is null) return "<none>";
+        var now = _clock.Current.TimeOfDay;
+        var values = scene.Tiles
+            .OrderBy(tile => tile.Row)
+            .ThenBy(tile => tile.Column)
+            .ThenBy(tile => tile.Layer)
+            .Select(tile => TileContentResolver.Resolve(tile, _project.Departures, now));
+        return $"{scene.Id}\u001e{string.Join('\u001f', values)}";
+    }
+
     private readonly record struct CellAddress(int Row, int Column);
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
+    private sealed record ContentLayer(Grid Root, TextBlock? Text);
     private sealed record BindingOption(TileContentSource Source, string Label);
     private sealed record TriggerOption(SceneTriggerType TriggerType, string Label);
     private sealed record SpeedOption(double Multiplier, string Label);
+    private sealed record AnimationOption(TileAnimationType AnimationType, string Label);
 }

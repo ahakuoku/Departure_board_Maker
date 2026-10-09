@@ -35,6 +35,19 @@ public sealed class BoardTile
     public double FontSize { get; set; } = 28;
     public string TextColor { get; set; } = "#FFFFA000";
     public string BackgroundColor { get; set; } = "#FF000000";
+    public TileAnimationType AnimationType { get; set; }
+    public double AnimationIntervalSeconds { get; set; } = 2;
+    public double ScrollSpeed { get; set; } = 60;
+    public string AlternateText { get; set; } = "";
+    public string? AlternateImagePath { get; set; }
+}
+
+public enum TileAnimationType
+{
+    None,
+    Marquee,
+    Blink,
+    Alternate
 }
 
 public enum TileContentSource
