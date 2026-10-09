@@ -60,6 +60,38 @@ Assert(clonedScene.Id != cloneSource.Id && clonedScene.Tiles[0] != cloneSource.T
 var restoredStyleProject = ProjectStore.Deserialize(ProjectStore.Serialize(styleProject));
 Assert(restoredStyleProject.TrainStyleRules.Count == 2, "表示スタイルの保存・復元");
 
+var phaseScene = new BoardScene { Name = "発車直前" };
+var phaseProject = new BoardProject
+{
+    DepartureRowAdvanceSeconds = 5,
+    Scenes = [phaseScene],
+    Departures =
+    [
+        new Departure { DepartureTime = new TimeSpan(10, 0, 0), DelayMinutes = 5, Type = "急行" },
+        new Departure { DepartureTime = new TimeSpan(10, 10, 0), Type = "普通" }
+    ],
+    DeparturePhaseRules =
+    [
+        new DeparturePhaseRule { Name = "案内", RelativeStartSeconds = -120, RelativeEndSeconds = -31, StatusText = "発車まで{minutes}分", TextColor = "#FFFFFF00", Priority = 10 },
+        new DeparturePhaseRule { Name = "直前", RelativeStartSeconds = -30, RelativeEndSeconds = 0, StatusText = "まもなく発車", AnimationType = TileAnimationType.BlinkDiscrete, UseSceneOverride = true, SceneId = phaseScene.Id, Priority = 20 },
+        new DeparturePhaseRule { Name = "発車済", RelativeStartSeconds = 1, RelativeEndSeconds = 5, StatusText = "発車しました", Priority = 30 }
+    ]
+};
+var delayedDeparture = phaseProject.Departures[0];
+Assert(DeparturePhaseEngine.GetEffectiveDepartureTime(delayedDeparture) == new TimeSpan(10, 5, 0), "遅延を反映した実発車時刻");
+Assert(DeparturePhaseEngine.GetStatusText(phaseProject, delayedDeparture, new TimeSpan(10, 3, 0)) == "発車まで2分", "発車案内フェーズ");
+Assert(DeparturePhaseEngine.GetStatusText(phaseProject, delayedDeparture, new TimeSpan(10, 4, 40)) == "まもなく発車", "発車直前フェーズ");
+Assert(DeparturePhaseEngine.GetSceneOverride(phaseProject, new TimeSpan(10, 4, 40)) == phaseScene, "フェーズによるシーン切替");
+Assert(DeparturePhaseEngine.GetStatusText(phaseProject, delayedDeparture, new TimeSpan(10, 5, 3)) == "発車しました", "発車済みフェーズ");
+Assert(SceneRuleEngine.IsMatch(new DisplayRule
+{
+    TriggerType = SceneTriggerType.RelativeToDeparture, RelativeStartSeconds = -60, RelativeEndSeconds = 0
+}, phaseProject.Departures, new TimeSpan(10, 4, 30)), "遅延を反映した発車基準シーンルール");
+Assert(TileContentResolver.GetUpcoming(phaseProject, new TimeSpan(10, 5, 3)).First() == delayedDeparture, "発車後の行保持");
+Assert(TileContentResolver.GetUpcoming(phaseProject, new TimeSpan(10, 5, 6)).First() == phaseProject.Departures[1], "保持終了後の行繰り上げ");
+var phaseStyle = TileStyleResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DeparturePhase }, phaseProject, new TimeSpan(10, 4, 40));
+Assert(phaseStyle.AnimationOverride == TileAnimationType.BlinkDiscrete, "フェーズによる表示演出");
+
 var editScene = new BoardScene
 {
     Tiles =
@@ -127,6 +159,7 @@ Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り {departures.Count}本�
 Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
 Console.WriteLine("OK: 駅名/現在時刻/遅延/案内セル");
 Console.WriteLine("OK: 種別・遅延スタイル、シーン複製、スタイル保存");
+Console.WriteLine("OK: 遅延反映、運行フェーズ、シーン切替、行保持・繰り上げ");
 Console.WriteLine("OK: セル結合/解除、行列削除");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");

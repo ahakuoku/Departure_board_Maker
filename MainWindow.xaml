@@ -178,6 +178,52 @@
           </Grid>
           <Button Click="ApplyDelay_Click" Padding="8,4">列車の運行状況を更新</Button>
 
+          <TextBlock Text="運行フェーズ" Foreground="White" FontWeight="Bold" Margin="0,18,0,4"/>
+          <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+            <TextBlock Text="発車後の行保持秒数" Foreground="White" VerticalAlignment="Center"/>
+            <TextBox x:Name="DepartureRowAdvanceSecondsBox" Text="5" Width="55" Margin="8,0,0,0"/>
+            <Button Click="ApplyRowAdvanceSeconds_Click" Padding="7,3" Margin="5,0,0,0">適用</Button>
+          </StackPanel>
+          <ListBox x:Name="PhaseRuleList" Height="105" DisplayMemberPath="Name" SelectionChanged="PhaseRuleList_SelectionChanged"/>
+          <StackPanel Orientation="Horizontal" Margin="0,5,0,8">
+            <Button Click="AddPhaseRule_Click" Padding="8,3">追加</Button>
+            <Button Click="DeletePhaseRule_Click" Padding="8,3" Margin="6,0,0,0">削除</Button>
+            <Button Click="AddDefaultPhases_Click" Padding="8,3" Margin="6,0,0,0">標準設定</Button>
+          </StackPanel>
+          <Border x:Name="PhaseRuleEditorPanel" BorderBrush="#555" BorderThickness="1" Padding="10">
+            <StackPanel>
+              <CheckBox x:Name="PhaseEnabledCheck" Content="このフェーズを有効にする" Foreground="White" IsChecked="True"/>
+              <TextBlock Text="フェーズ名" Foreground="White" Margin="0,6,0,0"/>
+              <TextBox x:Name="PhaseNameBox" Margin="0,3,0,5"/>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0"><TextBlock Text="開始秒" Foreground="White"/><TextBox x:Name="PhaseStartBox" Text="-30" Margin="0,3,0,5"/></StackPanel>
+                <StackPanel Grid.Column="2"><TextBlock Text="終了秒" Foreground="White"/><TextBox x:Name="PhaseEndBox" Text="0" Margin="0,3,0,5"/></StackPanel>
+              </Grid>
+              <TextBlock Text="表示文言（{minutes}・{seconds}が使用可能）" Foreground="White"/>
+              <TextBox x:Name="PhaseStatusTextBox" Margin="0,3,0,5"/>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0"><TextBlock Text="文字色（空欄=変更なし）" Foreground="White"/><TextBox x:Name="PhaseTextColorBox" Margin="0,3,0,5"/></StackPanel>
+                <StackPanel Grid.Column="2"><TextBlock Text="背景色（空欄=変更なし）" Foreground="White"/><TextBox x:Name="PhaseBackgroundColorBox" Margin="0,3,0,5"/></StackPanel>
+              </Grid>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0"><TextBlock Text="表示演出" Foreground="White"/><ComboBox x:Name="PhaseAnimationCombo" DisplayMemberPath="Label" Margin="0,3,0,5"/></StackPanel>
+                <StackPanel Grid.Column="2"><TextBlock Text="点滅間隔（秒）" Foreground="White"/><TextBox x:Name="PhaseAnimationIntervalBox" Text="1" Margin="0,3,0,5"/></StackPanel>
+              </Grid>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <CheckBox Grid.Column="0" x:Name="PhaseBoldCheck" Content="太字にする" Foreground="White"/>
+                <StackPanel Grid.Column="2"><TextBlock Text="優先度" Foreground="White"/><TextBox x:Name="PhasePriorityBox" Text="0" Margin="0,3,0,5"/></StackPanel>
+              </Grid>
+              <CheckBox x:Name="PhaseSceneOverrideCheck" Content="このフェーズ中はシーンを切り替える" Foreground="White"/>
+              <ComboBox x:Name="PhaseSceneCombo" DisplayMemberPath="Name" Margin="0,3,0,5"/>
+              <Button Click="ApplyPhaseRule_Click" Padding="8,5" Margin="0,5,0,0" FontWeight="Bold">フェーズを適用</Button>
+              <TextBlock Text="発車前は負数、発車後は正数で指定します。" Foreground="#AAA" Margin="0,6,0,0"/>
+            </StackPanel>
+          </Border>
+
           <TextBlock Text="列車表示スタイル" Foreground="White" FontWeight="Bold" Margin="0,18,0,4"/>
           <ListBox x:Name="StyleRuleList" Height="100" DisplayMemberPath="Name" SelectionChanged="StyleRuleList_SelectionChanged"/>
           <StackPanel Orientation="Horizontal" Margin="0,5,0,8">

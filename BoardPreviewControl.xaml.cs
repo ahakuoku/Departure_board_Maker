@@ -71,25 +71,29 @@ public partial class BoardPreviewControl : UserControl
         var layers = new Grid();
         var primary = CreateContentLayer(tile, TileContentResolver.Resolve(tile, _project!, currentTime), tile.ImagePath, style, true);
         layers.Children.Add(primary.Root);
-        switch (tile.AnimationType)
+        var animationType = style.AnimationOverride ?? tile.AnimationType;
+        var animationInterval = style.AnimationOverride is not null
+            ? style.AnimationIntervalSeconds
+            : TileAnimationEngine.GetIntervalSeconds(tile);
+        switch (animationType)
         {
             case TileAnimationType.Marquee when primary.Text is not null:
                 StartMarquee(border, primary.Root, primary.Text, TileAnimationEngine.GetScrollSpeed(tile));
                 break;
             case TileAnimationType.Blink:
-                StartBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile), false);
+                StartBlink(primary.Root, animationInterval, false);
                 break;
             case TileAnimationType.BlinkDiscrete:
-                StartBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile), true);
+                StartBlink(primary.Root, animationInterval, true);
                 break;
             case TileAnimationType.Alternate:
                 var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style, false);
                 layers.Children.Add(alternate.Root);
-                StartAlternating(primary.Root, alternate.Root, TileAnimationEngine.GetIntervalSeconds(tile));
+                StartAlternating(primary.Root, alternate.Root, animationInterval);
                 break;
         }
         border.Child = layers;
-        if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, primary.Root, primary.Text);
+        if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, primary.Root, primary.Text, animationType, animationInterval);
         return border;
     }
 
@@ -149,6 +153,13 @@ public partial class BoardPreviewControl : UserControl
             var textChanged = visual.Text.Text != value;
             if (textChanged) visual.Text.Text = value;
             var style = TileStyleResolver.Resolve(tile, _project, currentTime);
+            var animationType = style.AnimationOverride ?? tile.AnimationType;
+            var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
+            if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
+            {
+                Render(currentTime);
+                return;
+            }
             visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
             visual.Text.FontSize = style.FontSize;
             visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
@@ -260,5 +271,5 @@ public partial class BoardPreviewControl : UserControl
     }
 
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
-    private sealed record TileVisual(Border Viewport, Grid Root, TextBlock Text);
+    private sealed record TileVisual(Border Viewport, Grid Root, TextBlock Text, TileAnimationType AnimationType, double AnimationIntervalSeconds);
 }

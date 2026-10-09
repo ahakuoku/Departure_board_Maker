@@ -6,6 +6,7 @@ public static class SceneRuleEngine
 {
     public static BoardScene? GetActiveScene(BoardProject project, TimeSpan currentTime)
     {
+        if (DeparturePhaseEngine.GetSceneOverride(project, currentTime) is { } phaseScene) return phaseScene;
         var rule = project.Rules
             .Select((item, index) => (item, index))
             .Where(pair => pair.item.Enabled && IsMatch(pair.item, project.Departures, currentTime))
@@ -27,7 +28,7 @@ public static class SceneRuleEngine
     private static bool IsRelativeMatch(DisplayRule rule, IReadOnlyList<Departure> departures, TimeSpan currentTime)
     {
         if (departures.Count == 0) return false;
-        var deltas = departures.Select(item => SignedDeltaSeconds(currentTime, item.DepartureTime));
+        var deltas = departures.Select(item => SignedDeltaSeconds(currentTime, DeparturePhaseEngine.GetEffectiveDepartureTime(item)));
         IEnumerable<double> ordered = rule.RelativeEndSeconds <= 0
             ? deltas.Where(delta => delta <= 0).OrderByDescending(delta => delta)
             : rule.RelativeStartSeconds >= 0

@@ -32,7 +32,8 @@ public partial class MainWindow : Window
         new(TileContentSource.CurrentTime, "現在時刻"),
         new(TileContentSource.StationName, "駅名"),
         new(TileContentSource.DelayStatus, "運行状況"),
-        new(TileContentSource.Notice, "案内・運行情報")
+        new(TileContentSource.Notice, "案内・運行情報"),
+        new(TileContentSource.DeparturePhase, "運行フェーズ表示")
     ];
     private readonly List<TriggerOption> _triggerOptions =
     [
@@ -50,6 +51,12 @@ public partial class MainWindow : Window
         new(TileAnimationType.Blink, "点滅（フェード）"),
         new(TileAnimationType.BlinkDiscrete, "点滅（表示／非表示）"),
         new(TileAnimationType.Alternate, "文字・画像の交互表示")
+    ];
+    private readonly List<AnimationOption> _phaseAnimationOptions =
+    [
+        new(TileAnimationType.None, "なし"),
+        new(TileAnimationType.Blink, "点滅（フェード）"),
+        new(TileAnimationType.BlinkDiscrete, "点滅（表示／非表示）")
     ];
     private readonly Dictionary<string, BitmapImage> _imageCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<BoardTile, PreviewTileVisual> _previewTileVisuals = [];
@@ -77,6 +84,8 @@ public partial class MainWindow : Window
         ContentSourceCombo.SelectedIndex = 0;
         AnimationTypeCombo.ItemsSource = _animationOptions;
         AnimationTypeCombo.SelectedIndex = 0;
+        PhaseAnimationCombo.ItemsSource = _phaseAnimationOptions;
+        PhaseAnimationCombo.SelectedIndex = 0;
         RuleTriggerCombo.ItemsSource = _triggerOptions;
         RuleTriggerCombo.SelectedIndex = 0;
         SpeedCombo.ItemsSource = _speedOptions;
@@ -112,19 +121,26 @@ public partial class MainWindow : Window
         SceneList.ItemsSource = _project.Scenes;
         RuleSceneCombo.ItemsSource = null;
         RuleSceneCombo.ItemsSource = _project.Scenes;
+        PhaseSceneCombo.ItemsSource = null;
+        PhaseSceneCombo.ItemsSource = _project.Scenes;
         RuleList.ItemsSource = null;
         RuleList.ItemsSource = _project.Rules;
         StyleRuleList.ItemsSource = null;
         StyleRuleList.ItemsSource = _project.TrainStyleRules;
+        PhaseRuleList.ItemsSource = null;
+        PhaseRuleList.ItemsSource = _project.DeparturePhaseRules;
         SceneList.SelectedItem = selectedScene ?? _project.Scenes.FirstOrDefault();
         RuleList.SelectedItem = _project.Rules.FirstOrDefault();
         StyleRuleList.SelectedItem = _project.TrainStyleRules.FirstOrDefault();
+        PhaseRuleList.SelectedItem = _project.DeparturePhaseRules.FirstOrDefault();
+        DepartureRowAdvanceSecondsBox.Text = _project.DepartureRowAdvanceSeconds.ToString(CultureInfo.InvariantCulture);
         StationNameBox.Text = _project.StationName;
         NoticeTextBox.Text = _project.NoticeText;
         RenderCurrentScene();
         UpdateCellEditor();
         UpdateRuleEditor();
         UpdateStyleRuleEditor();
+        UpdatePhaseRuleEditor();
     }
 
     private BoardScene? CurrentScene => _isEditing
@@ -203,31 +219,35 @@ public partial class MainWindow : Window
         var text = TileContentResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
         var primary = CreateContentLayer(tile, text, tile.ImagePath, style, ensureTextBlock: !_isEditing);
         layers.Children.Add(primary.Root);
+        var animationType = style.AnimationOverride ?? tile.AnimationType;
+        var animationInterval = style.AnimationOverride is not null
+            ? style.AnimationIntervalSeconds
+            : TileAnimationEngine.GetIntervalSeconds(tile);
 
         if (!_isEditing)
         {
-            switch (tile.AnimationType)
+            switch (animationType)
             {
                 case TileAnimationType.Marquee when primary.Text is not null:
                     StartMarquee(border, primary.Root, primary.Text, TileAnimationEngine.GetScrollSpeed(tile));
                     break;
                 case TileAnimationType.Blink:
-                    StartBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile));
+                    StartBlink(primary.Root, animationInterval);
                     break;
                 case TileAnimationType.BlinkDiscrete:
-                    StartDiscreteBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile));
+                    StartDiscreteBlink(primary.Root, animationInterval);
                     break;
                 case TileAnimationType.Alternate:
                     var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
                     layers.Children.Add(alternate.Root);
-                    StartAlternating(primary.Root, alternate.Root, TileAnimationEngine.GetIntervalSeconds(tile));
+                    StartAlternating(primary.Root, alternate.Root, animationInterval);
                     break;
             }
         }
 
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)
-            _previewTileVisuals[tile] = new PreviewTileVisual(border, primary.Root, primary.Text);
+            _previewTileVisuals[tile] = new PreviewTileVisual(border, primary.Root, primary.Text, animationType, animationInterval);
         return border;
     }
 
@@ -376,6 +396,13 @@ public partial class MainWindow : Window
             var textChanged = visual.Text.Text != text;
             if (textChanged) visual.Text.Text = text;
             var style = TileStyleResolver.Resolve(tile, _project, now);
+            var animationType = style.AnimationOverride ?? tile.AnimationType;
+            var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
+            if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
+            {
+                RenderCurrentScene();
+                return;
+            }
             visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
             visual.Text.FontSize = style.FontSize;
             visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
@@ -868,6 +895,11 @@ public partial class MainWindow : Window
         var index = _project.Scenes.IndexOf(scene);
         _project.Scenes.Remove(scene);
         _project.Rules.RemoveAll(rule => rule.SceneId == scene.Id);
+        foreach (var phase in _project.DeparturePhaseRules.Where(phase => phase.SceneId == scene.Id))
+        {
+            phase.UseSceneOverride = false;
+            phase.SceneId = "";
+        }
         _selectionStart = _selectionEnd = null;
         RefreshAll(_project.Scenes[Math.Min(index, _project.Scenes.Count - 1)]);
     }
@@ -962,6 +994,100 @@ public partial class MainWindow : Window
         if (!SimulationTimeBox.IsKeyboardFocusWithin)
             SimulationTimeBox.Text = _clock.Current.ToString("HH:mm:ss");
         ClockToggleButton.Content = _clock.IsRunning ? "一時停止" : "再生";
+    }
+
+    private void PhaseRuleList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdatePhaseRuleEditor();
+
+    private void UpdatePhaseRuleEditor()
+    {
+        var rule = PhaseRuleList.SelectedItem as DeparturePhaseRule;
+        PhaseRuleEditorPanel.IsEnabled = rule is not null;
+        if (rule is null) return;
+        PhaseEnabledCheck.IsChecked = rule.Enabled;
+        PhaseNameBox.Text = rule.Name;
+        PhaseStartBox.Text = rule.RelativeStartSeconds.ToString(CultureInfo.InvariantCulture);
+        PhaseEndBox.Text = rule.RelativeEndSeconds.ToString(CultureInfo.InvariantCulture);
+        PhaseStatusTextBox.Text = rule.StatusText;
+        PhaseTextColorBox.Text = rule.TextColor;
+        PhaseBackgroundColorBox.Text = rule.BackgroundColor;
+        PhaseBoldCheck.IsChecked = rule.Bold;
+        PhaseAnimationCombo.SelectedItem = _phaseAnimationOptions.First(option => option.AnimationType == rule.AnimationType);
+        PhaseAnimationIntervalBox.Text = rule.AnimationIntervalSeconds.ToString("0.##", CultureInfo.InvariantCulture);
+        PhaseSceneOverrideCheck.IsChecked = rule.UseSceneOverride;
+        PhaseSceneCombo.SelectedItem = _project.Scenes.FirstOrDefault(scene => scene.Id == rule.SceneId);
+        PhasePriorityBox.Text = rule.Priority.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void ApplyRowAdvanceSeconds_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        _project.DepartureRowAdvanceSeconds = int.TryParse(DepartureRowAdvanceSecondsBox.Text, out var seconds)
+            ? Math.Clamp(seconds, 0, 600) : 5;
+        DepartureRowAdvanceSecondsBox.Text = _project.DepartureRowAdvanceSeconds.ToString(CultureInfo.InvariantCulture);
+        RefreshPhaseOutput();
+    }
+
+    private void AddPhaseRule_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        var rule = new DeparturePhaseRule { Name = $"運行フェーズ {_project.DeparturePhaseRules.Count + 1}" };
+        _project.DeparturePhaseRules.Add(rule);
+        PhaseRuleList.Items.Refresh();
+        PhaseRuleList.SelectedItem = rule;
+    }
+
+    private void DeletePhaseRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (PhaseRuleList.SelectedItem is not DeparturePhaseRule rule) return;
+        CaptureHistory();
+        _project.DeparturePhaseRules.Remove(rule);
+        PhaseRuleList.Items.Refresh();
+        PhaseRuleList.SelectedItem = _project.DeparturePhaseRules.FirstOrDefault();
+        UpdatePhaseRuleEditor();
+        RefreshPhaseOutput();
+    }
+
+    private void AddDefaultPhases_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        foreach (var phase in CreateDefaultPhaseRules())
+            if (_project.DeparturePhaseRules.All(item => item.Name != phase.Name))
+                _project.DeparturePhaseRules.Add(phase);
+        PhaseRuleList.Items.Refresh();
+        PhaseRuleList.SelectedItem = _project.DeparturePhaseRules.FirstOrDefault();
+        RefreshPhaseOutput();
+    }
+
+    private void ApplyPhaseRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (PhaseRuleList.SelectedItem is not DeparturePhaseRule rule) return;
+        CaptureHistory();
+        rule.Enabled = PhaseEnabledCheck.IsChecked == true;
+        rule.Name = string.IsNullOrWhiteSpace(PhaseNameBox.Text) ? "運行フェーズ" : PhaseNameBox.Text.Trim();
+        rule.RelativeStartSeconds = int.TryParse(PhaseStartBox.Text, out var start) ? start : -30;
+        rule.RelativeEndSeconds = int.TryParse(PhaseEndBox.Text, out var end) ? end : 0;
+        if (rule.RelativeStartSeconds > rule.RelativeEndSeconds)
+            (rule.RelativeStartSeconds, rule.RelativeEndSeconds) = (rule.RelativeEndSeconds, rule.RelativeStartSeconds);
+        rule.StatusText = PhaseStatusTextBox.Text;
+        rule.TextColor = NormalizeOptionalColor(PhaseTextColorBox.Text);
+        rule.BackgroundColor = NormalizeOptionalColor(PhaseBackgroundColorBox.Text);
+        rule.Bold = PhaseBoldCheck.IsChecked == true;
+        rule.AnimationType = (PhaseAnimationCombo.SelectedItem as AnimationOption)?.AnimationType ?? TileAnimationType.None;
+        rule.AnimationIntervalSeconds = double.TryParse(PhaseAnimationIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval)
+            ? Math.Clamp(interval, 0.2, 3600) : 1;
+        rule.UseSceneOverride = PhaseSceneOverrideCheck.IsChecked == true;
+        rule.SceneId = (PhaseSceneCombo.SelectedItem as BoardScene)?.Id ?? "";
+        rule.Priority = int.TryParse(PhasePriorityBox.Text, out var priority) ? priority : 0;
+        PhaseRuleList.Items.Refresh();
+        RefreshPhaseOutput();
+    }
+
+    private void RefreshPhaseOutput()
+    {
+        _lastPreviewSceneId = null;
+        RenderCurrentScene();
+        var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
     }
 
     private void StyleRuleList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateStyleRuleEditor();
@@ -1129,7 +1255,7 @@ public partial class MainWindow : Window
     {
         var offset = int.TryParse(DelayDepartureOffsetBox.Text, out var parsedOffset) ? Math.Max(0, parsedOffset) : 0;
         var minutes = int.TryParse(DelayMinutesBox.Text, out var parsedMinutes) ? Math.Clamp(parsedMinutes, 0, 999) : 0;
-        var departure = TileContentResolver.GetUpcoming(_project.Departures, _clock.Current.TimeOfDay).ElementAtOrDefault(offset);
+        var departure = TileContentResolver.GetUpcoming(_project, _clock.Current.TimeOfDay).ElementAtOrDefault(offset);
         if (departure is null)
         {
             MessageBox.Show("対象となる列車がありません。", "遅延設定", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -1165,6 +1291,8 @@ public partial class MainWindow : Window
 
     private void CreateDepartureBoardTemplate(BoardScene scene)
     {
+        if (_project.DeparturePhaseRules.Count == 0)
+            _project.DeparturePhaseRules.AddRange(CreateDefaultPhaseRules());
         while (_project.Rows < 6) { _project.Rows++; _project.RowHeights.Add(76); }
         while (_project.Columns < 5) { _project.Columns++; _project.ColumnWidths.Add(150); }
         var heights = new[] { 72d, 40d, 76d, 76d, 76d, 58d };
@@ -1198,7 +1326,7 @@ public partial class MainWindow : Window
             scene.Tiles.Add(new BoardTile { Row = row, Column = 3, ContentSource = TileContentSource.Platform, DepartureOffset = departureIndex, Suffix = "番線", FontSize = 22 });
             scene.Tiles.Add(new BoardTile
             {
-                Row = row, Column = 4, ContentSource = TileContentSource.DelayStatus, DepartureOffset = departureIndex,
+                Row = row, Column = 4, ContentSource = TileContentSource.DeparturePhase, DepartureOffset = departureIndex,
                 FontSize = 20, TextColor = "#FF70FF70"
             });
         }
@@ -1225,7 +1353,8 @@ public partial class MainWindow : Window
         {
             Scenes = [normal],
             Rules = [new() { Name = "通常表示", Start = new TimeOnly(0, 0), End = new TimeOnly(0, 0), SceneId = normal.Id }],
-            TrainStyleRules = CreateDefaultStyleRules()
+            TrainStyleRules = CreateDefaultStyleRules(),
+            DeparturePhaseRules = CreateDefaultPhaseRules()
         };
     }
 
@@ -1303,6 +1432,26 @@ public partial class MainWindow : Window
         new() { Name = "普通", TrainType = "普通", TextColor = "#FFFFFFFF", Priority = 10 }
     ];
 
+    private static List<DeparturePhaseRule> CreateDefaultPhaseRules() =>
+    [
+        new()
+        {
+            Name = "発車案内", RelativeStartSeconds = -120, RelativeEndSeconds = -31,
+            StatusText = "発車まで{minutes}分", TextColor = "#FFFFFF00", Priority = 10
+        },
+        new()
+        {
+            Name = "まもなく発車", RelativeStartSeconds = -30, RelativeEndSeconds = 0,
+            StatusText = "まもなく発車", TextColor = "#FFFF4040", Bold = true,
+            AnimationType = TileAnimationType.BlinkDiscrete, AnimationIntervalSeconds = 0.8, Priority = 20
+        },
+        new()
+        {
+            Name = "発車済み", RelativeStartSeconds = 0, RelativeEndSeconds = 5,
+            StatusText = "発車しました", TextColor = "#FFAAAAAA", Bold = true, Priority = 30
+        }
+    ];
+
     private void CaptureHistory()
     {
         _undoHistory.Push(new HistoryEntry(ProjectStore.Serialize(_project), (SceneList.SelectedItem as BoardScene)?.Id));
@@ -1359,7 +1508,7 @@ public partial class MainWindow : Window
     private readonly record struct CellAddress(int Row, int Column);
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
-    private sealed record PreviewTileVisual(Border Viewport, Grid Root, TextBlock Text);
+    private sealed record PreviewTileVisual(Border Viewport, Grid Root, TextBlock Text, TileAnimationType AnimationType, double AnimationIntervalSeconds);
     private sealed record BindingOption(TileContentSource Source, string Label);
     private sealed record TriggerOption(SceneTriggerType TriggerType, string Label);
     private sealed record SpeedOption(double Multiplier, string Label);

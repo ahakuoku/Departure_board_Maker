@@ -9,9 +9,29 @@ public sealed class BoardProject
     public List<BoardScene> Scenes { get; set; } = [];
     public List<DisplayRule> Rules { get; set; } = [];
     public List<TrainStyleRule> TrainStyleRules { get; set; } = [];
+    public List<DeparturePhaseRule> DeparturePhaseRules { get; set; } = [];
     public List<Departure> Departures { get; set; } = [];
+    public int DepartureRowAdvanceSeconds { get; set; } = 5;
     public string StationName { get; set; } = "駅名未設定";
     public string NoticeText { get; set; } = "お知らせは編集画面から設定できます。";
+}
+
+public sealed class DeparturePhaseRule
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "運行フェーズ";
+    public bool Enabled { get; set; } = true;
+    public int RelativeStartSeconds { get; set; } = -30;
+    public int RelativeEndSeconds { get; set; }
+    public string StatusText { get; set; } = "まもなく発車";
+    public string TextColor { get; set; } = "";
+    public string BackgroundColor { get; set; } = "";
+    public bool Bold { get; set; }
+    public TileAnimationType AnimationType { get; set; }
+    public double AnimationIntervalSeconds { get; set; } = 1;
+    public bool UseSceneOverride { get; set; }
+    public string SceneId { get; set; } = "";
+    public int Priority { get; set; }
 }
 
 public sealed class TrainStyleRule
@@ -81,7 +101,8 @@ public enum TileContentSource
     CurrentTime,
     StationName,
     DelayStatus,
-    Notice
+    Notice,
+    DeparturePhase
 }
 
 public sealed class DisplayRule
