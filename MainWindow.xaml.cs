@@ -28,7 +28,11 @@ public partial class MainWindow : Window
         new(TileContentSource.Platform, "番線"),
         new(TileContentSource.TrainNumber, "列車番号"),
         new(TileContentSource.TrainName, "列車名"),
-        new(TileContentSource.Summary, "発時刻・種別・行先")
+        new(TileContentSource.Summary, "発時刻・種別・行先"),
+        new(TileContentSource.CurrentTime, "現在時刻"),
+        new(TileContentSource.StationName, "駅名"),
+        new(TileContentSource.DelayStatus, "運行状況"),
+        new(TileContentSource.Notice, "案内・運行情報")
     ];
     private readonly List<TriggerOption> _triggerOptions =
     [
@@ -51,8 +55,15 @@ public partial class MainWindow : Window
     private readonly Dictionary<BoardTile, PreviewTileVisual> _previewTileVisuals = [];
     private OudiaDocument? _oudia;
     private string? _projectPath;
+    private DisplayWindow? _displayWindow;
     private bool _isEditing = true;
     private string? _lastPreviewSceneId;
+    private double _zoom = 1;
+    private Point? _pendingZoomAnchor;
+    private bool _isPanning;
+    private Point _panStart;
+    private double _panStartHorizontal;
+    private double _panStartVertical;
     private CellAddress? _selectionStart;
     private CellAddress? _selectionEnd;
 
@@ -68,19 +79,23 @@ public partial class MainWindow : Window
         SpeedCombo.ItemsSource = _speedOptions;
         SpeedCombo.DisplayMemberPath = nameof(SpeedOption.Label);
         SpeedCombo.SelectedItem = _speedOptions.First(option => option.Multiplier == 1);
+        var monitors = MonitorService.GetMonitors();
+        MonitorCombo.ItemsSource = monitors;
+        MonitorCombo.SelectedItem = monitors.FirstOrDefault(item => item.IsPrimary) ?? monitors.FirstOrDefault();
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _timer.Tick += (_, _) =>
         {
             _clock.Tick();
             UpdateClockDisplay();
+            var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
             if (!_isEditing)
             {
-                var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
                 if (activeScene?.Id != _lastPreviewSceneId)
                     RenderCurrentScene();
                 else
                     UpdatePreviewTileTexts(activeScene);
             }
+            _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
         };
         _timer.Start();
         RefreshAll();
@@ -98,6 +113,8 @@ public partial class MainWindow : Window
         RuleList.ItemsSource = _project.Rules;
         SceneList.SelectedItem = selectedScene ?? _project.Scenes.FirstOrDefault();
         RuleList.SelectedItem = _project.Rules.FirstOrDefault();
+        StationNameBox.Text = _project.StationName;
+        NoticeTextBox.Text = _project.NoticeText;
         RenderCurrentScene();
         UpdateCellEditor();
         UpdateRuleEditor();
@@ -175,7 +192,7 @@ public partial class MainWindow : Window
         };
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
-        var text = TileContentResolver.Resolve(tile, _project.Departures, _clock.Current.TimeOfDay);
+        var text = TileContentResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
         var primary = CreateContentLayer(tile, text, tile.ImagePath, ensureTextBlock: !_isEditing);
         layers.Children.Add(primary.Root);
 
@@ -346,7 +363,7 @@ public partial class MainWindow : Window
         foreach (var tile in scene.Tiles)
         {
             if (!_previewTileVisuals.TryGetValue(tile, out var visual)) continue;
-            var text = TileContentResolver.Resolve(tile, _project.Departures, now);
+            var text = TileContentResolver.Resolve(tile, _project, now);
             if (visual.Text.Text == text) continue;
             visual.Text.Text = text;
             if (tile.AnimationType == TileAnimationType.Marquee)
@@ -580,6 +597,109 @@ public partial class MainWindow : Window
         RenderCurrentScene();
     }
 
+    private void ToggleDisplayWindow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_displayWindow is not null)
+        {
+            _displayWindow.Close();
+            return;
+        }
+        if (MonitorCombo.SelectedItem is not MonitorDescriptor monitor)
+        {
+            MessageBox.Show("表示先の画面が見つかりません。", "全画面表示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var scene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+        var window = new DisplayWindow();
+        _displayWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_displayWindow, window)) _displayWindow = null;
+            DisplayWindowButton.Content = "全画面表示を開く";
+        };
+        window.UpdateDisplay(_project, scene, _clock.Current);
+        window.ShowOnMonitor(monitor);
+        DisplayWindowButton.Content = "全画面表示を閉じる";
+    }
+
+    private void ZoomSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsInitialized) return;
+        var anchor = _pendingZoomAnchor ?? new Point(BoardScrollViewer.ViewportWidth / 2, BoardScrollViewer.ViewportHeight / 2);
+        _pendingZoomAnchor = null;
+        ApplyZoom(e.NewValue / 100, anchor);
+    }
+
+    private void ApplyZoom(double newZoom, Point viewportAnchor)
+    {
+        newZoom = Math.Clamp(newZoom, 0.25, 4);
+        var logicalX = (BoardScrollViewer.HorizontalOffset + viewportAnchor.X) / _zoom;
+        var logicalY = (BoardScrollViewer.VerticalOffset + viewportAnchor.Y) / _zoom;
+        _zoom = newZoom;
+        BoardScaleTransform.ScaleX = newZoom;
+        BoardScaleTransform.ScaleY = newZoom;
+        ZoomText.Text = $"{newZoom * 100:0}%";
+        BoardGrid.UpdateLayout();
+        Dispatcher.BeginInvoke(() =>
+        {
+            BoardScrollViewer.ScrollToHorizontalOffset(logicalX * newZoom - viewportAnchor.X);
+            BoardScrollViewer.ScrollToVerticalOffset(logicalY * newZoom - viewportAnchor.Y);
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void BoardScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+        _pendingZoomAnchor = e.GetPosition(BoardScrollViewer);
+        var next = Math.Clamp(ZoomSlider.Value * (e.Delta > 0 ? 1.1 : 1 / 1.1), ZoomSlider.Minimum, ZoomSlider.Maximum);
+        ZoomSlider.Value = next;
+        e.Handled = true;
+    }
+
+    private void BoardScrollViewer_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        var shouldPan = e.ChangedButton == MouseButton.Middle ||
+                        (e.ChangedButton == MouseButton.Left && Keyboard.IsKeyDown(Key.Space));
+        if (!shouldPan) return;
+        _isPanning = true;
+        _panStart = e.GetPosition(BoardScrollViewer);
+        _panStartHorizontal = BoardScrollViewer.HorizontalOffset;
+        _panStartVertical = BoardScrollViewer.VerticalOffset;
+        BoardScrollViewer.Cursor = Cursors.ScrollAll;
+        BoardScrollViewer.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void BoardScrollViewer_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_isPanning) return;
+        var point = e.GetPosition(BoardScrollViewer);
+        BoardScrollViewer.ScrollToHorizontalOffset(_panStartHorizontal - (point.X - _panStart.X));
+        BoardScrollViewer.ScrollToVerticalOffset(_panStartVertical - (point.Y - _panStart.Y));
+        e.Handled = true;
+    }
+
+    private void BoardScrollViewer_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isPanning) return;
+        _isPanning = false;
+        BoardScrollViewer.ReleaseMouseCapture();
+        BoardScrollViewer.Cursor = Cursors.Arrow;
+        e.Handled = true;
+    }
+
+    private void FitBoard_Click(object sender, RoutedEventArgs e)
+    {
+        BoardGrid.UpdateLayout();
+        if (BoardGrid.ActualWidth <= 0 || BoardGrid.ActualHeight <= 0) return;
+        var horizontal = Math.Max(0.25, (BoardScrollViewer.ViewportWidth - 24) / (BoardGrid.ActualWidth + 48));
+        var vertical = Math.Max(0.25, (BoardScrollViewer.ViewportHeight - 24) / (BoardGrid.ActualHeight + 48));
+        var fit = Math.Clamp(Math.Min(horizontal, vertical), 0.25, 4);
+        _pendingZoomAnchor = new Point(BoardScrollViewer.ViewportWidth / 2, BoardScrollViewer.ViewportHeight / 2);
+        ZoomSlider.Value = fit * 100;
+        BoardScrollViewer.ScrollToHome();
+    }
+
     private void NewProject_Click(object sender, RoutedEventArgs e)
     {
         _project = CreateStarterProject();
@@ -643,6 +763,7 @@ public partial class MainWindow : Window
             StationCombo.SelectedIndex < 0 || DirectionCombo.SelectedItem is not string directionLabel) return;
         var direction = directionLabel == "上り" ? "Nobori" : "Kudari";
         _project.Departures = _oudia.GetDepartures(diagram, StationCombo.SelectedIndex, direction).ToList();
+        _project.StationName = StationCombo.SelectedItem as string ?? _project.StationName;
         var board = _project.Scenes.FirstOrDefault(scene => scene.IsDepartureBoard);
         if (board is null)
         {
@@ -660,6 +781,7 @@ public partial class MainWindow : Window
                 Priority = 1
             });
         ImportSummary.Text = $"{_oudia.RouteName} / {diagram} / {StationCombo.SelectedItem} / {directionLabel} / {_project.Departures.Count}本";
+        StationNameBox.Text = _project.StationName;
         _selectionStart = _selectionEnd = null;
         RefreshAll(board);
     }
@@ -725,6 +847,8 @@ public partial class MainWindow : Window
     {
         UpdateClockDisplay();
         if (!_isEditing) RenderCurrentScene();
+        var scene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+        _displayWindow?.UpdateDisplay(_project, scene, _clock.Current);
     }
 
     private void UpdateClockDisplay()
@@ -814,21 +938,95 @@ public partial class MainWindow : Window
         return false;
     }
 
+    private void ApplyBoardInfo_Click(object sender, RoutedEventArgs e)
+    {
+        _project.StationName = string.IsNullOrWhiteSpace(StationNameBox.Text) ? "駅名未設定" : StationNameBox.Text.Trim();
+        _project.NoticeText = NoticeTextBox.Text.Trim();
+        RenderCurrentScene();
+        var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+    }
+
+    private void ApplyDelay_Click(object sender, RoutedEventArgs e)
+    {
+        var offset = int.TryParse(DelayDepartureOffsetBox.Text, out var parsedOffset) ? Math.Max(0, parsedOffset) : 0;
+        var minutes = int.TryParse(DelayMinutesBox.Text, out var parsedMinutes) ? Math.Clamp(parsedMinutes, 0, 999) : 0;
+        var departure = TileContentResolver.GetUpcoming(_project.Departures, _clock.Current.TimeOfDay).ElementAtOrDefault(offset);
+        if (departure is null)
+        {
+            MessageBox.Show("対象となる列車がありません。", "遅延設定", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        departure.DelayMinutes = minutes;
+        DelayMinutesBox.Text = minutes.ToString(CultureInfo.InvariantCulture);
+        RenderCurrentScene();
+        var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+    }
+
+    private void CreateStandardTemplate_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _project.Scenes) item.IsDepartureBoard = false;
+        var scene = new BoardScene { Name = "標準発車標", IsDepartureBoard = true };
+        _project.Scenes.Add(scene);
+        CreateDepartureBoardTemplate(scene);
+        var priority = _project.Rules.Count == 0 ? 1 : _project.Rules.Max(rule => rule.Priority) + 1;
+        _project.Rules.Add(new DisplayRule
+        {
+            Name = "標準発車標",
+            Start = new TimeOnly(0, 0),
+            End = new TimeOnly(0, 0),
+            SceneId = scene.Id,
+            Priority = priority
+        });
+        _selectionStart = _selectionEnd = null;
+        RefreshAll(scene);
+    }
+
     private void CreateDepartureBoardTemplate(BoardScene scene)
     {
-        while (_project.Rows < 3) { _project.Rows++; _project.RowHeights.Add(96); }
-        while (_project.Columns < 4) { _project.Columns++; _project.ColumnWidths.Add(180); }
-        _project.ColumnWidths[0] = 105;
-        _project.ColumnWidths[1] = 135;
-        _project.ColumnWidths[2] = 300;
-        _project.ColumnWidths[3] = 110;
-        for (var row = 0; row < 3; row++)
+        while (_project.Rows < 6) { _project.Rows++; _project.RowHeights.Add(76); }
+        while (_project.Columns < 5) { _project.Columns++; _project.ColumnWidths.Add(150); }
+        var heights = new[] { 72d, 40d, 76d, 76d, 76d, 58d };
+        var widths = new[] { 105d, 140d, 300d, 100d, 155d };
+        for (var index = 0; index < heights.Length; index++) _project.RowHeights[index] = heights[index];
+        for (var index = 0; index < widths.Length; index++) _project.ColumnWidths[index] = widths[index];
+        scene.Tiles.Clear();
+        scene.Tiles.Add(new BoardTile
         {
-            scene.Tiles.Add(new BoardTile { Row = row, Column = 0, ContentSource = TileContentSource.DepartureTime, DepartureOffset = row });
-            scene.Tiles.Add(new BoardTile { Row = row, Column = 1, ContentSource = TileContentSource.TrainType, DepartureOffset = row, FontSize = 24 });
-            scene.Tiles.Add(new BoardTile { Row = row, Column = 2, ContentSource = TileContentSource.Destination, DepartureOffset = row });
-            scene.Tiles.Add(new BoardTile { Row = row, Column = 3, ContentSource = TileContentSource.Platform, DepartureOffset = row, Suffix = "番線", FontSize = 24 });
+            Row = 0, Column = 0, ColumnSpan = 4, ContentSource = TileContentSource.StationName,
+            Suffix = " 発車案内", FontSize = 34, TextColor = "#FFFFFFFF", BackgroundColor = "#FF102030"
+        });
+        scene.Tiles.Add(new BoardTile
+        {
+            Row = 0, Column = 4, ContentSource = TileContentSource.CurrentTime,
+            FontSize = 28, TextColor = "#FF70FF70", BackgroundColor = "#FF102030"
+        });
+        var headers = new[] { "時刻", "種別", "行先", "番線", "運行状況" };
+        for (var column = 0; column < headers.Length; column++)
+            scene.Tiles.Add(new BoardTile
+            {
+                Row = 1, Column = column, Text = headers[column], FontSize = 18,
+                TextColor = "#FFFFFFFF", BackgroundColor = "#FF303840"
+            });
+        for (var departureIndex = 0; departureIndex < 3; departureIndex++)
+        {
+            var row = departureIndex + 2;
+            scene.Tiles.Add(new BoardTile { Row = row, Column = 0, ContentSource = TileContentSource.DepartureTime, DepartureOffset = departureIndex, FontSize = 28 });
+            scene.Tiles.Add(new BoardTile { Row = row, Column = 1, ContentSource = TileContentSource.TrainType, DepartureOffset = departureIndex, FontSize = 23 });
+            scene.Tiles.Add(new BoardTile { Row = row, Column = 2, ContentSource = TileContentSource.Destination, DepartureOffset = departureIndex, FontSize = 28 });
+            scene.Tiles.Add(new BoardTile { Row = row, Column = 3, ContentSource = TileContentSource.Platform, DepartureOffset = departureIndex, Suffix = "番線", FontSize = 22 });
+            scene.Tiles.Add(new BoardTile
+            {
+                Row = row, Column = 4, ContentSource = TileContentSource.DelayStatus, DepartureOffset = departureIndex,
+                FontSize = 20, TextColor = "#FF70FF70"
+            });
         }
+        scene.Tiles.Add(new BoardTile
+        {
+            Row = 5, Column = 0, ColumnSpan = 5, ContentSource = TileContentSource.Notice,
+            FontSize = 22, TextColor = "#FFFFFF00", AnimationType = TileAnimationType.Marquee, ScrollSpeed = 55
+        });
     }
 
     private static BoardProject CreateStarterProject()
@@ -916,4 +1114,10 @@ public partial class MainWindow : Window
     private sealed record TriggerOption(SceneTriggerType TriggerType, string Label);
     private sealed record SpeedOption(double Multiplier, string Label);
     private sealed record AnimationOption(TileAnimationType AnimationType, string Label);
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _displayWindow?.Close();
+        base.OnClosed(e);
+    }
 }

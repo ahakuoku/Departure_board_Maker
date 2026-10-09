@@ -1,0 +1,257 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using DepartureBoardSimulator.Models;
+using DepartureBoardSimulator.Services;
+
+namespace DepartureBoardSimulator;
+
+public partial class BoardPreviewControl : UserControl
+{
+    private readonly Dictionary<string, BitmapImage> _imageCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<BoardTile, TileVisual> _tileVisuals = [];
+    private BoardProject? _project;
+    private BoardScene? _scene;
+    private int _layoutSignature;
+
+    public BoardPreviewControl() => InitializeComponent();
+
+    public void ShowBoard(BoardProject project, BoardScene? scene, TimeSpan currentTime)
+    {
+        var signature = GetLayoutSignature(project, scene);
+        if (!ReferenceEquals(_project, project) || !ReferenceEquals(_scene, scene) || signature != _layoutSignature)
+        {
+            _project = project;
+            _scene = scene;
+            _layoutSignature = signature;
+            Render(currentTime);
+            return;
+        }
+        UpdateTexts(currentTime);
+    }
+
+    private void Render(TimeSpan currentTime)
+    {
+        PreviewGrid.Children.Clear();
+        PreviewGrid.RowDefinitions.Clear();
+        PreviewGrid.ColumnDefinitions.Clear();
+        _tileVisuals.Clear();
+        if (_project is null || _scene is null) return;
+
+        PreviewGrid.Width = _project.ColumnWidths.Take(_project.Columns).Sum();
+        PreviewGrid.Height = _project.RowHeights.Take(_project.Rows).Sum();
+        for (var row = 0; row < _project.Rows; row++)
+            PreviewGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(_project.RowHeights.ElementAtOrDefault(row) is > 0 and var height ? height : 96) });
+        for (var column = 0; column < _project.Columns; column++)
+            PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths.ElementAtOrDefault(column) is > 0 and var width ? width : 180) });
+
+        foreach (var tile in _scene.Tiles.Where(tile => tile.Row >= 0 && tile.Row < _project.Rows && tile.Column >= 0 && tile.Column < _project.Columns).OrderBy(tile => tile.Layer))
+        {
+            var visual = CreateTile(tile, currentTime);
+            Grid.SetRow(visual, tile.Row);
+            Grid.SetColumn(visual, tile.Column);
+            Grid.SetRowSpan(visual, Math.Min(tile.RowSpan, _project.Rows - tile.Row));
+            Grid.SetColumnSpan(visual, Math.Min(tile.ColumnSpan, _project.Columns - tile.Column));
+            Panel.SetZIndex(visual, tile.Layer);
+            PreviewGrid.Children.Add(visual);
+        }
+    }
+
+    private Border CreateTile(BoardTile tile, TimeSpan currentTime)
+    {
+        var border = new Border
+        {
+            Background = ToBrush(tile.BackgroundColor, Brushes.Black),
+            ClipToBounds = true
+        };
+        var layers = new Grid();
+        var primary = CreateContentLayer(tile, TileContentResolver.Resolve(tile, _project!, currentTime), tile.ImagePath, true);
+        layers.Children.Add(primary.Root);
+        switch (tile.AnimationType)
+        {
+            case TileAnimationType.Marquee when primary.Text is not null:
+                StartMarquee(border, primary.Root, primary.Text, TileAnimationEngine.GetScrollSpeed(tile));
+                break;
+            case TileAnimationType.Blink:
+                StartBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile), false);
+                break;
+            case TileAnimationType.BlinkDiscrete:
+                StartBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile), true);
+                break;
+            case TileAnimationType.Alternate:
+                var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, false);
+                layers.Children.Add(alternate.Root);
+                StartAlternating(primary.Root, alternate.Root, TileAnimationEngine.GetIntervalSeconds(tile));
+                break;
+        }
+        border.Child = layers;
+        if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, primary.Root, primary.Text);
+        return border;
+    }
+
+    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath, bool ensureText)
+    {
+        var root = new Grid();
+        if (CreateImage(imagePath) is { } image) root.Children.Add(image);
+        TextBlock? block = null;
+        if (ensureText || !string.IsNullOrEmpty(text))
+        {
+            block = new TextBlock
+            {
+                Text = text ?? "",
+                Foreground = ToBrush(tile.TextColor, Brushes.Orange),
+                FontSize = Math.Max(6, tile.FontSize),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4)
+            };
+            root.Children.Add(block);
+        }
+        return new ContentLayer(root, block);
+    }
+
+    private Image? CreateImage(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        try
+        {
+            if (!_imageCache.TryGetValue(path, out var bitmap))
+            {
+                bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.UriSource = new Uri(path, UriKind.Absolute);
+                bitmap.EndInit();
+                bitmap.Freeze();
+                _imageCache[path] = bitmap;
+            }
+            var image = new Image { Source = bitmap, Stretch = Stretch.Fill };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
+            return image;
+        }
+        catch { return null; }
+    }
+
+    private void UpdateTexts(TimeSpan currentTime)
+    {
+        if (_project is null || _scene is null) return;
+        foreach (var tile in _scene.Tiles)
+        {
+            if (!_tileVisuals.TryGetValue(tile, out var visual)) continue;
+            var value = TileContentResolver.Resolve(tile, _project, currentTime);
+            if (visual.Text.Text == value) continue;
+            visual.Text.Text = value;
+            if (tile.AnimationType == TileAnimationType.Marquee)
+                StartMarquee(visual.Viewport, visual.Root, visual.Text, TileAnimationEngine.GetScrollSpeed(tile));
+        }
+    }
+
+    private static void StartMarquee(Border viewport, Grid root, TextBlock text, double speed)
+    {
+        text.HorizontalAlignment = HorizontalAlignment.Left;
+        text.VerticalAlignment = VerticalAlignment.Top;
+        text.TextAlignment = TextAlignment.Left;
+        text.TextWrapping = TextWrapping.NoWrap;
+        text.Margin = new Thickness(0);
+        Canvas canvas;
+        if (text.Parent is Canvas existing) canvas = existing;
+        else
+        {
+            if (text.Parent is Panel parent) parent.Children.Remove(text);
+            canvas = new Canvas();
+            canvas.Children.Add(text);
+            root.Children.Add(canvas);
+        }
+        var transform = text.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        text.RenderTransform = transform;
+        void Configure()
+        {
+            transform.BeginAnimation(TranslateTransform.XProperty, null);
+            transform.X = 0;
+            text.Width = double.NaN;
+            text.Height = double.NaN;
+            text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var width = Math.Ceiling(text.DesiredSize.Width) + 4;
+            var height = Math.Ceiling(text.DesiredSize.Height) + 2;
+            text.Width = width;
+            text.Height = height;
+            Canvas.SetTop(text, Math.Max(0, (viewport.ActualHeight - height) / 2));
+            if (width <= viewport.ActualWidth)
+            {
+                Canvas.SetLeft(text, Math.Max(0, (viewport.ActualWidth - width) / 2));
+                return;
+            }
+            Canvas.SetLeft(text, 0);
+            var distance = viewport.ActualWidth + width + 4;
+            transform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(viewport.ActualWidth, -width - 4,
+                TimeSpan.FromSeconds(distance / speed)) { RepeatBehavior = RepeatBehavior.Forever });
+        }
+        if (viewport.IsLoaded) Configure();
+        else viewport.Loaded += (_, _) => Configure();
+    }
+
+    private static void StartBlink(UIElement content, double interval, bool discrete)
+    {
+        if (!discrete)
+        {
+            content.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromSeconds(interval / 2))
+            { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+            return;
+        }
+        var cycle = TimeSpan.FromSeconds(interval * 2);
+        var animation = new DoubleAnimationUsingKeyFrames { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(interval))));
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(cycle)));
+        content.BeginAnimation(OpacityProperty, animation);
+    }
+
+    private static void StartAlternating(UIElement first, UIElement second, double interval)
+    {
+        var cycle = TimeSpan.FromSeconds(interval * 2);
+        var change = TimeSpan.FromSeconds(interval);
+        var firstAnimation = new DoubleAnimationUsingKeyFrames { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
+        firstAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        firstAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(change)));
+        firstAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(cycle)));
+        var secondAnimation = new DoubleAnimationUsingKeyFrames { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
+        secondAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        secondAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(change)));
+        secondAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(cycle)));
+        first.BeginAnimation(OpacityProperty, firstAnimation);
+        second.BeginAnimation(OpacityProperty, secondAnimation);
+    }
+
+    private static Brush ToBrush(string value, Brush fallback)
+    {
+        try { return (Brush)new BrushConverter().ConvertFromString(value)!; }
+        catch { return fallback; }
+    }
+
+    private static int GetLayoutSignature(BoardProject project, BoardScene? scene)
+    {
+        var hash = new HashCode();
+        hash.Add(scene?.Id);
+        hash.Add(project.Rows);
+        hash.Add(project.Columns);
+        foreach (var value in project.RowHeights) hash.Add(value);
+        foreach (var value in project.ColumnWidths) hash.Add(value);
+        foreach (var tile in scene?.Tiles ?? [])
+        {
+            hash.Add(tile.Row); hash.Add(tile.Column); hash.Add(tile.RowSpan); hash.Add(tile.ColumnSpan); hash.Add(tile.Layer);
+            hash.Add(tile.ImagePath); hash.Add(tile.Text); hash.Add(tile.ContentSource); hash.Add(tile.DepartureOffset);
+            hash.Add(tile.Prefix); hash.Add(tile.Suffix); hash.Add(tile.FontSize); hash.Add(tile.TextColor); hash.Add(tile.BackgroundColor);
+            hash.Add(tile.AnimationType); hash.Add(tile.AnimationIntervalSeconds); hash.Add(tile.ScrollSpeed);
+            hash.Add(tile.AlternateText); hash.Add(tile.AlternateImagePath);
+        }
+        return hash.ToHashCode();
+    }
+
+    private sealed record ContentLayer(Grid Root, TextBlock? Text);
+    private sealed record TileVisual(Border Viewport, Grid Root, TextBlock Text);
+}

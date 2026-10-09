@@ -28,6 +28,17 @@ Assert(TileContentResolver.Resolve(timeTile, departures, TimeSpan.Zero) == "00:3
 Assert(TileContentResolver.Resolve(destinationTile, departures, TimeSpan.Zero).StartsWith("行先 "), "前置文字付き行先セルの解決");
 Assert(TileContentResolver.Resolve(secondTrainTile, departures, TimeSpan.Zero) == "303", "2本目の列車番号セルの解決");
 
+var informationProject = new BoardProject
+{
+    StationName = "団扇町",
+    NoticeText = "本日もご利用ありがとうございます。",
+    Departures = [new Departure { DepartureTime = new TimeSpan(10, 0, 0), DelayMinutes = 7 }]
+};
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.StationName }, informationProject, new TimeSpan(9, 0, 0)) == "団扇町", "駅名セルの解決");
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.CurrentTime }, informationProject, new TimeSpan(9, 8, 7)) == "09:08:07", "現在時刻セルの解決");
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "約7分遅れ", "遅延セルの解決");
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.Notice }, informationProject, new TimeSpan(9, 0, 0)).StartsWith("本日も"), "案内セルの解決");
+
 var editScene = new BoardScene
 {
     Tiles =
@@ -93,6 +104,7 @@ Console.WriteLine($"OK: {large.RouteName} {large.Stations.Count}駅/{large.Diagr
 Console.WriteLine($"OK: {small.RouteName} {small.Stations.Count}駅/{small.Diagrams.Count}ダイヤ");
 Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り {departures.Count}本、初列車 {departures[0].TrainNumber} {departures[0].DepartureTime:hh\\:mm}");
 Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
+Console.WriteLine("OK: 駅名/現在時刻/遅延/案内セル");
 Console.WriteLine("OK: セル結合/解除、行列削除");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");

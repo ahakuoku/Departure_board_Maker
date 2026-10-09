@@ -5,9 +5,23 @@ namespace DepartureBoardSimulator.Services;
 public static class TileContentResolver
 {
     public static string Resolve(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime)
+        => ResolveCore(tile, departures, currentTime, "", "");
+
+    public static string Resolve(BoardTile tile, BoardProject project, TimeSpan currentTime)
+        => ResolveCore(tile, project.Departures, currentTime, project.StationName, project.NoticeText);
+
+    private static string ResolveCore(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime,
+        string stationName, string noticeText)
     {
-        if (tile.ContentSource == TileContentSource.StaticText)
-            return tile.Prefix + (tile.Text ?? "") + tile.Suffix;
+        var projectValue = tile.ContentSource switch
+        {
+            TileContentSource.StaticText => tile.Text ?? "",
+            TileContentSource.CurrentTime => currentTime.ToString(@"hh\:mm\:ss"),
+            TileContentSource.StationName => stationName,
+            TileContentSource.Notice => noticeText,
+            _ => null
+        };
+        if (projectValue is not null) return tile.Prefix + projectValue + tile.Suffix;
 
         var departure = GetUpcoming(departures, currentTime).ElementAtOrDefault(Math.Max(0, tile.DepartureOffset));
         if (departure is null) return "";
@@ -19,6 +33,7 @@ public static class TileContentResolver
             TileContentSource.Platform => departure.Platform,
             TileContentSource.TrainNumber => departure.TrainNumber,
             TileContentSource.TrainName => departure.TrainName,
+            TileContentSource.DelayStatus => departure.DelayMinutes > 0 ? $"約{departure.DelayMinutes}分遅れ" : "定刻",
             TileContentSource.Summary => $"{FormatClock(departure.DepartureTime)}  {departure.Type}  {departure.Destination}",
             _ => tile.Text ?? ""
         };

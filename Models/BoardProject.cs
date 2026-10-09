@@ -9,6 +9,8 @@ public sealed class BoardProject
     public List<BoardScene> Scenes { get; set; } = [];
     public List<DisplayRule> Rules { get; set; } = [];
     public List<Departure> Departures { get; set; } = [];
+    public string StationName { get; set; } = "駅名未設定";
+    public string NoticeText { get; set; } = "お知らせは編集画面から設定できます。";
 }
 
 public sealed class BoardScene
@@ -60,7 +62,11 @@ public enum TileContentSource
     Platform,
     TrainNumber,
     TrainName,
-    Summary
+    Summary,
+    CurrentTime,
+    StationName,
+    DelayStatus,
+    Notice
 }
 
 public sealed class DisplayRule
@@ -93,4 +99,5 @@ public sealed class Departure
     public string Destination { get; set; } = "";
     public string Platform { get; set; } = "";
     public string Type { get; set; } = "";
+    public int DelayMinutes { get; set; }
 }

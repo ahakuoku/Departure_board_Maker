@@ -30,6 +30,21 @@
       <TextBlock x:Name="ActiveSceneText" Margin="8,0" Foreground="#0068B7" FontWeight="Bold"/>
     </ToolBar>
 
+    <ToolBar DockPanel.Dock="Top">
+      <TextBlock Text="表示先" VerticalAlignment="Center" Margin="4,0"/>
+      <ComboBox x:Name="MonitorCombo" Width="190" DisplayMemberPath="Label"/>
+      <Button x:Name="DisplayWindowButton" Click="ToggleDisplayWindow_Click">全画面表示を開く</Button>
+      <Separator/>
+      <Button Click="CreateStandardTemplate_Click">標準発車標テンプレートを追加</Button>
+      <Separator/>
+      <TextBlock Text="編集倍率" VerticalAlignment="Center" Margin="4,0"/>
+      <Slider x:Name="ZoomSlider" Width="130" Minimum="25" Maximum="400" Value="100"
+              TickFrequency="25" IsSnapToTickEnabled="False" ValueChanged="ZoomSlider_ValueChanged"/>
+      <TextBlock x:Name="ZoomText" Text="100%" Width="48" VerticalAlignment="Center" TextAlignment="Center"/>
+      <Button Click="FitBoard_Click">全体表示</Button>
+      <TextBlock Text="Ctrl+ホイールで拡大縮小／中ボタンドラッグで移動" Foreground="#666" Margin="8,0" VerticalAlignment="Center"/>
+    </ToolBar>
+
     <Grid>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="330"/>
@@ -132,6 +147,23 @@
           <ComboBox x:Name="StationCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
           <ComboBox x:Name="DirectionCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
           <TextBlock x:Name="ImportSummary" Foreground="#CCCCCC" Margin="0,4" TextWrapping="Wrap"/>
+          <TextBlock Text="駅名" Foreground="White" Margin="0,8,0,0"/>
+          <TextBox x:Name="StationNameBox" Margin="0,3,0,5"/>
+          <TextBlock Text="案内・運行情報" Foreground="White"/>
+          <TextBox x:Name="NoticeTextBox" Margin="0,3,0,5" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="48"/>
+          <Button Click="ApplyBoardInfo_Click" Padding="8,4">駅名・案内を更新</Button>
+          <Grid Margin="0,8,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+              <TextBlock Text="遅延設定対象（0=次発）" Foreground="White"/>
+              <TextBox x:Name="DelayDepartureOffsetBox" Text="0" Margin="0,3,0,5"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock Text="遅延分（0=定刻）" Foreground="White"/>
+              <TextBox x:Name="DelayMinutesBox" Text="0" Margin="0,3,0,5"/>
+            </StackPanel>
+          </Grid>
+          <Button Click="ApplyDelay_Click" Padding="8,4">列車の運行状況を更新</Button>
 
           <TextBlock Text="表示ルール" Foreground="White" FontWeight="Bold" Margin="0,18,0,4"/>
           <ListBox x:Name="RuleList" Height="100" DisplayMemberPath="Name" SelectionChanged="RuleList_SelectionChanged"/>
@@ -189,8 +221,16 @@
       </ScrollViewer>
 
       <Border Grid.Column="1" Margin="12,12,0,0" Background="Black" BorderBrush="#555" BorderThickness="1">
-        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-          <Grid x:Name="BoardGrid" Margin="24" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+        <ScrollViewer x:Name="BoardScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                      PreviewMouseWheel="BoardScrollViewer_PreviewMouseWheel"
+                      PreviewMouseDown="BoardScrollViewer_PreviewMouseDown"
+                      PreviewMouseMove="BoardScrollViewer_PreviewMouseMove"
+                      PreviewMouseUp="BoardScrollViewer_PreviewMouseUp">
+          <Grid x:Name="BoardGrid" Margin="24" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <Grid.LayoutTransform>
+              <ScaleTransform x:Name="BoardScaleTransform" ScaleX="1" ScaleY="1"/>
+            </Grid.LayoutTransform>
+          </Grid>
         </ScrollViewer>
       </Border>
     </Grid>
