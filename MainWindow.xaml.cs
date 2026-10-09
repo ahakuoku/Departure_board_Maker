@@ -56,6 +56,9 @@ public partial class MainWindow : Window
     private OudiaDocument? _oudia;
     private string? _projectPath;
     private DisplayWindow? _displayWindow;
+    private TimelineWindow? _timelineWindow;
+    private readonly Stack<HistoryEntry> _undoHistory = [];
+    private readonly Stack<HistoryEntry> _redoHistory = [];
     private bool _isEditing = true;
     private string? _lastPreviewSceneId;
     private double _zoom = 1;
@@ -111,13 +114,17 @@ public partial class MainWindow : Window
         RuleSceneCombo.ItemsSource = _project.Scenes;
         RuleList.ItemsSource = null;
         RuleList.ItemsSource = _project.Rules;
+        StyleRuleList.ItemsSource = null;
+        StyleRuleList.ItemsSource = _project.TrainStyleRules;
         SceneList.SelectedItem = selectedScene ?? _project.Scenes.FirstOrDefault();
         RuleList.SelectedItem = _project.Rules.FirstOrDefault();
+        StyleRuleList.SelectedItem = _project.TrainStyleRules.FirstOrDefault();
         StationNameBox.Text = _project.StationName;
         NoticeTextBox.Text = _project.NoticeText;
         RenderCurrentScene();
         UpdateCellEditor();
         UpdateRuleEditor();
+        UpdateStyleRuleEditor();
     }
 
     private BoardScene? CurrentScene => _isEditing
@@ -182,10 +189,11 @@ public partial class MainWindow : Window
     private Border CreateTileVisual(BoardTile tile)
     {
         var selected = SelectedBounds is { } bounds && Intersects(tile, bounds);
+        var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
         var border = new Border
         {
             Tag = new CellAddress(tile.Row, tile.Column),
-            Background = ToBrush(tile.BackgroundColor, Brushes.Black),
+            Background = ToBrush(style.BackgroundColor, Brushes.Black),
             BorderBrush = selected ? Brushes.DeepSkyBlue : (_isEditing ? Brushes.DimGray : Brushes.Black),
             BorderThickness = new Thickness(selected ? 3 : 1),
             ClipToBounds = true
@@ -193,7 +201,7 @@ public partial class MainWindow : Window
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
         var text = TileContentResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
-        var primary = CreateContentLayer(tile, text, tile.ImagePath, ensureTextBlock: !_isEditing);
+        var primary = CreateContentLayer(tile, text, tile.ImagePath, style, ensureTextBlock: !_isEditing);
         layers.Children.Add(primary.Root);
 
         if (!_isEditing)
@@ -210,7 +218,7 @@ public partial class MainWindow : Window
                     StartDiscreteBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile));
                     break;
                 case TileAnimationType.Alternate:
-                    var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath);
+                    var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
                     layers.Children.Add(alternate.Root);
                     StartAlternating(primary.Root, alternate.Root, TileAnimationEngine.GetIntervalSeconds(tile));
                     break;
@@ -223,7 +231,7 @@ public partial class MainWindow : Window
         return border;
     }
 
-    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath, bool ensureTextBlock = false)
+    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style, bool ensureTextBlock = false)
     {
         var root = new Grid();
         if (CreateTileImage(imagePath) is { } image) root.Children.Add(image);
@@ -234,8 +242,9 @@ public partial class MainWindow : Window
             textBlock = new TextBlock
             {
                 Text = text ?? "",
-                Foreground = ToBrush(tile.TextColor, Brushes.Orange),
-                FontSize = Math.Max(6, tile.FontSize),
+                Foreground = ToBrush(style.TextColor, Brushes.Orange),
+                FontSize = style.FontSize,
+                FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
@@ -364,9 +373,14 @@ public partial class MainWindow : Window
         {
             if (!_previewTileVisuals.TryGetValue(tile, out var visual)) continue;
             var text = TileContentResolver.Resolve(tile, _project, now);
-            if (visual.Text.Text == text) continue;
-            visual.Text.Text = text;
-            if (tile.AnimationType == TileAnimationType.Marquee)
+            var textChanged = visual.Text.Text != text;
+            if (textChanged) visual.Text.Text = text;
+            var style = TileStyleResolver.Resolve(tile, _project, now);
+            visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
+            visual.Text.FontSize = style.FontSize;
+            visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
+            visual.Viewport.Background = ToBrush(style.BackgroundColor, Brushes.Black);
+            if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, TileAnimationEngine.GetScrollSpeed(tile));
         }
     }
@@ -411,6 +425,7 @@ public partial class MainWindow : Window
                 ShowsPreview = false,
                 Tag = "Column"
             };
+            splitter.DragStarted += GridSplitter_DragStarted;
             splitter.DragCompleted += GridSplitter_DragCompleted;
             Grid.SetColumn(splitter, column);
             Grid.SetRowSpan(splitter, _project.Rows);
@@ -430,6 +445,7 @@ public partial class MainWindow : Window
                 ShowsPreview = false,
                 Tag = "Row"
             };
+            splitter.DragStarted += GridSplitter_DragStarted;
             splitter.DragCompleted += GridSplitter_DragCompleted;
             Grid.SetRow(splitter, row);
             Grid.SetColumnSpan(splitter, _project.Columns);
@@ -445,6 +461,8 @@ public partial class MainWindow : Window
         for (var column = 0; column < _project.Columns; column++)
             _project.ColumnWidths[column] = Math.Max(32, BoardGrid.ColumnDefinitions[column].ActualWidth);
     }
+
+    private void GridSplitter_DragStarted(object sender, DragStartedEventArgs e) => CaptureHistory();
 
     private void Cell_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -492,6 +510,7 @@ public partial class MainWindow : Window
     {
         var scene = CurrentScene;
         if (scene is null || SelectedBounds is not { } bounds) return;
+        CaptureHistory();
         var address = new CellAddress(bounds.Row1, bounds.Column1);
         var tile = FindTileContaining(scene, address);
         if (tile is null)
@@ -539,6 +558,7 @@ public partial class MainWindow : Window
     {
         var scene = CurrentScene;
         if (scene is null || SelectedBounds is not { } bounds) return;
+        CaptureHistory();
         var anchor = BoardLayoutService.Merge(scene, bounds.Row1, bounds.Column1, bounds.Row2, bounds.Column2, out var error);
         if (anchor is null)
         {
@@ -556,6 +576,7 @@ public partial class MainWindow : Window
         if (CurrentScene is not { } scene || _selectionStart is null) return;
         var tile = FindTileContaining(scene, _selectionStart.Value);
         if (tile is null) return;
+        CaptureHistory();
         BoardLayoutService.Unmerge(scene, _selectionStart.Value.Row, _selectionStart.Value.Column);
         _selectionStart = _selectionEnd = new CellAddress(tile.Row, tile.Column);
         UpdateCellEditor();
@@ -564,6 +585,7 @@ public partial class MainWindow : Window
 
     private void AddRow_Click(object sender, RoutedEventArgs e)
     {
+        CaptureHistory();
         _project.Rows++;
         _project.RowHeights.Add(96);
         RenderCurrentScene();
@@ -571,12 +593,14 @@ public partial class MainWindow : Window
 
     private void RemoveRow_Click(object sender, RoutedEventArgs e)
     {
+        CaptureHistory();
         BoardLayoutService.RemoveLastRow(_project);
         ClearSelectionAndRender();
     }
 
     private void AddColumn_Click(object sender, RoutedEventArgs e)
     {
+        CaptureHistory();
         _project.Columns++;
         _project.ColumnWidths.Add(180);
         RenderCurrentScene();
@@ -584,6 +608,7 @@ public partial class MainWindow : Window
 
     private void RemoveColumn_Click(object sender, RoutedEventArgs e)
     {
+        CaptureHistory();
         BoardLayoutService.RemoveLastColumn(_project);
         ClearSelectionAndRender();
     }
@@ -620,6 +645,23 @@ public partial class MainWindow : Window
         window.UpdateDisplay(_project, scene, _clock.Current);
         window.ShowOnMonitor(monitor);
         DisplayWindowButton.Content = "全画面表示を閉じる";
+    }
+
+    private void OpenTimeline_Click(object sender, RoutedEventArgs e)
+    {
+        if (_timelineWindow is not null)
+        {
+            _timelineWindow.Activate();
+            return;
+        }
+        var window = new TimelineWindow(_project, CaptureHistory, () =>
+        {
+            var selectedId = (SceneList.SelectedItem as BoardScene)?.Id;
+            RefreshAll(_project.Scenes.FirstOrDefault(scene => scene.Id == selectedId));
+        }) { Owner = this };
+        _timelineWindow = window;
+        window.Closed += (_, _) => { if (ReferenceEquals(_timelineWindow, window)) _timelineWindow = null; };
+        window.Show();
     }
 
     private void ZoomSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -703,6 +745,9 @@ public partial class MainWindow : Window
     private void NewProject_Click(object sender, RoutedEventArgs e)
     {
         _project = CreateStarterProject();
+        _undoHistory.Clear();
+        _redoHistory.Clear();
+        UpdateHistoryButtons();
         _projectPath = null;
         _oudia = null;
         ClearOudiaControls();
@@ -717,6 +762,9 @@ public partial class MainWindow : Window
         try
         {
             _project = await ProjectStore.LoadAsync(dialog.FileName);
+            _undoHistory.Clear();
+            _redoHistory.Clear();
+            UpdateHistoryButtons();
             _projectPath = dialog.FileName;
             _selectionStart = _selectionEnd = null;
             RefreshAll();
@@ -744,6 +792,7 @@ public partial class MainWindow : Window
         try
         {
             _oudia = await new OudiaSecondV2Importer().ImportAsync(dialog.FileName);
+            StyleTrainTypeBox.ItemsSource = _oudia.TrainTypes;
             DiagramCombo.ItemsSource = _oudia.Diagrams.Select(item => item.Name).ToList();
             StationCombo.ItemsSource = _oudia.Stations.Select(item => item.Name).ToList();
             DirectionCombo.ItemsSource = new[] { "下り", "上り" };
@@ -788,14 +837,70 @@ public partial class MainWindow : Window
 
     private void AddScene_Click(object sender, RoutedEventArgs e)
     {
+        CaptureHistory();
         var scene = new BoardScene { Name = $"シーン {_project.Scenes.Count + 1}" };
         _project.Scenes.Add(scene);
         _selectionStart = _selectionEnd = null;
         RefreshAll(scene);
     }
 
+    private void DuplicateScene_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene source) return;
+        CaptureHistory();
+        var clone = ProjectStore.CloneScene(source);
+        clone.IsDepartureBoard = false;
+        var index = _project.Scenes.IndexOf(source);
+        _project.Scenes.Insert(index + 1, clone);
+        _selectionStart = _selectionEnd = null;
+        RefreshAll(clone);
+    }
+
+    private void DeleteScene_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene) return;
+        if (_project.Scenes.Count <= 1)
+        {
+            MessageBox.Show("最後のシーンは削除できません。", "シーン削除", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        CaptureHistory();
+        var index = _project.Scenes.IndexOf(scene);
+        _project.Scenes.Remove(scene);
+        _project.Rules.RemoveAll(rule => rule.SceneId == scene.Id);
+        _selectionStart = _selectionEnd = null;
+        RefreshAll(_project.Scenes[Math.Min(index, _project.Scenes.Count - 1)]);
+    }
+
+    private void MoveSceneUp_Click(object sender, RoutedEventArgs e) => MoveSelectedScene(-1);
+
+    private void MoveSceneDown_Click(object sender, RoutedEventArgs e) => MoveSelectedScene(1);
+
+    private void MoveSelectedScene(int direction)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene) return;
+        var index = _project.Scenes.IndexOf(scene);
+        var target = index + direction;
+        if (target < 0 || target >= _project.Scenes.Count) return;
+        CaptureHistory();
+        _project.Scenes.RemoveAt(index);
+        _project.Scenes.Insert(target, scene);
+        RefreshAll(scene);
+    }
+
+    private void RenameScene_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene || string.IsNullOrWhiteSpace(SceneNameBox.Text)) return;
+        CaptureHistory();
+        scene.Name = SceneNameBox.Text.Trim();
+        SceneList.Items.Refresh();
+        RuleSceneCombo.Items.Refresh();
+        RenderCurrentScene();
+    }
+
     private void SceneList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        SceneNameBox.Text = (SceneList.SelectedItem as BoardScene)?.Name ?? "";
         _selectionStart = _selectionEnd = null;
         UpdateCellEditor();
         RenderCurrentScene();
@@ -859,6 +964,75 @@ public partial class MainWindow : Window
         ClockToggleButton.Content = _clock.IsRunning ? "一時停止" : "再生";
     }
 
+    private void StyleRuleList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateStyleRuleEditor();
+
+    private void UpdateStyleRuleEditor()
+    {
+        var rule = StyleRuleList.SelectedItem as TrainStyleRule;
+        StyleRuleEditorPanel.IsEnabled = rule is not null;
+        if (rule is null) return;
+        StyleEnabledCheck.IsChecked = rule.Enabled;
+        StyleNameBox.Text = rule.Name;
+        StyleTrainTypeBox.Text = rule.TrainType;
+        StyleMinimumDelayBox.Text = rule.MinimumDelayMinutes.ToString(CultureInfo.InvariantCulture);
+        StyleTextColorBox.Text = rule.TextColor;
+        StyleBackgroundColorBox.Text = rule.BackgroundColor;
+        StyleFontMultiplierBox.Text = rule.FontSizeMultiplier.ToString("0.##", CultureInfo.InvariantCulture);
+        StyleBoldCheck.IsChecked = rule.Bold;
+        StylePriorityBox.Text = rule.Priority.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void AddStyleRule_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        var rule = new TrainStyleRule { Name = $"表示スタイル {_project.TrainStyleRules.Count + 1}" };
+        _project.TrainStyleRules.Add(rule);
+        StyleRuleList.Items.Refresh();
+        StyleRuleList.SelectedItem = rule;
+    }
+
+    private void DeleteStyleRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (StyleRuleList.SelectedItem is not TrainStyleRule rule) return;
+        CaptureHistory();
+        _project.TrainStyleRules.Remove(rule);
+        StyleRuleList.Items.Refresh();
+        StyleRuleList.SelectedItem = _project.TrainStyleRules.FirstOrDefault();
+        UpdateStyleRuleEditor();
+        RenderCurrentScene();
+    }
+
+    private void AddDefaultStyles_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        foreach (var style in CreateDefaultStyleRules())
+            if (_project.TrainStyleRules.All(item => item.Name != style.Name))
+                _project.TrainStyleRules.Add(style);
+        StyleRuleList.Items.Refresh();
+        StyleRuleList.SelectedItem = _project.TrainStyleRules.FirstOrDefault();
+        RenderCurrentScene();
+    }
+
+    private void ApplyStyleRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (StyleRuleList.SelectedItem is not TrainStyleRule rule) return;
+        CaptureHistory();
+        rule.Enabled = StyleEnabledCheck.IsChecked == true;
+        rule.Name = string.IsNullOrWhiteSpace(StyleNameBox.Text) ? "表示スタイル" : StyleNameBox.Text.Trim();
+        rule.TrainType = StyleTrainTypeBox.Text.Trim();
+        rule.MinimumDelayMinutes = int.TryParse(StyleMinimumDelayBox.Text, out var delay) ? Math.Max(0, delay) : 0;
+        rule.TextColor = NormalizeOptionalColor(StyleTextColorBox.Text);
+        rule.BackgroundColor = NormalizeOptionalColor(StyleBackgroundColorBox.Text);
+        rule.FontSizeMultiplier = double.TryParse(StyleFontMultiplierBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var multiplier)
+            ? Math.Clamp(multiplier, 0.25, 4) : 1;
+        rule.Bold = StyleBoldCheck.IsChecked == true;
+        rule.Priority = int.TryParse(StylePriorityBox.Text, out var priority) ? priority : 0;
+        StyleRuleList.Items.Refresh();
+        RenderCurrentScene();
+        var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+    }
+
     private void RuleList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateRuleEditor();
 
     private void UpdateRuleEditor()
@@ -882,6 +1056,7 @@ public partial class MainWindow : Window
     {
         var scene = SceneList.SelectedItem as BoardScene ?? _project.Scenes.FirstOrDefault();
         if (scene is null) return;
+        CaptureHistory();
         var rule = new DisplayRule
         {
             Name = $"表示ルール {_project.Rules.Count + 1}",
@@ -897,6 +1072,7 @@ public partial class MainWindow : Window
     private void DeleteRule_Click(object sender, RoutedEventArgs e)
     {
         if (RuleList.SelectedItem is not DisplayRule rule) return;
+        CaptureHistory();
         _project.Rules.Remove(rule);
         RuleList.Items.Refresh();
         RuleList.SelectedItem = _project.Rules.FirstOrDefault();
@@ -913,6 +1089,7 @@ public partial class MainWindow : Window
             MessageBox.Show("開始・終了時刻を HH:mm または HH:mm:ss で入力してください。", "表示ルール", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        CaptureHistory();
         rule.Enabled = RuleEnabledCheck.IsChecked == true;
         rule.Name = string.IsNullOrWhiteSpace(RuleNameBox.Text) ? "表示ルール" : RuleNameBox.Text.Trim();
         rule.SceneId = scene.Id;
@@ -940,6 +1117,7 @@ public partial class MainWindow : Window
 
     private void ApplyBoardInfo_Click(object sender, RoutedEventArgs e)
     {
+        CaptureHistory();
         _project.StationName = string.IsNullOrWhiteSpace(StationNameBox.Text) ? "駅名未設定" : StationNameBox.Text.Trim();
         _project.NoticeText = NoticeTextBox.Text.Trim();
         RenderCurrentScene();
@@ -957,6 +1135,7 @@ public partial class MainWindow : Window
             MessageBox.Show("対象となる列車がありません。", "遅延設定", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        CaptureHistory();
         departure.DelayMinutes = minutes;
         DelayMinutesBox.Text = minutes.ToString(CultureInfo.InvariantCulture);
         RenderCurrentScene();
@@ -966,6 +1145,7 @@ public partial class MainWindow : Window
 
     private void CreateStandardTemplate_Click(object sender, RoutedEventArgs e)
     {
+        CaptureHistory();
         foreach (var item in _project.Scenes) item.IsDepartureBoard = false;
         var scene = new BoardScene { Name = "標準発車標", IsDepartureBoard = true };
         _project.Scenes.Add(scene);
@@ -1044,7 +1224,8 @@ public partial class MainWindow : Window
         return new BoardProject
         {
             Scenes = [normal],
-            Rules = [new() { Name = "通常表示", Start = new TimeOnly(0, 0), End = new TimeOnly(0, 0), SceneId = normal.Id }]
+            Rules = [new() { Name = "通常表示", Start = new TimeOnly(0, 0), End = new TimeOnly(0, 0), SceneId = normal.Id }],
+            TrainStyleRules = CreateDefaultStyleRules()
         };
     }
 
@@ -1106,6 +1287,75 @@ public partial class MainWindow : Window
         catch { return fallback; }
     }
 
+    private static string NormalizeOptionalColor(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        try { return ((SolidColorBrush)new BrushConverter().ConvertFromString(value)!).Color.ToString(); }
+        catch { return ""; }
+    }
+
+    private static List<TrainStyleRule> CreateDefaultStyleRules() =>
+    [
+        new() { Name = "遅延列車", MinimumDelayMinutes = 1, TextColor = "#FFFF4040", Bold = true, Priority = 100 },
+        new() { Name = "特急", TrainType = "特急", TextColor = "#FFFF4040", Bold = true, Priority = 40 },
+        new() { Name = "急行", TrainType = "急行", TextColor = "#FFFFA000", Bold = true, Priority = 30 },
+        new() { Name = "快速", TrainType = "快速", TextColor = "#FF40C0FF", Bold = true, Priority = 20 },
+        new() { Name = "普通", TrainType = "普通", TextColor = "#FFFFFFFF", Priority = 10 }
+    ];
+
+    private void CaptureHistory()
+    {
+        _undoHistory.Push(new HistoryEntry(ProjectStore.Serialize(_project), (SceneList.SelectedItem as BoardScene)?.Id));
+        _redoHistory.Clear();
+        UpdateHistoryButtons();
+    }
+
+    private void Undo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_undoHistory.Count == 0) return;
+        _redoHistory.Push(new HistoryEntry(ProjectStore.Serialize(_project), (SceneList.SelectedItem as BoardScene)?.Id));
+        RestoreHistory(_undoHistory.Pop());
+    }
+
+    private void Redo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_redoHistory.Count == 0) return;
+        _undoHistory.Push(new HistoryEntry(ProjectStore.Serialize(_project), (SceneList.SelectedItem as BoardScene)?.Id));
+        RestoreHistory(_redoHistory.Pop());
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.FocusedElement is TextBoxBase || (Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+        if (e.Key == Key.Z && _undoHistory.Count > 0)
+        {
+            Undo_Click(sender, e);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Y && _redoHistory.Count > 0)
+        {
+            Redo_Click(sender, e);
+            e.Handled = true;
+        }
+    }
+
+    private void RestoreHistory(HistoryEntry entry)
+    {
+        _timelineWindow?.Close();
+        _project = ProjectStore.Deserialize(entry.ProjectJson);
+        _selectionStart = _selectionEnd = null;
+        RefreshAll(_project.Scenes.FirstOrDefault(scene => scene.Id == entry.SelectedSceneId));
+        UpdateHistoryButtons();
+        var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+    }
+
+    private void UpdateHistoryButtons()
+    {
+        UndoButton.IsEnabled = _undoHistory.Count > 0;
+        RedoButton.IsEnabled = _redoHistory.Count > 0;
+    }
+
     private readonly record struct CellAddress(int Row, int Column);
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
@@ -1114,9 +1364,11 @@ public partial class MainWindow : Window
     private sealed record TriggerOption(SceneTriggerType TriggerType, string Label);
     private sealed record SpeedOption(double Multiplier, string Label);
     private sealed record AnimationOption(TileAnimationType AnimationType, string Label);
+    private sealed record HistoryEntry(string ProjectJson, string? SelectedSceneId);
 
     protected override void OnClosed(EventArgs e)
     {
+        _timelineWindow?.Close();
         _displayWindow?.Close();
         base.OnClosed(e);
     }

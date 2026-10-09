@@ -62,13 +62,14 @@ public partial class BoardPreviewControl : UserControl
 
     private Border CreateTile(BoardTile tile, TimeSpan currentTime)
     {
+        var style = TileStyleResolver.Resolve(tile, _project!, currentTime);
         var border = new Border
         {
-            Background = ToBrush(tile.BackgroundColor, Brushes.Black),
+            Background = ToBrush(style.BackgroundColor, Brushes.Black),
             ClipToBounds = true
         };
         var layers = new Grid();
-        var primary = CreateContentLayer(tile, TileContentResolver.Resolve(tile, _project!, currentTime), tile.ImagePath, true);
+        var primary = CreateContentLayer(tile, TileContentResolver.Resolve(tile, _project!, currentTime), tile.ImagePath, style, true);
         layers.Children.Add(primary.Root);
         switch (tile.AnimationType)
         {
@@ -82,7 +83,7 @@ public partial class BoardPreviewControl : UserControl
                 StartBlink(primary.Root, TileAnimationEngine.GetIntervalSeconds(tile), true);
                 break;
             case TileAnimationType.Alternate:
-                var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, false);
+                var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style, false);
                 layers.Children.Add(alternate.Root);
                 StartAlternating(primary.Root, alternate.Root, TileAnimationEngine.GetIntervalSeconds(tile));
                 break;
@@ -92,7 +93,7 @@ public partial class BoardPreviewControl : UserControl
         return border;
     }
 
-    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath, bool ensureText)
+    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style, bool ensureText)
     {
         var root = new Grid();
         if (CreateImage(imagePath) is { } image) root.Children.Add(image);
@@ -102,8 +103,9 @@ public partial class BoardPreviewControl : UserControl
             block = new TextBlock
             {
                 Text = text ?? "",
-                Foreground = ToBrush(tile.TextColor, Brushes.Orange),
-                FontSize = Math.Max(6, tile.FontSize),
+                Foreground = ToBrush(style.TextColor, Brushes.Orange),
+                FontSize = style.FontSize,
+                FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
@@ -144,9 +146,14 @@ public partial class BoardPreviewControl : UserControl
         {
             if (!_tileVisuals.TryGetValue(tile, out var visual)) continue;
             var value = TileContentResolver.Resolve(tile, _project, currentTime);
-            if (visual.Text.Text == value) continue;
-            visual.Text.Text = value;
-            if (tile.AnimationType == TileAnimationType.Marquee)
+            var textChanged = visual.Text.Text != value;
+            if (textChanged) visual.Text.Text = value;
+            var style = TileStyleResolver.Resolve(tile, _project, currentTime);
+            visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
+            visual.Text.FontSize = style.FontSize;
+            visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
+            visual.Viewport.Background = ToBrush(style.BackgroundColor, Brushes.Black);
+            if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, TileAnimationEngine.GetScrollSpeed(tile));
         }
     }

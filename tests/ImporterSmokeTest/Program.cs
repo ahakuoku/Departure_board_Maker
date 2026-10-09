@@ -39,6 +39,27 @@ Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSo
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "約7分遅れ", "遅延セルの解決");
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.Notice }, informationProject, new TimeSpan(9, 0, 0)).StartsWith("本日も"), "案内セルの解決");
 
+var styleProject = new BoardProject
+{
+    Departures = [new Departure { DepartureTime = new TimeSpan(10, 0, 0), Type = "特急" }],
+    TrainStyleRules =
+    [
+        new TrainStyleRule { Name = "特急", TrainType = "特急", TextColor = "#FFFF0000", FontSizeMultiplier = 1.2, Priority = 10 },
+        new TrainStyleRule { Name = "遅延", MinimumDelayMinutes = 1, TextColor = "#FFFFFF00", Priority = 100 }
+    ]
+};
+var styledTile = new BoardTile { ContentSource = TileContentSource.TrainType, FontSize = 20, TextColor = "#FFFFFFFF" };
+var typeStyle = TileStyleResolver.Resolve(styledTile, styleProject, new TimeSpan(9, 0, 0));
+Assert(typeStyle.TextColor == "#FFFF0000" && typeStyle.FontSize == 24, "列車種別スタイルの適用");
+styleProject.Departures[0].DelayMinutes = 5;
+Assert(TileStyleResolver.Resolve(styledTile, styleProject, new TimeSpan(9, 0, 0)).TextColor == "#FFFFFF00", "遅延スタイルの優先適用");
+
+var cloneSource = new BoardScene { Name = "複製元", Tiles = [new BoardTile { Text = "A" }] };
+var clonedScene = ProjectStore.CloneScene(cloneSource);
+Assert(clonedScene.Id != cloneSource.Id && clonedScene.Tiles[0] != cloneSource.Tiles[0], "シーンのディープコピー");
+var restoredStyleProject = ProjectStore.Deserialize(ProjectStore.Serialize(styleProject));
+Assert(restoredStyleProject.TrainStyleRules.Count == 2, "表示スタイルの保存・復元");
+
 var editScene = new BoardScene
 {
     Tiles =
@@ -105,6 +126,7 @@ Console.WriteLine($"OK: {small.RouteName} {small.Stations.Count}駅/{small.Diagr
 Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り {departures.Count}本、初列車 {departures[0].TrainNumber} {departures[0].DepartureTime:hh\\:mm}");
 Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
 Console.WriteLine("OK: 駅名/現在時刻/遅延/案内セル");
+Console.WriteLine("OK: 種別・遅延スタイル、シーン複製、スタイル保存");
 Console.WriteLine("OK: セル結合/解除、行列削除");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");

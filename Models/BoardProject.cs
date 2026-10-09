@@ -8,9 +8,24 @@ public sealed class BoardProject
     public List<double> ColumnWidths { get; set; } = [420, 220];
     public List<BoardScene> Scenes { get; set; } = [];
     public List<DisplayRule> Rules { get; set; } = [];
+    public List<TrainStyleRule> TrainStyleRules { get; set; } = [];
     public List<Departure> Departures { get; set; } = [];
     public string StationName { get; set; } = "駅名未設定";
     public string NoticeText { get; set; } = "お知らせは編集画面から設定できます。";
+}
+
+public sealed class TrainStyleRule
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "表示スタイル";
+    public bool Enabled { get; set; } = true;
+    public string TrainType { get; set; } = "";
+    public int MinimumDelayMinutes { get; set; }
+    public string TextColor { get; set; } = "";
+    public string BackgroundColor { get; set; } = "";
+    public double FontSizeMultiplier { get; set; } = 1;
+    public bool Bold { get; set; }
+    public int Priority { get; set; }
 }
 
 public sealed class BoardScene

@@ -1,0 +1,69 @@
+<Window x:Class="DepartureBoardSimulator.TimelineWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="シーン遷移タイムライン" Width="1100" Height="720" MinWidth="850" MinHeight="560"
+        Background="#202020">
+  <Grid Margin="12">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="250"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Grid Grid.Column="0">
+      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <ListBox x:Name="TimelineRuleList" DisplayMemberPath="Name" SelectionChanged="TimelineRuleList_SelectionChanged"/>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
+        <Button Click="AddRule_Click" Padding="10,5">追加</Button>
+        <Button Click="DeleteRule_Click" Padding="10,5" Margin="6,0,0,0">削除</Button>
+      </StackPanel>
+    </Grid>
+
+    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+        <TextBlock Text="シーン遷移ルール" Foreground="White" FontSize="18" FontWeight="Bold"/>
+        <Border x:Name="EditorPanel" BorderBrush="#555" BorderThickness="1" Padding="12" Margin="0,8,0,12">
+          <StackPanel>
+            <CheckBox x:Name="EnabledCheck" Content="有効" Foreground="White"/>
+            <Grid Margin="0,7,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Text="ルール名" Foreground="White"/><TextBox x:Name="NameBox" Margin="0,3,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <TextBlock Text="切替先シーン" Foreground="White"/><ComboBox x:Name="SceneCombo" DisplayMemberPath="Name" Margin="0,3,0,0"/>
+              </StackPanel>
+            </Grid>
+            <Grid Margin="0,7,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Text="条件" Foreground="White"/><ComboBox x:Name="TriggerCombo" DisplayMemberPath="Label" Margin="0,3,0,0" SelectionChanged="TriggerCombo_SelectionChanged"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <TextBlock Text="優先度" Foreground="White"/><TextBox x:Name="PriorityBox" Text="0" Margin="0,3,0,0"/>
+              </StackPanel>
+            </Grid>
+
+            <StackPanel x:Name="ClockRangePanel" Margin="0,10,0,0">
+              <TextBlock x:Name="ClockRangeText" Foreground="White" FontWeight="Bold"/>
+              <TextBlock Text="開始時刻" Foreground="#CCC"/><Slider x:Name="StartTimeSlider" Minimum="0" Maximum="86399" TickFrequency="60" ValueChanged="TimelineSlider_ValueChanged"/>
+              <TextBlock Text="終了時刻" Foreground="#CCC"/><Slider x:Name="EndTimeSlider" Minimum="0" Maximum="86399" TickFrequency="60" ValueChanged="TimelineSlider_ValueChanged"/>
+            </StackPanel>
+
+            <StackPanel x:Name="RelativeRangePanel" Margin="0,10,0,0">
+              <TextBlock x:Name="RelativeRangeText" Foreground="White" FontWeight="Bold"/>
+              <TextBlock Text="発車基準 開始秒" Foreground="#CCC"/><Slider x:Name="RelativeStartSlider" Minimum="-3600" Maximum="3600" TickFrequency="10" ValueChanged="TimelineSlider_ValueChanged"/>
+              <TextBlock Text="発車基準 終了秒" Foreground="#CCC"/><Slider x:Name="RelativeEndSlider" Minimum="-3600" Maximum="3600" TickFrequency="10" ValueChanged="TimelineSlider_ValueChanged"/>
+              <TextBlock Text="対象列車（0=直近）" Foreground="#CCC"/><TextBox x:Name="DepartureOffsetBox" Text="0" Width="100" HorizontalAlignment="Left"/>
+            </StackPanel>
+            <Button Click="ApplyRule_Click" Padding="10,6" Margin="0,10,0,0" FontWeight="Bold">変更を適用</Button>
+          </StackPanel>
+        </Border>
+
+        <TextBlock Text="24時間タイムライン" Foreground="White" FontWeight="Bold"/>
+        <Border BorderBrush="#555" BorderThickness="1" Margin="0,5,0,14" Background="#101010">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="230"><Canvas x:Name="ClockCanvas" Height="180" SizeChanged="TimelineCanvas_SizeChanged"/></ScrollViewer>
+        </Border>
+        <TextBlock Text="発車時刻基準タイムライン（－600秒～＋600秒を表示）" Foreground="White" FontWeight="Bold"/>
+        <Border BorderBrush="#555" BorderThickness="1" Margin="0,5,0,0" Background="#101010">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="230"><Canvas x:Name="RelativeCanvas" Height="180" SizeChanged="TimelineCanvas_SizeChanged"/></ScrollViewer>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</Window>

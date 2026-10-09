@@ -1,0 +1,40 @@
+using DepartureBoardSimulator.Models;
+
+namespace DepartureBoardSimulator.Services;
+
+public sealed record EffectiveTileStyle(string TextColor, string BackgroundColor, double FontSize, bool Bold);
+
+public static class TileStyleResolver
+{
+    public static EffectiveTileStyle Resolve(BoardTile tile, BoardProject project, TimeSpan currentTime)
+    {
+        var fallback = new EffectiveTileStyle(tile.TextColor, tile.BackgroundColor, Math.Max(6, tile.FontSize), false);
+        if (!UsesDeparture(tile.ContentSource)) return fallback;
+        var departure = TileContentResolver.GetUpcoming(project.Departures, currentTime)
+            .ElementAtOrDefault(Math.Max(0, tile.DepartureOffset));
+        if (departure is null) return fallback;
+
+        var rule = project.TrainStyleRules
+            .Select((item, index) => (item, index))
+            .Where(pair => pair.item.Enabled && Matches(pair.item, departure))
+            .OrderByDescending(pair => pair.item.Priority)
+            .ThenBy(pair => pair.index)
+            .Select(pair => pair.item)
+            .FirstOrDefault();
+        if (rule is null) return fallback;
+        return new EffectiveTileStyle(
+            string.IsNullOrWhiteSpace(rule.TextColor) ? fallback.TextColor : rule.TextColor,
+            string.IsNullOrWhiteSpace(rule.BackgroundColor) ? fallback.BackgroundColor : rule.BackgroundColor,
+            Math.Max(6, fallback.FontSize * Math.Clamp(rule.FontSizeMultiplier, 0.25, 4)),
+            rule.Bold);
+    }
+
+    public static bool Matches(TrainStyleRule rule, Departure departure) =>
+        (string.IsNullOrWhiteSpace(rule.TrainType) || string.Equals(rule.TrainType.Trim(), departure.Type, StringComparison.OrdinalIgnoreCase)) &&
+        departure.DelayMinutes >= Math.Max(0, rule.MinimumDelayMinutes);
+
+    private static bool UsesDeparture(TileContentSource source) => source is
+        TileContentSource.DepartureTime or TileContentSource.TrainType or TileContentSource.Destination or
+        TileContentSource.Platform or TileContentSource.TrainNumber or TileContentSource.TrainName or
+        TileContentSource.Summary or TileContentSource.DelayStatus;
+}
