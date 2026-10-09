@@ -1,0 +1,68 @@
+namespace DepartureBoardSimulator.Models;
+
+public sealed class BoardProject
+{
+    public int Rows { get; set; } = 3;
+    public int Columns { get; set; } = 2;
+    public List<double> RowHeights { get; set; } = [96, 96, 96];
+    public List<double> ColumnWidths { get; set; } = [420, 220];
+    public List<BoardScene> Scenes { get; set; } = [];
+    public List<DisplayRule> Rules { get; set; } = [];
+    public List<Departure> Departures { get; set; } = [];
+}
+
+public sealed class BoardScene
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "新しいシーン";
+    public bool IsDepartureBoard { get; set; }
+    public List<BoardTile> Tiles { get; set; } = [];
+}
+
+public sealed class BoardTile
+{
+    public int Row { get; set; }
+    public int Column { get; set; }
+    public int RowSpan { get; set; } = 1;
+    public int ColumnSpan { get; set; } = 1;
+    public int Layer { get; set; }
+    public string? ImagePath { get; set; }
+    public string? Text { get; set; }
+    public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
+    public int DepartureOffset { get; set; }
+    public string Prefix { get; set; } = "";
+    public string Suffix { get; set; } = "";
+    public double FontSize { get; set; } = 28;
+    public string TextColor { get; set; } = "#FFFFA000";
+    public string BackgroundColor { get; set; } = "#FF000000";
+}
+
+public enum TileContentSource
+{
+    StaticText,
+    DepartureTime,
+    TrainType,
+    Destination,
+    Platform,
+    TrainNumber,
+    TrainName,
+    Summary
+}
+
+public sealed class DisplayRule
+{
+    public TimeOnly Start { get; set; }
+    public TimeOnly End { get; set; }
+    public string SceneId { get; set; } = "";
+}
+
+public sealed class Departure
+{
+    public TimeSpan DepartureTime { get; set; }
+    public TimeSpan? ArrivalTime { get; set; }
+    public string TrainNumber { get; set; } = "";
+    public string TrainName { get; set; } = "";
+    public string Destination { get; set; } = "";
+    public string Platform { get; set; } = "";
+    public string Type { get; set; } = "";
+}

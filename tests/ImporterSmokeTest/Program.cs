@@ -1,0 +1,62 @@
+using DepartureBoardSimulator.Models;
+using DepartureBoardSimulator.Services;
+
+if (args.Length != 2)
+    throw new ArgumentException("sample.oud2 と sample2.oud2 のパスを指定してください。");
+
+var importer = new OudiaSecondV2Importer();
+var large = await importer.ImportAsync(args[0]);
+var small = await importer.ImportAsync(args[1]);
+
+Assert(large.FileType == "OuDiaSecond.1.17", "sample.oud2 のFileType");
+Assert(large.Stations.Count == 93, "sample.oud2 の駅数");
+Assert(large.TrainTypes.Count == 56, "sample.oud2 の列車種別数");
+Assert(large.Diagrams.Count == 3, "sample.oud2 のダイヤ数");
+
+Assert(small.Stations.Count == 38, "sample2.oud2 の駅数");
+Assert(small.TrainTypes.Count == 13, "sample2.oud2 の列車種別数");
+Assert(small.Diagrams.Count == 2, "sample2.oud2 のダイヤ数");
+var departures = small.GetDepartures("平日ダイヤ", 13, "Kudari");
+Assert(small.Stations[13].Name == "団扇町", "選択駅名");
+Assert(departures.Count == 5, "団扇町・平日・下りの発車本数");
+Assert(departures[0].TrainNumber == "101", "最初の列車番号");
+Assert(departures[0].DepartureTime == new TimeSpan(0, 37, 0), "最初の発時刻");
+var timeTile = new BoardTile { ContentSource = TileContentSource.DepartureTime };
+var destinationTile = new BoardTile { ContentSource = TileContentSource.Destination, Prefix = "行先 " };
+var secondTrainTile = new BoardTile { ContentSource = TileContentSource.TrainNumber, DepartureOffset = 1 };
+Assert(TileContentResolver.Resolve(timeTile, departures, TimeSpan.Zero) == "00:37", "発時刻セルの解決");
+Assert(TileContentResolver.Resolve(destinationTile, departures, TimeSpan.Zero).StartsWith("行先 "), "前置文字付き行先セルの解決");
+Assert(TileContentResolver.Resolve(secondTrainTile, departures, TimeSpan.Zero) == "303", "2本目の列車番号セルの解決");
+
+var editScene = new BoardScene
+{
+    Tiles =
+    [
+        new() { Row = 0, Column = 0, Text = "A" },
+        new() { Row = 0, Column = 1, Text = "B" },
+        new() { Row = 1, Column = 0, Text = "C" },
+        new() { Row = 1, Column = 1, Text = "D" }
+    ]
+};
+var merged = BoardLayoutService.Merge(editScene, 0, 0, 1, 1, out var mergeError);
+Assert(mergeError.Length == 0 && merged is not null, "2×2セルの結合");
+var mergedTile = merged ?? throw new InvalidOperationException("結合セルが生成されませんでした。");
+Assert(editScene.Tiles.Count == 1 && mergedTile.RowSpan == 2 && mergedTile.ColumnSpan == 2, "結合後のセル範囲");
+Assert(BoardLayoutService.Unmerge(editScene, 1, 1), "結合セル内部からの結合解除");
+Assert(mergedTile.RowSpan == 1 && mergedTile.ColumnSpan == 1, "結合解除後のセル範囲");
+
+var layoutProject = new BoardProject { Rows = 2, Columns = 2, RowHeights = [80, 90], ColumnWidths = [100, 110], Scenes = [editScene] };
+BoardLayoutService.RemoveLastRow(layoutProject);
+BoardLayoutService.RemoveLastColumn(layoutProject);
+Assert(layoutProject.Rows == 1 && layoutProject.Columns == 1, "行列の削除");
+
+Console.WriteLine($"OK: {large.RouteName} {large.Stations.Count}駅/{large.Diagrams.Count}ダイヤ");
+Console.WriteLine($"OK: {small.RouteName} {small.Stations.Count}駅/{small.Diagrams.Count}ダイヤ");
+Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り {departures.Count}本、初列車 {departures[0].TrainNumber} {departures[0].DepartureTime:hh\\:mm}");
+Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
+Console.WriteLine("OK: セル結合/解除、行列削除");
+
+static void Assert(bool condition, string description)
+{
+    if (!condition) throw new InvalidOperationException($"検証失敗: {description}");
+}
