@@ -19,8 +19,15 @@
       <Button Click="MergeCells_Click">セル結合</Button>
       <Button Click="UnmergeCell_Click">結合解除</Button>
       <Separator/>
-      <Button Click="ToggleClock_Click">再生 / 停止</Button>
-      <TextBlock x:Name="ClockText" Margin="12,0" FontWeight="Bold"/>
+      <Button x:Name="ClockToggleButton" Click="ToggleClock_Click">一時停止</Button>
+      <Button Click="StepBack_Click">－1分</Button>
+      <Button Click="StepForward_Click">＋1分</Button>
+      <TextBox x:Name="SimulationTimeBox" Width="76" Text="00:00:00" VerticalContentAlignment="Center"/>
+      <Button Click="SetSimulationTime_Click">時刻設定</Button>
+      <Button Click="UseSystemTime_Click">現在時刻</Button>
+      <ComboBox x:Name="SpeedCombo" Width="74" Margin="4,0" SelectionChanged="SpeedCombo_SelectionChanged"/>
+      <TextBlock x:Name="ClockText" Margin="8,0" FontWeight="Bold"/>
+      <TextBlock x:Name="ActiveSceneText" Margin="8,0" Foreground="#0068B7" FontWeight="Bold"/>
     </ToolBar>
 
     <Grid>
@@ -104,8 +111,58 @@
           <ComboBox x:Name="DirectionCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
           <TextBlock x:Name="ImportSummary" Foreground="#CCCCCC" Margin="0,4" TextWrapping="Wrap"/>
 
-          <TextBlock Text="表示ルール（時刻によるシーン切替）" Foreground="White" Margin="0,18,0,4"/>
-          <ListBox x:Name="RuleList" Height="90" DisplayMemberPath="SceneId"/>
+          <TextBlock Text="表示ルール" Foreground="White" FontWeight="Bold" Margin="0,18,0,4"/>
+          <ListBox x:Name="RuleList" Height="100" DisplayMemberPath="Name" SelectionChanged="RuleList_SelectionChanged"/>
+          <StackPanel Orientation="Horizontal" Margin="0,5,0,8">
+            <Button Click="AddRule_Click" Padding="8,3">追加</Button>
+            <Button Click="DeleteRule_Click" Padding="8,3" Margin="6,0,0,0">削除</Button>
+          </StackPanel>
+          <Border x:Name="RuleEditorPanel" BorderBrush="#555" BorderThickness="1" Padding="10">
+            <StackPanel>
+              <CheckBox x:Name="RuleEnabledCheck" Content="このルールを有効にする" Foreground="White" IsChecked="True"/>
+              <TextBlock Text="ルール名" Foreground="White" Margin="0,6,0,0"/>
+              <TextBox x:Name="RuleNameBox" Margin="0,3,0,5"/>
+              <TextBlock Text="切替先シーン" Foreground="White"/>
+              <ComboBox x:Name="RuleSceneCombo" DisplayMemberPath="Name" Margin="0,3,0,5"/>
+              <TextBlock Text="条件" Foreground="White"/>
+              <ComboBox x:Name="RuleTriggerCombo" DisplayMemberPath="Label" Margin="0,3,0,5"/>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="開始時刻" Foreground="White"/>
+                  <TextBox x:Name="RuleStartTimeBox" Text="00:00:00" Margin="0,3,0,5"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="終了時刻" Foreground="White"/>
+                  <TextBox x:Name="RuleEndTimeBox" Text="00:00:00" Margin="0,3,0,5"/>
+                </StackPanel>
+              </Grid>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="発車基準 開始秒" Foreground="White"/>
+                  <TextBox x:Name="RuleRelativeStartBox" Text="-60" Margin="0,3,0,5"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="発車基準 終了秒" Foreground="White"/>
+                  <TextBox x:Name="RuleRelativeEndBox" Text="0" Margin="0,3,0,5"/>
+                </StackPanel>
+              </Grid>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="対象列車（0=直近）" Foreground="White"/>
+                  <TextBox x:Name="RuleDepartureOffsetBox" Text="0" Margin="0,3,0,5"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="優先度" Foreground="White"/>
+                  <TextBox x:Name="RulePriorityBox" Text="0" Margin="0,3,0,5"/>
+                </StackPanel>
+              </Grid>
+              <Button Click="ApplyRule_Click" Padding="8,5" Margin="0,5,0,0" FontWeight="Bold">ルールを適用</Button>
+              <TextBlock Text="発車前は負数（例: -60～0）、発車後は正数（例: 0～30）で指定します。" Foreground="#AAAAAA" Margin="0,7,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+          </Border>
         </StackPanel>
       </ScrollViewer>
 

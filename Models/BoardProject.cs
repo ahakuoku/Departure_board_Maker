@@ -51,9 +51,23 @@ public enum TileContentSource
 
 public sealed class DisplayRule
 {
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "表示ルール";
+    public bool Enabled { get; set; } = true;
+    public SceneTriggerType TriggerType { get; set; } = SceneTriggerType.TimeRange;
     public TimeOnly Start { get; set; }
     public TimeOnly End { get; set; }
+    public int RelativeStartSeconds { get; set; } = -60;
+    public int RelativeEndSeconds { get; set; }
+    public int DepartureOffset { get; set; }
+    public int Priority { get; set; }
     public string SceneId { get; set; } = "";
+}
+
+public enum SceneTriggerType
+{
+    TimeRange,
+    RelativeToDeparture
 }
 
 public sealed class Departure

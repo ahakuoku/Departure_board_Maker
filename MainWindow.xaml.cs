@@ -1,4 +1,5 @@
 using System.IO;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -28,9 +29,21 @@ public partial class MainWindow : Window
         new(TileContentSource.TrainName, "列車名"),
         new(TileContentSource.Summary, "発時刻・種別・行先")
     ];
+    private readonly List<TriggerOption> _triggerOptions =
+    [
+        new(SceneTriggerType.TimeRange, "時刻範囲"),
+        new(SceneTriggerType.RelativeToDeparture, "発車時刻からの秒数")
+    ];
+    private readonly List<SpeedOption> _speedOptions =
+    [
+        new(0.5, "0.5倍"), new(1, "1倍"), new(5, "5倍"), new(10, "10倍"), new(60, "60倍")
+    ];
+    private readonly Dictionary<string, BitmapImage> _imageCache = new(StringComparer.OrdinalIgnoreCase);
     private OudiaDocument? _oudia;
     private string? _projectPath;
     private bool _isEditing = true;
+    private long _lastPreviewSecond = long.MinValue;
+    private string? _lastPreviewSceneId;
     private CellAddress? _selectionStart;
     private CellAddress? _selectionEnd;
 
@@ -39,12 +52,27 @@ public partial class MainWindow : Window
         InitializeComponent();
         ContentSourceCombo.ItemsSource = _bindingOptions;
         ContentSourceCombo.SelectedIndex = 0;
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        RuleTriggerCombo.ItemsSource = _triggerOptions;
+        RuleTriggerCombo.SelectedIndex = 0;
+        SpeedCombo.ItemsSource = _speedOptions;
+        SpeedCombo.DisplayMemberPath = nameof(SpeedOption.Label);
+        SpeedCombo.SelectedItem = _speedOptions.First(option => option.Multiplier == 1);
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _timer.Tick += (_, _) =>
         {
             _clock.Tick();
-            ClockText.Text = _clock.Current.ToString("HH:mm:ss");
-            if (!_isEditing) RenderCurrentScene();
+            UpdateClockDisplay();
+            if (!_isEditing)
+            {
+                var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+                var second = _clock.Current.Ticks / TimeSpan.TicksPerSecond;
+                if (second != _lastPreviewSecond || activeScene?.Id != _lastPreviewSceneId)
+                {
+                    _lastPreviewSecond = second;
+                    _lastPreviewSceneId = activeScene?.Id;
+                    RenderCurrentScene();
+                }
+            }
         };
         _timer.Start();
         RefreshAll();
@@ -53,19 +81,30 @@ public partial class MainWindow : Window
     private void RefreshAll(BoardScene? selectedScene = null)
     {
         EnsureDimensions();
-        ClockText.Text = _clock.Current.ToString("HH:mm:ss");
+        UpdateClockDisplay();
         SceneList.ItemsSource = null;
         SceneList.ItemsSource = _project.Scenes;
+        RuleSceneCombo.ItemsSource = null;
+        RuleSceneCombo.ItemsSource = _project.Scenes;
+        RuleList.ItemsSource = null;
         RuleList.ItemsSource = _project.Rules;
         SceneList.SelectedItem = selectedScene ?? _project.Scenes.FirstOrDefault();
+        RuleList.SelectedItem = _project.Rules.FirstOrDefault();
         RenderCurrentScene();
         UpdateCellEditor();
+        UpdateRuleEditor();
     }
 
-    private BoardScene? CurrentScene => SceneList.SelectedItem as BoardScene
-        ?? (_isEditing ? _project.Scenes.FirstOrDefault() : _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault());
+    private BoardScene? CurrentScene => _isEditing
+        ? SceneList.SelectedItem as BoardScene ?? _project.Scenes.FirstOrDefault()
+        : _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
 
-    private void RenderCurrentScene() => Render(CurrentScene);
+    private void RenderCurrentScene()
+    {
+        var scene = CurrentScene;
+        ActiveSceneText.Text = scene is null ? "" : $"表示: {scene.Name}";
+        Render(scene);
+    }
 
     private void Render(BoardScene? scene)
     {
@@ -131,11 +170,16 @@ public partial class MainWindow : Window
         {
             try
             {
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.UriSource = new Uri(tile.ImagePath, UriKind.Absolute);
-                bitmap.EndInit();
+                if (!_imageCache.TryGetValue(tile.ImagePath, out var bitmap))
+                {
+                    bitmap = new BitmapImage();
+                    bitmap.BeginInit();
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.UriSource = new Uri(tile.ImagePath, UriKind.Absolute);
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+                    _imageCache[tile.ImagePath] = bitmap;
+                }
                 var image = new Image { Source = bitmap, Stretch = Stretch.Fill };
                 RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
                 layers.Children.Add(image);
@@ -337,6 +381,8 @@ public partial class MainWindow : Window
     private void ToggleEditMode_Click(object sender, RoutedEventArgs e)
     {
         _isEditing = !_isEditing;
+        _lastPreviewSecond = long.MinValue;
+        _lastPreviewSceneId = null;
         EditModeButton.Content = _isEditing ? "プレビューへ" : "編集へ戻る";
         CellEditorPanel.IsEnabled = _isEditing && _selectionStart is not null;
         RenderCurrentScene();
@@ -412,6 +458,15 @@ public partial class MainWindow : Window
             _project.Scenes.Add(board);
         }
         if (board.Tiles.Count == 0) CreateDepartureBoardTemplate(board);
+        if (_project.Rules.All(rule => rule.SceneId != board.Id))
+            _project.Rules.Add(new DisplayRule
+            {
+                Name = "OuDia時刻表",
+                Start = new TimeOnly(0, 0),
+                End = new TimeOnly(0, 0),
+                SceneId = board.Id,
+                Priority = 1
+            });
         ImportSummary.Text = $"{_oudia.RouteName} / {diagram} / {StationCombo.SelectedItem} / {directionLabel} / {_project.Departures.Count}本";
         _selectionStart = _selectionEnd = null;
         RefreshAll(board);
@@ -432,7 +487,140 @@ public partial class MainWindow : Window
         RenderCurrentScene();
     }
 
-    private void ToggleClock_Click(object sender, RoutedEventArgs e) => _clock.Toggle();
+    private void ToggleClock_Click(object sender, RoutedEventArgs e)
+    {
+        _clock.Toggle();
+        UpdateClockDisplay();
+    }
+
+    private void StepBack_Click(object sender, RoutedEventArgs e)
+    {
+        _clock.Step(TimeSpan.FromMinutes(-1));
+        UpdateClockAndPreview();
+    }
+
+    private void StepForward_Click(object sender, RoutedEventArgs e)
+    {
+        _clock.Step(TimeSpan.FromMinutes(1));
+        UpdateClockAndPreview();
+    }
+
+    private void SetSimulationTime_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryParseClock(SimulationTimeBox.Text, out var time))
+        {
+            MessageBox.Show("時刻を HH:mm または HH:mm:ss で入力してください。", "シミュレーション時刻", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        _clock.SetTime(time);
+        UpdateClockAndPreview();
+    }
+
+    private void UseSystemTime_Click(object sender, RoutedEventArgs e)
+    {
+        _clock.UseSystemTime();
+        UpdateClockAndPreview();
+    }
+
+    private void SpeedCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SpeedCombo.SelectedItem is not SpeedOption option) return;
+        _clock.SetSpeed(option.Multiplier);
+        UpdateClockDisplay();
+    }
+
+    private void UpdateClockAndPreview()
+    {
+        UpdateClockDisplay();
+        if (!_isEditing) RenderCurrentScene();
+    }
+
+    private void UpdateClockDisplay()
+    {
+        ClockText.Text = $"{_clock.Current:HH:mm:ss}  ×{_clock.SpeedMultiplier:0.##}";
+        if (!SimulationTimeBox.IsKeyboardFocusWithin)
+            SimulationTimeBox.Text = _clock.Current.ToString("HH:mm:ss");
+        ClockToggleButton.Content = _clock.IsRunning ? "一時停止" : "再生";
+    }
+
+    private void RuleList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateRuleEditor();
+
+    private void UpdateRuleEditor()
+    {
+        var rule = RuleList.SelectedItem as DisplayRule;
+        RuleEditorPanel.IsEnabled = rule is not null;
+        if (rule is null) return;
+        RuleEnabledCheck.IsChecked = rule.Enabled;
+        RuleNameBox.Text = rule.Name;
+        RuleSceneCombo.SelectedItem = _project.Scenes.FirstOrDefault(scene => scene.Id == rule.SceneId);
+        RuleTriggerCombo.SelectedItem = _triggerOptions.First(option => option.TriggerType == rule.TriggerType);
+        RuleStartTimeBox.Text = rule.Start.ToString("HH:mm:ss");
+        RuleEndTimeBox.Text = rule.End.ToString("HH:mm:ss");
+        RuleRelativeStartBox.Text = rule.RelativeStartSeconds.ToString(CultureInfo.InvariantCulture);
+        RuleRelativeEndBox.Text = rule.RelativeEndSeconds.ToString(CultureInfo.InvariantCulture);
+        RuleDepartureOffsetBox.Text = rule.DepartureOffset.ToString(CultureInfo.InvariantCulture);
+        RulePriorityBox.Text = rule.Priority.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void AddRule_Click(object sender, RoutedEventArgs e)
+    {
+        var scene = SceneList.SelectedItem as BoardScene ?? _project.Scenes.FirstOrDefault();
+        if (scene is null) return;
+        var rule = new DisplayRule
+        {
+            Name = $"表示ルール {_project.Rules.Count + 1}",
+            Start = new TimeOnly(0, 0),
+            End = new TimeOnly(0, 0),
+            SceneId = scene.Id
+        };
+        _project.Rules.Add(rule);
+        RuleList.Items.Refresh();
+        RuleList.SelectedItem = rule;
+    }
+
+    private void DeleteRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (RuleList.SelectedItem is not DisplayRule rule) return;
+        _project.Rules.Remove(rule);
+        RuleList.Items.Refresh();
+        RuleList.SelectedItem = _project.Rules.FirstOrDefault();
+        UpdateRuleEditor();
+        UpdateClockAndPreview();
+    }
+
+    private void ApplyRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (RuleList.SelectedItem is not DisplayRule rule || RuleSceneCombo.SelectedItem is not BoardScene scene ||
+            RuleTriggerCombo.SelectedItem is not TriggerOption trigger) return;
+        if (!TryParseClock(RuleStartTimeBox.Text, out var start) || !TryParseClock(RuleEndTimeBox.Text, out var end))
+        {
+            MessageBox.Show("開始・終了時刻を HH:mm または HH:mm:ss で入力してください。", "表示ルール", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        rule.Enabled = RuleEnabledCheck.IsChecked == true;
+        rule.Name = string.IsNullOrWhiteSpace(RuleNameBox.Text) ? "表示ルール" : RuleNameBox.Text.Trim();
+        rule.SceneId = scene.Id;
+        rule.TriggerType = trigger.TriggerType;
+        rule.Start = TimeOnly.FromTimeSpan(start);
+        rule.End = TimeOnly.FromTimeSpan(end);
+        rule.RelativeStartSeconds = int.TryParse(RuleRelativeStartBox.Text, out var relativeStart) ? relativeStart : -60;
+        rule.RelativeEndSeconds = int.TryParse(RuleRelativeEndBox.Text, out var relativeEnd) ? relativeEnd : 0;
+        if (rule.RelativeStartSeconds > rule.RelativeEndSeconds)
+            (rule.RelativeStartSeconds, rule.RelativeEndSeconds) = (rule.RelativeEndSeconds, rule.RelativeStartSeconds);
+        rule.DepartureOffset = int.TryParse(RuleDepartureOffsetBox.Text, out var departureOffset) ? Math.Max(0, departureOffset) : 0;
+        rule.Priority = int.TryParse(RulePriorityBox.Text, out var priority) ? priority : 0;
+        RuleList.Items.Refresh();
+        UpdateClockAndPreview();
+    }
+
+    private static bool TryParseClock(string value, out TimeSpan time)
+    {
+        var formats = new[] { @"h\:mm", @"hh\:mm", @"h\:mm\:ss", @"hh\:mm\:ss" };
+        if (TimeSpan.TryParseExact(value.Trim(), formats, CultureInfo.InvariantCulture, out time) && time >= TimeSpan.Zero && time < TimeSpan.FromDays(1))
+            return true;
+        time = default;
+        return false;
+    }
 
     private void CreateDepartureBoardTemplate(BoardScene scene)
     {
@@ -466,7 +654,7 @@ public partial class MainWindow : Window
         return new BoardProject
         {
             Scenes = [normal],
-            Rules = [new() { Start = new TimeOnly(0, 0), End = new TimeOnly(23, 59), SceneId = normal.Id }]
+            Rules = [new() { Name = "通常表示", Start = new TimeOnly(0, 0), End = new TimeOnly(0, 0), SceneId = normal.Id }]
         };
     }
 
@@ -531,4 +719,6 @@ public partial class MainWindow : Window
     private readonly record struct CellAddress(int Row, int Column);
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
     private sealed record BindingOption(TileContentSource Source, string Label);
+    private sealed record TriggerOption(SceneTriggerType TriggerType, string Label);
+    private sealed record SpeedOption(double Multiplier, string Label);
 }

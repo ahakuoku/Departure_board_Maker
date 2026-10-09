@@ -50,11 +50,40 @@ BoardLayoutService.RemoveLastRow(layoutProject);
 BoardLayoutService.RemoveLastColumn(layoutProject);
 Assert(layoutProject.Rows == 1 && layoutProject.Columns == 1, "行列の削除");
 
+var realBase = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+var simulatedBase = new DateTime(2026, 1, 1, 10, 0, 0);
+var clock = new SimulationClock(simulatedBase, realBase);
+clock.SetSpeed(10, realBase);
+clock.Tick(realBase.AddSeconds(2));
+Assert(clock.Current == simulatedBase.AddSeconds(20), "10倍速でのシミュレーション時刻進行");
+clock.Toggle();
+clock.Tick(realBase.AddSeconds(5));
+Assert(clock.Current == simulatedBase.AddSeconds(20), "一時停止中の時刻固定");
+
+var normalScene = new BoardScene { Name = "通常" };
+var beforeScene = new BoardScene { Name = "発車前" };
+var afterScene = new BoardScene { Name = "発車後" };
+var ruleProject = new BoardProject
+{
+    Scenes = [normalScene, beforeScene, afterScene],
+    Departures = [new Departure { DepartureTime = new TimeSpan(10, 15, 0) }],
+    Rules =
+    [
+        new DisplayRule { Name = "通常", Start = new TimeOnly(0, 0), End = new TimeOnly(0, 0), SceneId = normalScene.Id },
+        new DisplayRule { Name = "発車60秒前", TriggerType = SceneTriggerType.RelativeToDeparture, RelativeStartSeconds = -60, RelativeEndSeconds = 0, Priority = 10, SceneId = beforeScene.Id },
+        new DisplayRule { Name = "発車30秒後", TriggerType = SceneTriggerType.RelativeToDeparture, RelativeStartSeconds = 1, RelativeEndSeconds = 30, Priority = 10, SceneId = afterScene.Id }
+    ]
+};
+Assert(SceneRuleEngine.GetActiveScene(ruleProject, new TimeSpan(10, 14, 30)) == beforeScene, "発車前シーンへの切替");
+Assert(SceneRuleEngine.GetActiveScene(ruleProject, new TimeSpan(10, 15, 10)) == afterScene, "発車後シーンへの切替");
+Assert(SceneRuleEngine.GetActiveScene(ruleProject, new TimeSpan(10, 16, 0)) == normalScene, "通常シーンへの復帰");
+
 Console.WriteLine($"OK: {large.RouteName} {large.Stations.Count}駅/{large.Diagrams.Count}ダイヤ");
 Console.WriteLine($"OK: {small.RouteName} {small.Stations.Count}駅/{small.Diagrams.Count}ダイヤ");
 Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り {departures.Count}本、初列車 {departures[0].TrainNumber} {departures[0].DepartureTime:hh\\:mm}");
 Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
 Console.WriteLine("OK: セル結合/解除、行列削除");
+Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 
 static void Assert(bool condition, string description)
 {
