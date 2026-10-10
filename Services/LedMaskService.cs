@@ -1,12 +1,14 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Collections.Concurrent;
 using DepartureBoardSimulator.Models;
 
 namespace DepartureBoardSimulator.Services;
 
 public static class LedMaskService
 {
+    private static readonly ConcurrentDictionary<double, DrawingBrush> DotBrushCache = new();
     public static void ApplySourcePixelRasterization(BoardProject project, BoardTile tile, FrameworkElement visual)
     {
         if (!project.LedModeEnabled || !tile.UseLedEffect)
@@ -46,6 +48,23 @@ public static class LedMaskService
             return;
         }
         var diameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
+        visual.OpacityMask = DotBrushCache.GetOrAdd(diameter, CreateDotBrush);
+        // 文字／画像とドットマスクを同じ等倍キャッシュへ合成してから拡大する。
+        // 親Viewboxが非整数倍率でも、両者が別々に再サンプリングされないため位相はずれない。
+        visual.CacheMode = new BitmapCache
+        {
+            RenderAtScale = 1,
+            EnableClearType = false,
+            SnapsToDevicePixels = true
+        };
+        visual.SnapsToDevicePixels = true;
+        visual.UseLayoutRounding = true;
+        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
+        RenderOptions.SetEdgeMode(visual, EdgeMode.Aliased);
+    }
+
+    private static DrawingBrush CreateDotBrush(double diameter)
+    {
         // 内容そのものを円形ドットで抜く。同一ビジュアル内で合成するため、別レイヤーとの位相差が生じない。
         var dot = new EllipseGeometry(new Point(0.5, 0.5), diameter / 2, diameter / 2);
         dot.Freeze();
@@ -63,18 +82,6 @@ public static class LedMaskService
             AlignmentY = AlignmentY.Top
         };
         brush.Freeze();
-        visual.OpacityMask = brush;
-        // 文字／画像とドットマスクを同じ等倍キャッシュへ合成してから拡大する。
-        // 親Viewboxが非整数倍率でも、両者が別々に再サンプリングされないため位相はずれない。
-        visual.CacheMode = new BitmapCache
-        {
-            RenderAtScale = 1,
-            EnableClearType = false,
-            SnapsToDevicePixels = true
-        };
-        visual.SnapsToDevicePixels = true;
-        visual.UseLayoutRounding = true;
-        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
-        RenderOptions.SetEdgeMode(visual, EdgeMode.Aliased);
+        return brush;
     }
 }

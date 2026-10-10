@@ -131,7 +131,7 @@ public partial class BoardPreviewControl : UserControl
         LedMaskService.ApplyCellMask(_project!, tile, layers);
         border.Child = layers;
         if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, background, primary.Root,
-            primary.Text, animationType, animationInterval, waitForMarqueeCompletion);
+            primary.Text, animationType, animationInterval, waitForMarqueeCompletion, style);
         return border;
     }
 
@@ -215,6 +215,7 @@ public partial class BoardPreviewControl : UserControl
             var value = string.Concat(tile.TextRuns.Select(run => TileContentResolver.Resolve(run, _project, currentTime)));
             var textChanged = !Equals(visual.Text.Tag, value);
             var style = TileStyleResolver.Resolve(tile, _project, currentTime);
+            var styleChanged = visual.Style != style;
             var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
             if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
@@ -222,16 +223,20 @@ public partial class BoardPreviewControl : UserControl
                 Render(currentTime);
                 return;
             }
-            visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
-            visual.Text.FontSize = style.FontSize;
-            visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
-            visual.Background.Background = ToBrush(style.BackgroundColor, Brushes.Black);
-            if (textChanged)
+            if (styleChanged)
+            {
+                visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
+                visual.Text.FontSize = style.FontSize;
+                visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
+                visual.Background.Background = ToBrush(style.BackgroundColor, Brushes.Black);
+            }
+            if (textChanged || styleChanged)
             {
                 PopulateRuns(visual.Text, tile, currentTime, style);
                 LedMaskService.ApplySourcePixelRasterization(_project, tile, visual.Text);
+                _tileVisuals[tile] = visual with { Style = style };
             }
-            if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
+            if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text,
                     TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion);
         }
@@ -316,10 +321,7 @@ public partial class BoardPreviewControl : UserControl
     }
 
     private static Brush ToBrush(string value, Brush fallback)
-    {
-        try { return (Brush)new BrushConverter().ConvertFromString(value)!; }
-        catch { return fallback; }
-    }
+        => BrushCacheService.Get(value, fallback);
 
     private static int GetLayoutSignature(BoardProject project, BoardScene? scene, TimeSpan currentTime)
     {
@@ -351,5 +353,6 @@ public partial class BoardPreviewControl : UserControl
 
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
     private sealed record TileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
-        TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion);
+        TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
+        EffectiveTileStyle Style);
 }

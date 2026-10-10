@@ -24,6 +24,7 @@ Assert(departuresWithPassing.Count >= departures.Count && departuresWithPassing.
     "通過列車を含むOuDia抽出");
 Assert(departures.Any(item => item.TrainNumber == "101" && item.DepartureTime == new TimeSpan(0, 37, 0)),
     "従来の本線側列車も保持");
+Assert(departures.All(item => !string.IsNullOrWhiteSpace(item.SourceKey)), "OuDia列車の再読込用識別子");
 
 var branchStationIndex = Enumerable.Range(0, small.Stations.Count)
     .First(index => small.Stations[index].BranchCoreStationIndex is not null);
@@ -224,19 +225,31 @@ var templateSource = new BoardTextRun
     Text = "[font=JF Dot jiskan24]{value}[/font]", UseCustomText = true
 };
 var templateTarget = new BoardTextRun { ContentSource = TileContentSource.Destination, Text = "{value}" };
+var sameDestinationOtherTrain = new BoardTextRun { ContentSource = TileContentSource.Destination, DepartureOffset = 1, Text = "{value}" };
+var differentDestination = new BoardTextRun { ContentSource = TileContentSource.Destination, DepartureOffset = 2, Text = "{value}" };
 var differentSource = new BoardTextRun { ContentSource = TileContentSource.DepartureTime, Text = "{value}" };
 var templateProject = new BoardProject
 {
+    Departures =
+    [
+        new Departure { DepartureTime = TimeSpan.FromHours(1), Destination = "東京" },
+        new Departure { DepartureTime = TimeSpan.FromHours(2), Destination = "東京" },
+        new Departure { DepartureTime = TimeSpan.FromHours(3), Destination = "大阪" }
+    ],
     Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles =
     [
         new BoardTile { TextRuns = [templateSource] },
         new BoardTile { TextRuns = [templateTarget] },
+        new BoardTile { TextRuns = [sameDestinationOtherTrain] },
+        new BoardTile { TextRuns = [differentDestination] },
         new BoardTile { TextRuns = [differentSource] }
     ] }] }]
 };
 var appliedTemplateCount = ProjectStore.ApplyTextTemplateToAllMatchingCells(templateProject, templateSource);
-Assert(appliedTemplateCount == 1 && templateTarget.Text == templateSource.Text && templateTarget.UseCustomText &&
-       differentSource.Text == "{value}", "表示テンプレートの全セル一括適用（同じ表示項目のみ）");
+Assert(appliedTemplateCount == 2 && templateTarget.Text == templateSource.Text && templateTarget.UseCustomText &&
+       sameDestinationOtherTrain.Text == templateSource.Text && differentDestination.Text == "{value}" &&
+       differentSource.Text == "{value}",
+    "表示テンプレートの全セル一括適用（列車順に関係なく同じ表示項目・同じ行先のみ）");
 
 var frameScene = new BoardScene
 {
@@ -250,6 +263,38 @@ var frameScene = new BoardScene
 Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(0.5))?.Name == "A", "任意フレーム1の表示");
 Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(1.5))?.Name == "B", "任意フレーム2の表示");
 Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(3.5))?.Name == "C", "任意フレーム3の表示");
+var periodicScene = new BoardScene
+{
+    Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
+    PeriodicFrames = [new BoardFrame { Name = "定期案内", DurationSeconds = 2, PeriodicIntervalSeconds = 10 }]
+};
+var periodicProject = new BoardProject { Scenes = [periodicScene], OudiaFilePath = @"D:\timetable.oud2" };
+Assert(FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(1))?.Name == "定期案内" &&
+       FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(3))?.Name == "通常" &&
+       FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(11))?.Name == "定期案内",
+    "通常ループとは別枠の定期割込みフレーム");
+var priorityPhase = new DeparturePhaseRule
+{
+    Id = "priority-phase", RelativeStartSeconds = -1, RelativeEndSeconds = 1, Platform1 = "1", Platform2 = "2"
+};
+var priorityFrame = new BoardFrame { Name = "フェーズ優先", RequiredPhaseRuleId = priorityPhase.Id };
+periodicScene.Frames.Add(priorityFrame);
+periodicProject.DeparturePhaseRules = [priorityPhase];
+periodicProject.Departures = [new Departure { DepartureTime = TimeSpan.FromSeconds(1), Platform = "2番線" }];
+Assert(FrameSequenceEngine.GetActiveFrameSelections(periodicScene, periodicProject, TimeSpan.FromSeconds(1))
+           .Any(item => item.Frame == priorityFrame),
+    "定期割込みより運行フェーズフレームを優先");
+Assert(DeparturePhaseEngine.GetActivePhase(periodicProject, periodicProject.Departures[0], TimeSpan.FromSeconds(1)) == priorityPhase,
+    "運行フェーズの番線条件一致");
+periodicProject.Departures[0].Platform = "3";
+Assert(DeparturePhaseEngine.GetActivePhase(periodicProject, periodicProject.Departures[0], TimeSpan.FromSeconds(1)) is null,
+    "運行フェーズの番線条件不一致");
+var periodicRestored = ProjectStore.Deserialize(ProjectStore.Serialize(periodicProject));
+Assert(periodicRestored.Scenes[0].PeriodicFrames.Count == 1 &&
+       periodicRestored.Scenes[0].PeriodicFrames[0].PeriodicIntervalSeconds == 10 &&
+       !periodicRestored.Scenes[0].PeriodicFrames[0].WaitForMarqueeCompletion &&
+       periodicRestored.DeparturePhaseRules[0].Platform2 == "2" &&
+       periodicRestored.OudiaFilePath == @"D:\timetable.oud2", "定期割込み・フェーズ番線条件・OuDiaパスの保存復元");
 
 var rowScene = new BoardScene { Name = "行別", Frames =
 [

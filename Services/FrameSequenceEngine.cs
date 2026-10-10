@@ -1,4 +1,9 @@
 using DepartureBoardSimulator.Models;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Threading;
 
 namespace DepartureBoardSimulator.Services;
 
@@ -7,9 +12,13 @@ public sealed record ActiveFrameTile(BoardFrame Frame, BoardTile Tile);
 
 public static class FrameSequenceEngine
 {
+    private static readonly ConditionalWeakTable<BoardTile, MarqueeMeasureCache> MarqueeMeasureCaches = new();
     public static BoardFrame? GetActiveFrame(BoardScene? scene, TimeSpan currentTime)
+        => GetActiveFrame(scene, null, currentTime);
+
+    public static BoardFrame? GetActiveFrame(BoardScene? scene, BoardProject? project, TimeSpan currentTime)
     {
-        var selections = GetActiveFrameSelections(scene, null, currentTime);
+        var selections = GetActiveFrameSelections(scene, project, currentTime);
         return selections.FirstOrDefault(selection => selection.TargetRow < 0)?.Frame
                ?? selections.FirstOrDefault()?.Frame;
     }
@@ -25,10 +34,11 @@ public static class FrameSequenceEngine
     {
         if (scene is null) return [];
         ProjectStore.Normalize(scene);
-        var eligible = scene.Frames.Where(frame => IsPhaseEligible(frame, project, currentTime)).ToList();
-        if (eligible.Count == 0) return [];
-        var groups = eligible.GroupBy(frame => frame.TargetRow).ToDictionary(group => group.Key, group => group.ToList());
         var now = NormalizeSeconds(currentTime.TotalSeconds);
+        var normalFrames = scene.Frames.Where(frame => string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToList();
+        var phaseFrames = scene.Frames.Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId) &&
+                                                      IsPhaseEligible(frame, project, currentTime)).ToList();
+        var groups = normalFrames.GroupBy(frame => frame.TargetRow).ToDictionary(group => group.Key, group => group.ToList());
         var selections = groups.ToDictionary(pair => pair.Key,
             pair => SelectFrom(pair.Value, 0, project, currentTime, now));
 
@@ -56,6 +66,27 @@ public static class FrameSequenceEngine
             var start = frames.FindIndex(frame => frame.Id == sync.FrameId);
             if (start >= 0)
                 selections[targetRow] = SelectFrom(frames, start, project, currentTime, Math.Max(0, now - sync.Time));
+        }
+
+        if (phaseFrames.Count > 0)
+        {
+            // 運行フェーズ専用フレームは通常ループと定期割込みの双方より優先する。
+            foreach (var group in phaseFrames.GroupBy(frame => frame.TargetRow))
+            {
+                if (group.Key < 0) selections.Clear();
+                var frames = group.ToList();
+                selections[group.Key] = SelectFrom(frames, 0, project, currentTime, now);
+            }
+        }
+        else if (project is null || DeparturePhaseEngine.GetSceneOverride(project, currentTime) is null)
+        {
+            foreach (var group in scene.PeriodicFrames.GroupBy(frame => frame.TargetRow))
+            {
+                var forced = group.FirstOrDefault(frame => IsPeriodicActive(frame, project, currentTime, now));
+                if (forced is null) continue;
+                if (group.Key < 0) selections.Clear();
+                selections[group.Key] = forced;
+            }
         }
 
         return selections.OrderBy(pair => pair.Key).Select(pair => new ActiveFrameSelection(pair.Value, pair.Key)).ToList();
@@ -95,6 +126,13 @@ public static class FrameSequenceEngine
             DeparturePhaseEngine.GetActivePhase(project, departure, currentTime)?.Id == frame.RequiredPhaseRuleId);
     }
 
+    private static bool IsPeriodicActive(BoardFrame frame, BoardProject? project, TimeSpan currentTime, double now)
+    {
+        var duration = GetDuration(frame, project, currentTime);
+        var interval = Math.Max(duration, frame.PeriodicIntervalSeconds);
+        return PositiveModulo(now, interval) < duration;
+    }
+
     private static BoardFrame SelectFrom(IReadOnlyList<BoardFrame> frames, int start, BoardProject? project,
         TimeSpan currentTime, double elapsed)
     {
@@ -116,57 +154,98 @@ public static class FrameSequenceEngine
         foreach (var tile in frame.Tiles.Where(tile => tile.AnimationType == TileAnimationType.Marquee))
         {
             ProjectStore.Normalize(tile);
-            var (widestLine, textHeight) = EstimateTextSize(tile, project, currentTime);
             var viewportWidth = project.ColumnWidths.Skip(Math.Max(0, tile.Column))
                 .Take(Math.Max(1, tile.ColumnSpan)).DefaultIfEmpty(1).Sum();
-            var viewportHeight = project.RowHeights.Skip(Math.Max(0, tile.Row))
-                .Take(Math.Max(1, tile.RowSpan)).DefaultIfEmpty(1).Sum();
-            var scale = Math.Min(1, Math.Max(1, viewportHeight - 2) / Math.Max(1, textHeight));
-            // フォント固有のオーバーハングも切らないよう、測定値に少し余裕を持たせる。
-            var scrollDuration = (viewportWidth + widestLine * scale * 1.12 + 12) / TileAnimationEngine.GetScrollSpeed(tile);
+            var inkBounds = MeasureMarqueeInkBounds(tile, project, currentTime, viewportWidth);
+            // StartMarquee/CreatePixelMarqueeAnimationと同じ始点・終点・整数pxステップから算出する。
+            var start = Math.Ceiling(viewportWidth - inkBounds.Left);
+            var end = Math.Floor(-inkBounds.Right - 4);
+            var steps = Math.Max(1, Math.Ceiling(start - end));
+            // タイマー検出からレイアウト／アニメーション開始までの遅延分も確保する。
+            var scrollDuration = steps / TileAnimationEngine.GetScrollSpeed(tile) + 0.35;
             duration = Math.Max(duration, scrollDuration);
         }
         return Math.Clamp(duration, 0.2, 3600);
     }
 
-    private static (double Width, double Height) EstimateTextSize(BoardTile tile, BoardProject project, TimeSpan currentTime)
+    private static Rect MeasureMarqueeInkBounds(BoardTile tile, BoardProject project, TimeSpan currentTime,
+        double viewportWidth)
     {
-        var maxWidth = 0d;
-        var lineWidth = 0d;
-        var totalHeight = 0d;
-        var lineHeight = 0d;
-        var hasContent = false;
-        void NewLine()
-        {
-            maxWidth = Math.Max(maxWidth, lineWidth);
-            totalHeight += Math.Max(1, lineHeight);
-            lineWidth = 0;
-            lineHeight = 0;
-        }
+        var style = TileStyleResolver.Resolve(tile, project, currentTime);
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            return EstimateMarqueeInkBounds(tile, project, currentTime, style);
+        var hash = new HashCode();
+        hash.Add(viewportWidth);
+        hash.Add(style);
+        hash.Add(project.LedModeEnabled);
+        hash.Add(tile.UseLedEffect);
         foreach (var run in tile.TextRuns)
         {
-            if (run.BreakBefore && hasContent) NewLine();
-            var value = TileContentResolver.Resolve(run, project, currentTime)
-                .Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-            var spacingValues = run.CharacterSpacingOverrides.Replace('、', ',').Split(',', StringSplitOptions.None);
-            var characterIndex = 0;
+            hash.Add(TileContentResolver.Resolve(run, project, currentTime));
+            hash.Add(run.BreakBefore);
+            hash.Add(run.FontFamily);
+            hash.Add(run.FontSize);
+            hash.Add(run.TextColor);
+            hash.Add(run.Bold);
+            hash.Add(run.CharacterSpacing);
+            hash.Add(run.CharacterSpacingOverrides);
+        }
+
+        var signature = hash.ToHashCode();
+        var cache = MarqueeMeasureCaches.GetOrCreateValue(tile);
+        lock (cache)
+        {
+            if (cache.HasValue && cache.Signature == signature) return cache.Bounds;
+            var block = new TextBlock
+            {
+                Foreground = Brushes.Orange,
+                TextWrapping = TextWrapping.NoWrap,
+                Padding = new Thickness(8, 6, 8, 8)
+            };
+            TextInlineService.Populate(block, tile, project, currentTime, style);
+            LedMaskService.ApplySourcePixelRasterization(project, tile, block);
+            cache.Bounds = TextInlineService.MeasureInkBounds(block);
+            cache.Signature = signature;
+            cache.HasValue = true;
+            return cache.Bounds;
+        }
+    }
+
+    private static Rect EstimateMarqueeInkBounds(BoardTile tile, BoardProject project, TimeSpan currentTime,
+        EffectiveTileStyle style)
+    {
+        var widest = 1d;
+        var current = 0d;
+        foreach (var (run, index) in tile.TextRuns.Select((run, index) => (run, index)))
+        {
+            var size = index == 0
+                ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize))
+                : Math.Max(6, run.FontSize);
+            var value = TileContentResolver.Resolve(run, project, currentTime);
             foreach (var character in value)
             {
-                hasContent = true;
-                if (character == '\n') { NewLine(); continue; }
-                var size = Math.Max(6, run.FontSize);
-                var spacing = run.CharacterSpacing;
-                if (characterIndex < spacingValues.Length && double.TryParse(spacingValues[characterIndex], out var custom))
-                    spacing = Math.Clamp(custom, -100, 100);
-                lineWidth += (character <= 0x7f ? size * 0.62 : size) + spacing;
-                lineHeight = Math.Max(lineHeight, size * 1.35);
-                characterIndex++;
+                if (character == '\n' || character == '\r')
+                {
+                    widest = Math.Max(widest, current);
+                    current = 0;
+                }
+                else
+                {
+                    // マークアップ記号も含めて数える保守的なフォールバック。UIスレッドでは実字形測定を使う。
+                    current += size * 1.5 + Math.Max(0, run.CharacterSpacing);
+                }
             }
         }
-        NewLine();
-        return (Math.Max(1, maxWidth), Math.Max(1, totalHeight));
+        return new Rect(0, 0, Math.Max(widest, current), 1);
     }
 
     private static double NormalizeSeconds(double seconds) => PositiveModulo(seconds, TimeSpan.FromDays(1).TotalSeconds);
     private static double PositiveModulo(double value, double divisor) => divisor <= 0 ? 0 : ((value % divisor) + divisor) % divisor;
+
+    private sealed class MarqueeMeasureCache
+    {
+        public bool HasValue { get; set; }
+        public int Signature { get; set; }
+        public Rect Bounds { get; set; }
+    }
 }

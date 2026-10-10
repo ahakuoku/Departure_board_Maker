@@ -129,6 +129,7 @@ public static class BoardLayoutService
         {
             ProjectStore.Normalize(scene);
             foreach (var frame in scene.Frames) yield return frame;
+            foreach (var frame in scene.PeriodicFrames) yield return frame;
         }
     }
 

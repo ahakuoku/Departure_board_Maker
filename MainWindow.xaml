@@ -122,6 +122,24 @@
           </Grid>
           <Button Click="ApplyFrame_Click" Padding="6,3" Margin="0,5,0,0">フレーム設定を適用</Button>
 
+          <TextBlock Text="定期割込みフレーム（通常ループとは別枠）" Foreground="White" FontWeight="Bold" Margin="0,14,0,3"/>
+          <ListBox x:Name="PeriodicFrameList" DisplayMemberPath="Name" Height="70" SelectionChanged="PeriodicFrameList_SelectionChanged"/>
+          <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+            <Button Click="AddPeriodicFrame_Click" Padding="6,3">追加</Button>
+            <Button Click="DuplicatePeriodicFrame_Click" Padding="6,3" Margin="4,0,0,0">複製</Button>
+            <Button Click="DeletePeriodicFrame_Click" Padding="6,3" Margin="4,0,0,0">削除</Button>
+          </StackPanel>
+          <Grid Margin="0,5,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="6"/><ColumnDefinition Width="62"/><ColumnDefinition Width="6"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="PeriodicFrameNameBox" Grid.Column="0" ToolTip="フレーム名"/>
+            <TextBox x:Name="PeriodicFrameIntervalBox" Grid.Column="2" Text="30" ToolTip="割込み間隔（秒）"/>
+            <TextBox x:Name="PeriodicFrameDurationBox" Grid.Column="4" Text="2" ToolTip="表示秒数"/>
+          </Grid>
+          <TextBlock Text="左から名前／割込み間隔（秒）／表示秒数" Foreground="#AAAAAA" FontSize="11" Margin="0,2,0,0"/>
+          <ComboBox x:Name="PeriodicFrameTargetRowCombo" DisplayMemberPath="Label" Margin="0,4,0,0" ToolTip="対象行"/>
+          <CheckBox x:Name="PeriodicFrameWaitMarqueeCheck" Content="スクロールが1周完了するまで表示" Foreground="White" Margin="0,4,0,0"/>
+          <Button Click="ApplyPeriodicFrame_Click" Padding="6,3" Margin="0,5,0,0">割込みフレーム設定を適用</Button>
+
           <Border x:Name="CellEditorPanel" BorderBrush="#555" BorderThickness="1" Padding="10" Margin="0,14,0,0">
             <StackPanel>
               <TextBlock Text="セル内容" Foreground="White" FontWeight="Bold"/>
@@ -152,7 +170,7 @@
               </WrapPanel>
               <TextBox x:Name="StaticTextBox" Margin="0,3,0,4" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" VerticalScrollBarVisibility="Auto" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
               <CheckBox x:Name="UseCustomTextCheck" Content="OuDiaの値をこの文字で置換（{value}で元の値を挿入）" Foreground="White" Margin="0,0,0,4"/>
-              <CheckBox x:Name="ApplyTemplateToAllCellsCheck" Content="表示テンプレートを全セルへ適用（全シーン・全フレームの同じ表示項目）" Foreground="White" Margin="0,0,0,4"/>
+              <CheckBox x:Name="ApplyTemplateToAllCellsCheck" Content="表示テンプレートを全セルへ適用（同じ表示項目・同じ行先のみ）" Foreground="White" Margin="0,0,0,4"/>
               <CheckBox x:Name="BreakBeforeCheck" Content="この文字・情報の前で改行する" Foreground="White" Margin="0,0,0,7"/>
 
               <Grid>
@@ -265,6 +283,11 @@
           </Border>
 
           <TextBlock Text="OuDiaSecondV2 読み込み設定" Foreground="White" FontWeight="Bold" Margin="0,18,0,4"/>
+          <Grid Margin="0,0,0,3">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="OudiaFilePathBox" Grid.Column="0" IsReadOnly="True" TextWrapping="Wrap" ToolTip="保存されているOuDiaファイルのパス"/>
+            <Button Grid.Column="1" Click="ReloadOudia_Click" Padding="7,3" Margin="5,0,0,0">再読込</Button>
+          </Grid>
           <ComboBox x:Name="DiagramCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
           <ComboBox x:Name="StationCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
           <ComboBox x:Name="DirectionCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
@@ -331,11 +354,31 @@
           </Grid>
           <Button Click="ApplyDelay_Click" Padding="8,4">列車の運行状況を更新</Button>
 
-          <TextBlock Text="列車ごとの追加情報" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
+          <TextBlock Text="列車ごとの内容編集" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
           <ListBox x:Name="DepartureList" Height="110" SelectionChanged="DepartureList_SelectionChanged"/>
           <Grid Margin="0,5,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0"><TextBlock Text="発時刻（HH:mm:ss）" Foreground="White"/><TextBox x:Name="DepartureTimeBox" Margin="0,3,0,4"/></StackPanel>
+            <StackPanel Grid.Column="2"><TextBlock Text="着時刻（空欄可）" Foreground="White"/><TextBox x:Name="ArrivalTimeBox" Margin="0,3,0,4"/></StackPanel>
+          </Grid>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0"><TextBlock Text="列車番号" Foreground="White"/><TextBox x:Name="DepartureTrainNumberBox" Margin="0,3,0,4"/></StackPanel>
+            <StackPanel Grid.Column="2"><TextBlock Text="列車種別" Foreground="White"/><TextBox x:Name="DepartureTypeBox" Margin="0,3,0,4"/></StackPanel>
+          </Grid>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0"><TextBlock Text="行先" Foreground="White"/><TextBox x:Name="DepartureDestinationBox" Margin="0,3,0,4"/></StackPanel>
+            <StackPanel Grid.Column="2"><TextBlock Text="番線" Foreground="White"/><TextBox x:Name="DeparturePlatformBox" Margin="0,3,0,4"/></StackPanel>
+          </Grid>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0"><TextBlock Text="列車名" Foreground="White"/><TextBox x:Name="DepartureTrainNameBox" Margin="0,3,0,4"/></StackPanel>
+            <StackPanel Grid.Column="2"><TextBlock Text="号数" Foreground="White"/><TextBox x:Name="DepartureTrainNameNumberBox" Margin="0,3,0,4"/></StackPanel>
+          </Grid>
+          <Grid Margin="0,5,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="82"/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0"><TextBlock Text="編成両数" Foreground="White"/><TextBox x:Name="FormationCarsBox" Margin="0,3,0,0"/></StackPanel>
+            <StackPanel Grid.Column="0"><TextBlock Text="編成両数" Foreground="White"/><TextBox x:Name="FormationCarsBox" Margin="0,3,0,4"/><TextBlock Text="遅延分" Foreground="White"/><TextBox x:Name="DepartureDelayBox" Margin="0,3,0,0"/></StackPanel>
             <StackPanel Grid.Column="2">
               <TextBlock Text="備考" Foreground="White"/>
               <WrapPanel Margin="0,2,0,0">
@@ -347,6 +390,7 @@
               <TextBox x:Name="DepartureRemarksBox" Margin="0,3,0,0" TextWrapping="Wrap" AcceptsReturn="True" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
             </StackPanel>
           </Grid>
+          <CheckBox x:Name="DepartureIsPassingCheck" Content="通過列車として扱う" Foreground="White" Margin="0,5,0,0"/>
           <Button Click="ApplyDepartureDetails_Click" Padding="8,4" Margin="0,5,0,0">選択列車へ適用</Button>
 
           <TextBlock Text="列車種別ごとの表示設定" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
@@ -382,6 +426,12 @@
               <TextBox x:Name="PhaseNameBox" Margin="0,3,0,5"/>
               <TextBlock Text="対象列車" Foreground="White"/>
               <ComboBox x:Name="PhaseTargetCombo" DisplayMemberPath="Label" Margin="0,3,0,5"/>
+              <TextBlock Text="対象番線（2つまで・空欄なら全番線）" Foreground="White"/>
+              <Grid Margin="0,3,0,5">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <ComboBox x:Name="PhasePlatform1Box" Grid.Column="0" IsEditable="True" ToolTip="番線1"/>
+                <ComboBox x:Name="PhasePlatform2Box" Grid.Column="2" IsEditable="True" ToolTip="番線2（省略可）"/>
+              </Grid>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0"><TextBlock Text="開始秒" Foreground="White"/><TextBox x:Name="PhaseStartBox" Text="-30" Margin="0,3,0,5"/></StackPanel>

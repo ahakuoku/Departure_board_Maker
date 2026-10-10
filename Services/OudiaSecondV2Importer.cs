@@ -168,11 +168,11 @@ public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyL
         var diagram = Diagrams.FirstOrDefault(item => item.Name == diagramName) ?? Diagrams[0];
         var connectedStationIndices = GetConnectedStationIndices(stationIndex);
         return diagram.Trains.Where(directionFilter)
-            .Select(train => ToDeparture(train, connectedStationIndices, includePassing)).Where(item => item is not null)
+            .Select(train => ToDeparture(train, connectedStationIndices, includePassing, diagram.Name)).Where(item => item is not null)
             .Cast<Departure>().OrderBy(item => item.DepartureTime).ToList();
     }
 
-    private Departure? ToDeparture(OudiaTrain train, IReadOnlyList<int> stationIndices, bool includePassing)
+    private Departure? ToDeparture(OudiaTrain train, IReadOnlyList<int> stationIndices, bool includePassing, string diagramName)
     {
         var stationVisits = stationIndices
             .Where(index => index >= 0 && index < train.StationTimes.Count)
@@ -221,7 +221,9 @@ public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyL
         var tracks = Stations[departureVisit.Index].Tracks;
         var platform = stationTime.TrackIndex >= 0 && stationTime.TrackIndex < tracks.Count && tracks[stationTime.TrackIndex].Length > 0
             ? tracks[stationTime.TrackIndex] : (stationTime.TrackIndex + 1).ToString(CultureInfo.InvariantCulture);
-        return new Departure { DepartureTime = eventTime.Value, ArrivalTime = arrivalTime,
+        return new Departure { SourceKey = string.Join("|", diagramName, train.Direction, train.Number,
+                train.Name, train.NameNumber, train.TypeIndex, eventTime.Value.Ticks,
+                string.Join(",", stationIndices)), DepartureTime = eventTime.Value, ArrivalTime = arrivalTime,
             TrainNumber = train.Number, TrainName = train.Name, TrainNameNumber = train.NameNumber,
             Destination = Stations[destinationIndex].Name,
             Platform = platform, Type = type, IsPassing = isPassing,

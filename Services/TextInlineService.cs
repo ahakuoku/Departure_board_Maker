@@ -162,7 +162,7 @@ public static class TextInlineService
             case "color":
                 try
                 {
-                    changed = current with { Foreground = (Brush)new BrushConverter().ConvertFromString(value.Trim())! };
+                    changed = current with { Foreground = BrushCacheService.Get(value.Trim(), current.Foreground) };
                     return true;
                 }
                 catch { return false; }
@@ -225,10 +225,7 @@ public static class TextInlineService
     }
 
     private static Brush ToBrush(string value, Brush fallback)
-    {
-        try { return (Brush)new BrushConverter().ConvertFromString(value)!; }
-        catch { return fallback; }
-    }
+        => BrushCacheService.Get(value, fallback);
 
     private sealed record InlineStyle(FontFamily FontFamily, double FontSize, Brush Foreground,
         FontWeight FontWeight, double CharacterSpacing);

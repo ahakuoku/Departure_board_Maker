@@ -48,7 +48,13 @@ public static class DepartureDisplayService
             string.Equals(rule.TrainType.Trim(), departure.Type, StringComparison.OrdinalIgnoreCase));
 
     public static bool MatchesPlatformFilter(BoardProject project, string platform) =>
-        Matches(platform, project.PlatformFilter1) || Matches(platform, project.PlatformFilter2);
+        MatchesAnyPlatform(platform, project.PlatformFilter1, project.PlatformFilter2);
+
+    public static bool MatchesAnyPlatform(string platform, string platform1, string platform2, bool emptyMatchesAll = false)
+    {
+        if (emptyMatchesAll && string.IsNullOrWhiteSpace(platform1) && string.IsNullOrWhiteSpace(platform2)) return true;
+        return Matches(platform, platform1) || Matches(platform, platform2);
+    }
 
     public static bool MatchesPlatformList(string platform, string configuredPlatforms) => configuredPlatforms
         .Split([',', '、', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

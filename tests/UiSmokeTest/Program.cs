@@ -44,6 +44,7 @@ internal static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         ValidateInlineMarkup();
+        ValidateMarqueeWaitDuration();
         var timeline = new TimelineWindow(project, () => { }, () => { }) { Opacity = 0, ShowInTaskbar = false };
         var display = new DisplayWindow { Opacity = 0, ShowInTaskbar = false };
         var main = new MainWindow { Opacity = 0, ShowInTaskbar = false };
@@ -103,6 +104,26 @@ internal static class Program
             throw new InvalidOperationException("スクロールが整数px単位になっていません。");
         Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・字間）");
         Console.WriteLine("OK: LEDスクロールの整数px移動");
+    }
+
+    private static void ValidateMarqueeWaitDuration()
+    {
+        var tile = new BoardTile
+        {
+            AnimationType = TileAnimationType.Marquee,
+            ScrollSpeed = 40,
+            TextRuns = [new BoardTextRun { Text = "[size=72]割込みスクロール確認[/size]", FontSize = 12 }]
+        };
+        var frame = new BoardFrame { DurationSeconds = 1, WaitForMarqueeCompletion = true, Tiles = [tile] };
+        var project = new BoardProject
+        {
+            Rows = 1, Columns = 1, RowHeights = [48], ColumnWidths = [100],
+            Scenes = [new BoardScene { Frames = [frame] }]
+        };
+        var duration = FrameSequenceEngine.GetDuration(frame, project, TimeSpan.Zero);
+        if (duration <= 5)
+            throw new InvalidOperationException("実際の字形幅によるスクロール完了時間が反映されていません。");
+        Console.WriteLine("OK: 部分書式を含む実字形幅でのスクロール完了待機");
     }
 
     private static void RenderLedFontSample(BoardProject project, string fontFamily, string outputPath)

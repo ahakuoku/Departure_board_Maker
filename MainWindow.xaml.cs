@@ -89,6 +89,9 @@ public partial class MainWindow : Window
     private CellAddress? _selectionStart;
     private CellAddress? _selectionEnd;
     private TextBox? _markupTargetTextBox;
+    private bool _editingPeriodicFrame;
+    private bool _changingFrameSelection;
+    private bool _loadingOudiaControls;
 
     public MainWindow()
     {
@@ -128,6 +131,12 @@ public partial class MainWindow : Window
         };
         _timer.Start();
         RefreshAll();
+        Loaded += async (_, _) =>
+        {
+            var lastPath = AppSettingsStore.Load().LastOudiaFilePath;
+            if (string.IsNullOrWhiteSpace(_project.OudiaFilePath) && File.Exists(lastPath))
+                await LoadOudiaAsync(lastPath, restoreSavedSelection: true, showErrors: false);
+        };
     }
 
     private void RefreshAll(BoardScene? selectedScene = null)
@@ -158,6 +167,7 @@ public partial class MainWindow : Window
         PhaseRuleList.SelectedItem = _project.DeparturePhaseRules.FirstOrDefault();
         TypeDisplayRuleList.SelectedItem = _project.TrainTypeDisplayRules.FirstOrDefault();
         DepartureList.SelectedItem = _project.Departures.FirstOrDefault();
+        OudiaFilePathBox.Text = _project.OudiaFilePath;
         DepartureRowAdvanceSecondsBox.Text = _project.DepartureRowAdvanceSeconds.ToString(CultureInfo.InvariantCulture);
         StationNameBox.Text = _project.StationName;
         NoticeTextBox.Text = _project.NoticeText;
@@ -199,8 +209,10 @@ public partial class MainWindow : Window
             if (scene is null) return null;
             ProjectStore.Normalize(scene);
             return _isEditing
-                ? FrameList.SelectedItem as BoardFrame ?? scene.Frames.FirstOrDefault()
-                : FrameSequenceEngine.GetActiveFrame(scene, _clock.Current.TimeOfDay);
+                ? (_editingPeriodicFrame
+                    ? PeriodicFrameList.SelectedItem as BoardFrame
+                    : FrameList.SelectedItem as BoardFrame ?? scene.Frames.FirstOrDefault())
+                : FrameSequenceEngine.GetActiveFrame(scene, _project, _clock.Current.TimeOfDay);
         }
     }
 
@@ -345,7 +357,7 @@ public partial class MainWindow : Window
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)
             _previewTileVisuals[tile] = new PreviewTileVisual(border, background, primary.Root, primary.Text,
-                animationType, animationInterval, waitForMarqueeCompletion);
+                animationType, animationInterval, waitForMarqueeCompletion, style);
         return border;
     }
 
@@ -519,6 +531,7 @@ public partial class MainWindow : Window
             var text = string.Concat(tile.TextRuns.Select(run => TileContentResolver.Resolve(run, _project, now)));
             var textChanged = !Equals(visual.Text.Tag, text);
             var style = TileStyleResolver.Resolve(tile, _project, now);
+            var styleChanged = visual.Style != style;
             var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
             if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
@@ -526,16 +539,20 @@ public partial class MainWindow : Window
                 RenderCurrentScene();
                 return;
             }
-            visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
-            visual.Text.FontSize = style.FontSize;
-            visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
-            visual.Background.Background = ToBrush(style.BackgroundColor, Brushes.Black);
-            if (textChanged)
+            if (styleChanged)
+            {
+                visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
+                visual.Text.FontSize = style.FontSize;
+                visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
+                visual.Background.Background = ToBrush(style.BackgroundColor, Brushes.Black);
+            }
+            if (textChanged || styleChanged)
             {
                 PopulateRuns(visual.Text, tile, now, style);
                 LedMaskService.ApplySourcePixelRasterization(_project, tile, visual.Text);
+                _previewTileVisuals[tile] = visual with { Style = style };
             }
-            if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
+            if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text,
                     TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion);
         }
@@ -700,7 +717,7 @@ public partial class MainWindow : Window
         run.Name = string.IsNullOrWhiteSpace(run.Text) ? _bindingOptions.First(option => option.Source == run.ContentSource).Label : run.Text;
         if (ApplyTemplateToAllCellsCheck.IsChecked == true)
         {
-            ProjectStore.ApplyTextTemplateToAllMatchingCells(_project, run);
+            ProjectStore.ApplyTextTemplateToAllMatchingCells(_project, run, _clock.Current.TimeOfDay);
             ApplyTemplateToAllCellsCheck.IsChecked = false;
         }
         ProjectStore.SyncLegacyText(tile);
@@ -1117,6 +1134,8 @@ public partial class MainWindow : Window
             _projectPath = dialog.FileName;
             _selectionStart = _selectionEnd = null;
             RefreshAll();
+            if (File.Exists(_project.OudiaFilePath))
+                await LoadOudiaAsync(_project.OudiaFilePath, restoreSavedSelection: true, showErrors: true);
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "読み込みエラー", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
@@ -1138,32 +1157,69 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog { Title = "OuDiaSecondV2 ファイルを選択", Filter = "OuDiaSecond V2 (*.oud2)|*.oud2" };
         if (dialog.ShowDialog() != true) return;
+        await LoadOudiaAsync(dialog.FileName, restoreSavedSelection: false, showErrors: true);
+    }
+
+    private async void ReloadOudia_Click(object sender, RoutedEventArgs e)
+    {
+        var path = string.IsNullOrWhiteSpace(_project.OudiaFilePath)
+            ? AppSettingsStore.Load().LastOudiaFilePath : _project.OudiaFilePath;
+        if (!File.Exists(path))
+        {
+            MessageBox.Show("保存されたOuDiaファイルが見つかりません。", "OuDia再読込", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        await LoadOudiaAsync(path, restoreSavedSelection: true, showErrors: true);
+    }
+
+    private async Task LoadOudiaAsync(string path, bool restoreSavedSelection, bool showErrors)
+    {
         try
         {
-            _oudia = await new OudiaSecondV2Importer().ImportAsync(dialog.FileName);
+            _oudia = await new OudiaSecondV2Importer().ImportAsync(path);
+            _project.OudiaFilePath = Path.GetFullPath(path);
+            OudiaFilePathBox.Text = _project.OudiaFilePath;
+            AppSettingsStore.Save(new AppSettings { LastOudiaFilePath = _project.OudiaFilePath });
+            _loadingOudiaControls = true;
             StyleTrainTypeBox.ItemsSource = _oudia.TrainTypes;
             DiagramCombo.ItemsSource = _oudia.Diagrams.Select(item => item.Name).ToList();
             StationCombo.ItemsSource = _oudia.Stations.Select(item => item.Name).ToList();
             DirectionCombo.ItemsSource = new[] { "下り", "上り" };
-            DiagramCombo.SelectedIndex = 0;
-            StationCombo.SelectedIndex = 0;
-            DirectionCombo.SelectedIndex = 0;
+            DiagramCombo.SelectedItem = restoreSavedSelection ? _project.OudiaDiagramName : null;
+            StationCombo.SelectedItem = restoreSavedSelection ? _project.OudiaStationName : null;
+            DirectionCombo.SelectedItem = restoreSavedSelection ? _project.OudiaDirection : null;
+            if (DiagramCombo.SelectedIndex < 0) DiagramCombo.SelectedIndex = 0;
+            if (StationCombo.SelectedIndex < 0) StationCombo.SelectedIndex = 0;
+            if (DirectionCombo.SelectedIndex < 0) DirectionCombo.SelectedIndex = 0;
+            _loadingOudiaControls = false;
             ApplyOudiaSelection();
         }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "読み込みエラー", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex)
+        {
+            _loadingOudiaControls = false;
+            if (showErrors) MessageBox.Show(ex.Message, "読み込みエラー", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
-    private void OudiaSelection_Changed(object sender, SelectionChangedEventArgs e) => ApplyOudiaSelection();
+    private void OudiaSelection_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loadingOudiaControls) ApplyOudiaSelection();
+    }
 
     private void ApplyOudiaSelection()
     {
         if (_oudia is null || DiagramCombo.SelectedItem is not string diagram ||
             StationCombo.SelectedIndex < 0 || DirectionCombo.SelectedItem is not string directionLabel) return;
+        _project.OudiaDiagramName = diagram;
+        _project.OudiaStationName = StationCombo.SelectedItem as string ?? "";
+        _project.OudiaDirection = directionLabel;
         var connectedStationIndices = _oudia.GetConnectedStationIndices(StationCombo.SelectedIndex);
         var platformChoices = connectedStationIndices.SelectMany(index => _oudia.Stations[index].Tracks)
             .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct().ToList();
         PlatformFilter1Box.ItemsSource = platformChoices;
         PlatformFilter2Box.ItemsSource = platformChoices;
+        PhasePlatform1Box.ItemsSource = platformChoices;
+        PhasePlatform2Box.ItemsSource = platformChoices;
         var direction = directionLabel == "上り" ? "Nobori" : "Kudari";
         var previous = _project.Departures.ToList();
         // 通過列車もプロジェクト内には保持し、表示の有無だけを設定で切り替える。
@@ -1174,12 +1230,12 @@ public partial class MainWindow : Window
             : _oudia.GetDepartures(diagram, StationCombo.SelectedIndex, direction, includePassing: true)).ToList();
         foreach (var departure in imported)
         {
-            var old = previous.FirstOrDefault(item => item.TrainNumber == departure.TrainNumber &&
-                item.DepartureTime == departure.DepartureTime && item.IsPassing == departure.IsPassing);
+            var old = previous.FirstOrDefault(item => !string.IsNullOrWhiteSpace(departure.SourceKey) &&
+                                                      item.SourceKey == departure.SourceKey)
+                      ?? previous.FirstOrDefault(item => item.TrainNumber == departure.TrainNumber &&
+                          item.DepartureTime == departure.DepartureTime && item.IsPassing == departure.IsPassing);
             if (old is null) continue;
-            departure.FormationCars = old.FormationCars;
-            departure.Remarks = old.Remarks;
-            departure.DelayMinutes = old.DelayMinutes;
+            CopyDepartureEdits(old, departure);
         }
         _project.Departures = imported;
         _project.StationName = StationCombo.SelectedItem as string ?? _project.StationName;
@@ -1209,6 +1265,22 @@ public partial class MainWindow : Window
         RefreshAll(board);
     }
 
+    private static void CopyDepartureEdits(Departure source, Departure target)
+    {
+        target.DepartureTime = source.DepartureTime;
+        target.ArrivalTime = source.ArrivalTime;
+        target.TrainNumber = source.TrainNumber;
+        target.TrainName = source.TrainName;
+        target.TrainNameNumber = source.TrainNameNumber;
+        target.Destination = source.Destination;
+        target.Platform = source.Platform;
+        target.Type = source.Type;
+        target.DelayMinutes = source.DelayMinutes;
+        target.FormationCars = source.FormationCars;
+        target.Remarks = source.Remarks;
+        target.IsPassing = source.IsPassing;
+    }
+
     private void ApplyDepartureDisplaySettings_Click(object sender, RoutedEventArgs e)
     {
         CaptureHistory();
@@ -1235,17 +1307,48 @@ public partial class MainWindow : Window
     private void DepartureList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var departure = DepartureList.SelectedItem as Departure;
+        DepartureTimeBox.Text = departure is null ? "" : departure.DepartureTime.ToString(@"hh\:mm\:ss");
+        ArrivalTimeBox.Text = departure?.ArrivalTime?.ToString(@"hh\:mm\:ss") ?? "";
+        DepartureTrainNumberBox.Text = departure?.TrainNumber ?? "";
+        DepartureTypeBox.Text = departure?.Type ?? "";
+        DepartureDestinationBox.Text = departure?.Destination ?? "";
+        DeparturePlatformBox.Text = departure?.Platform ?? "";
+        DepartureTrainNameBox.Text = departure?.TrainName ?? "";
+        DepartureTrainNameNumberBox.Text = departure?.TrainNameNumber ?? "";
         FormationCarsBox.Text = (departure?.FormationCars ?? 0).ToString(CultureInfo.InvariantCulture);
+        DepartureDelayBox.Text = (departure?.DelayMinutes ?? 0).ToString(CultureInfo.InvariantCulture);
         DepartureRemarksBox.Text = departure?.Remarks ?? "";
+        DepartureIsPassingCheck.IsChecked = departure?.IsPassing ?? false;
     }
 
     private void ApplyDepartureDetails_Click(object sender, RoutedEventArgs e)
     {
         if (DepartureList.SelectedItem is not Departure departure) return;
+        if (!TryParseClock(DepartureTimeBox.Text, out var departureTime) ||
+            (!string.IsNullOrWhiteSpace(ArrivalTimeBox.Text) && !TryParseClock(ArrivalTimeBox.Text, out _)))
+        {
+            MessageBox.Show("発時刻と着時刻は HH:mm または HH:mm:ss で入力してください。", "列車編集",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         CaptureHistory();
+        departure.DepartureTime = departureTime;
+        departure.ArrivalTime = string.IsNullOrWhiteSpace(ArrivalTimeBox.Text)
+            ? null : TryParseClock(ArrivalTimeBox.Text, out var arrivalTime) ? arrivalTime : null;
+        departure.TrainNumber = DepartureTrainNumberBox.Text.Trim();
+        departure.Type = DepartureTypeBox.Text.Trim();
+        departure.Destination = DepartureDestinationBox.Text.Trim();
+        departure.Platform = DeparturePlatformBox.Text.Trim();
+        departure.TrainName = DepartureTrainNameBox.Text.Trim();
+        departure.TrainNameNumber = DepartureTrainNameNumberBox.Text.Trim();
         departure.FormationCars = int.TryParse(FormationCarsBox.Text, out var cars) ? Math.Clamp(cars, 0, 99) : 0;
+        departure.DelayMinutes = int.TryParse(DepartureDelayBox.Text, out var delay) ? Math.Clamp(delay, 0, 1440) : 0;
         departure.Remarks = DepartureRemarksBox.Text;
-        DepartureList.Items.Refresh();
+        departure.IsPassing = DepartureIsPassingCheck.IsChecked == true;
+        _project.Departures = _project.Departures.OrderBy(item => item.DepartureTime).ToList();
+        DepartureList.ItemsSource = null;
+        DepartureList.ItemsSource = _project.Departures;
+        DepartureList.SelectedItem = departure;
         RefreshPhaseOutput();
     }
 
@@ -1369,29 +1472,52 @@ public partial class MainWindow : Window
         RenderCurrentScene();
     }
 
-    private void RefreshFrameList(BoardFrame? selected = null)
+    private void RefreshFrameList(BoardFrame? selected = null, bool periodic = false)
     {
         if (SceneList.SelectedItem is not BoardScene scene)
         {
             FrameList.ItemsSource = null;
+            PeriodicFrameList.ItemsSource = null;
             FrameNameBox.Text = "";
             return;
         }
         ProjectStore.Normalize(scene);
+        _changingFrameSelection = true;
         FrameList.ItemsSource = null;
         FrameList.ItemsSource = scene.Frames;
+        PeriodicFrameList.ItemsSource = null;
+        PeriodicFrameList.ItemsSource = scene.PeriodicFrames;
         var rowOptions = Enumerable.Range(0, _project.Rows).Select(row => new FrameRowOption(row, $"{row + 1}行目"))
             .Prepend(new FrameRowOption(-1, "全行")).ToList();
         FrameTargetRowCombo.ItemsSource = rowOptions;
+        PeriodicFrameTargetRowCombo.ItemsSource = rowOptions;
         FrameSyncRowCombo.ItemsSource = rowOptions.Select(option => option.Row < 0
             ? new FrameRowOption(-1, "同期しない") : option).ToList();
         FramePhaseCombo.ItemsSource = _project.DeparturePhaseRules
             .Select(rule => new FramePhaseOption(rule.Id, rule.Name)).Prepend(new FramePhaseOption("", "常時表示")).ToList();
         FrameSyncTargetCombo.ItemsSource = scene.Frames;
-        FrameList.SelectedItem = selected ?? scene.Frames.FirstOrDefault();
+        _editingPeriodicFrame = periodic && selected is not null;
+        if (_editingPeriodicFrame) PeriodicFrameList.SelectedItem = selected;
+        else FrameList.SelectedItem = selected ?? scene.Frames.FirstOrDefault();
+        _changingFrameSelection = false;
+        if (_editingPeriodicFrame) UpdatePeriodicFrameEditor();
+        else UpdateNormalFrameEditor();
     }
 
     private void FrameList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_changingFrameSelection || FrameList.SelectedItem is not BoardFrame) return;
+        _changingFrameSelection = true;
+        PeriodicFrameList.SelectedItem = null;
+        _changingFrameSelection = false;
+        _editingPeriodicFrame = false;
+        UpdateNormalFrameEditor();
+        _selectionStart = _selectionEnd = null;
+        UpdateCellEditor();
+        RenderCurrentScene();
+    }
+
+    private void UpdateNormalFrameEditor()
     {
         var frame = FrameList.SelectedItem as BoardFrame;
         FrameNameBox.Text = frame?.Name ?? "";
@@ -1404,9 +1530,30 @@ public partial class MainWindow : Window
         FrameSyncRowCombo.SelectedItem = (FrameSyncRowCombo.ItemsSource as IEnumerable<FrameRowOption>)?
             .FirstOrDefault(option => option.Row == (frame?.SyncTargetRow ?? -1));
         FrameSyncTargetCombo.SelectedItem = CurrentScene?.Frames.FirstOrDefault(item => item.Id == frame?.SyncTargetFrameId);
+    }
+
+    private void PeriodicFrameList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_changingFrameSelection || PeriodicFrameList.SelectedItem is not BoardFrame) return;
+        _changingFrameSelection = true;
+        FrameList.SelectedItem = null;
+        _changingFrameSelection = false;
+        _editingPeriodicFrame = true;
+        UpdatePeriodicFrameEditor();
         _selectionStart = _selectionEnd = null;
         UpdateCellEditor();
         RenderCurrentScene();
+    }
+
+    private void UpdatePeriodicFrameEditor()
+    {
+        var frame = PeriodicFrameList.SelectedItem as BoardFrame;
+        PeriodicFrameNameBox.Text = frame?.Name ?? "";
+        PeriodicFrameIntervalBox.Text = (frame?.PeriodicIntervalSeconds ?? 30).ToString("0.##", CultureInfo.InvariantCulture);
+        PeriodicFrameDurationBox.Text = (frame?.DurationSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
+        PeriodicFrameTargetRowCombo.SelectedItem = (PeriodicFrameTargetRowCombo.ItemsSource as IEnumerable<FrameRowOption>)?
+            .FirstOrDefault(option => option.Row == (frame?.TargetRow ?? -1));
+        PeriodicFrameWaitMarqueeCheck.IsChecked = frame?.WaitForMarqueeCompletion ?? false;
     }
 
     private void AddFrame_Click(object sender, RoutedEventArgs e)
@@ -1416,6 +1563,57 @@ public partial class MainWindow : Window
         var frame = new BoardFrame { Name = $"表示 {scene.Frames.Count + 1}" };
         scene.Frames.Add(frame);
         RefreshFrameList(frame);
+    }
+
+    private void AddPeriodicFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene) return;
+        CaptureHistory();
+        var frame = new BoardFrame
+        {
+            Name = $"定期割込み {scene.PeriodicFrames.Count + 1}", PeriodicIntervalSeconds = 30,
+            WaitForMarqueeCompletion = true
+        };
+        scene.PeriodicFrames.Add(frame);
+        RefreshFrameList(frame, periodic: true);
+    }
+
+    private void DuplicatePeriodicFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene || PeriodicFrameList.SelectedItem is not BoardFrame source) return;
+        CaptureHistory();
+        var clone = ProjectStore.CloneFrame(source);
+        var index = scene.PeriodicFrames.IndexOf(source);
+        scene.PeriodicFrames.Insert(index + 1, clone);
+        RefreshFrameList(clone, periodic: true);
+    }
+
+    private void DeletePeriodicFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene || PeriodicFrameList.SelectedItem is not BoardFrame frame) return;
+        CaptureHistory();
+        var index = scene.PeriodicFrames.IndexOf(frame);
+        scene.PeriodicFrames.Remove(frame);
+        if (scene.PeriodicFrames.Count > 0)
+            RefreshFrameList(scene.PeriodicFrames[Math.Min(index, scene.PeriodicFrames.Count - 1)], periodic: true);
+        else
+            RefreshFrameList(scene.Frames.FirstOrDefault());
+    }
+
+    private void ApplyPeriodicFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (PeriodicFrameList.SelectedItem is not BoardFrame frame) return;
+        CaptureHistory();
+        frame.Name = string.IsNullOrWhiteSpace(PeriodicFrameNameBox.Text) ? frame.Name : PeriodicFrameNameBox.Text.Trim();
+        frame.DurationSeconds = double.TryParse(PeriodicFrameDurationBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var duration)
+            ? Math.Clamp(duration, 0.2, 3600) : 2;
+        frame.PeriodicIntervalSeconds = double.TryParse(PeriodicFrameIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval)
+            ? Math.Clamp(interval, frame.DurationSeconds, 86400) : 30;
+        frame.TargetRow = (PeriodicFrameTargetRowCombo.SelectedItem as FrameRowOption)?.Row ?? -1;
+        frame.WaitForMarqueeCompletion = PeriodicFrameWaitMarqueeCheck.IsChecked == true;
+        PeriodicFrameIntervalBox.Text = frame.PeriodicIntervalSeconds.ToString("0.##", CultureInfo.InvariantCulture);
+        PeriodicFrameList.Items.Refresh();
+        RenderCurrentScene();
     }
 
     private void DuplicateFrame_Click(object sender, RoutedEventArgs e)
@@ -1542,6 +1740,8 @@ public partial class MainWindow : Window
         PhaseEnabledCheck.IsChecked = rule.Enabled;
         PhaseNameBox.Text = rule.Name;
         PhaseTargetCombo.SelectedItem = _phaseTargetOptions.First(option => option.Target == rule.Target);
+        PhasePlatform1Box.Text = rule.Platform1;
+        PhasePlatform2Box.Text = rule.Platform2;
         PhaseStartBox.Text = rule.RelativeStartSeconds.ToString(CultureInfo.InvariantCulture);
         PhaseEndBox.Text = rule.RelativeEndSeconds.ToString(CultureInfo.InvariantCulture);
         PhaseStatusTextBox.Text = rule.StatusText;
@@ -1603,6 +1803,8 @@ public partial class MainWindow : Window
         rule.Enabled = PhaseEnabledCheck.IsChecked == true;
         rule.Name = string.IsNullOrWhiteSpace(PhaseNameBox.Text) ? "運行フェーズ" : PhaseNameBox.Text.Trim();
         rule.Target = (PhaseTargetCombo.SelectedItem as PhaseTargetOption)?.Target ?? DeparturePhaseTarget.All;
+        rule.Platform1 = PhasePlatform1Box.Text.Trim();
+        rule.Platform2 = PhasePlatform2Box.Text.Trim();
         rule.RelativeStartSeconds = int.TryParse(PhaseStartBox.Text, out var start) ? start : -30;
         rule.RelativeEndSeconds = int.TryParse(PhaseEndBox.Text, out var end) ? end : 0;
         if (rule.RelativeStartSeconds > rule.RelativeEndSeconds)
@@ -1917,11 +2119,14 @@ public partial class MainWindow : Window
 
     private void ClearOudiaControls()
     {
+        OudiaFilePathBox.Text = _project.OudiaFilePath;
         DiagramCombo.ItemsSource = null;
         StationCombo.ItemsSource = null;
         DirectionCombo.ItemsSource = null;
         PlatformFilter1Box.ItemsSource = null;
         PlatformFilter2Box.ItemsSource = null;
+        PhasePlatform1Box.ItemsSource = null;
+        PhasePlatform2Box.ItemsSource = null;
         ImportSummary.Text = "";
     }
 
@@ -1947,10 +2152,7 @@ public partial class MainWindow : Window
         tile.Column <= bounds.Column2 && tile.Column + tile.ColumnSpan - 1 >= bounds.Column1;
 
     private static Brush ToBrush(string value, Brush fallback)
-    {
-        try { return (Brush)new BrushConverter().ConvertFromString(value)!; }
-        catch { return fallback; }
-    }
+        => BrushCacheService.Get(value, fallback);
 
     private static string NormalizeColor(string value, string fallback)
     {
@@ -2051,7 +2253,8 @@ public partial class MainWindow : Window
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
     private sealed record PreviewTileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
-        TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion);
+        TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
+        EffectiveTileStyle Style);
     private sealed record FrameRowOption(int Row, string Label);
     private sealed record FramePhaseOption(string Id, string Label);
     private sealed record BindingOption(TileContentSource Source, string Label);

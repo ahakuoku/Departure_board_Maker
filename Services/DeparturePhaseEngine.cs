@@ -29,12 +29,17 @@ public static class DeparturePhaseEngine
             .FirstOrDefault();
     }
 
-    public static bool MatchesTarget(DeparturePhaseRule rule, Departure departure) => rule.Target switch
+    public static bool MatchesTarget(DeparturePhaseRule rule, Departure departure)
     {
-        DeparturePhaseTarget.StoppingTrains => !departure.IsPassing,
-        DeparturePhaseTarget.PassingTrains => departure.IsPassing,
-        _ => true
-    };
+        var typeMatches = rule.Target switch
+        {
+            DeparturePhaseTarget.StoppingTrains => !departure.IsPassing,
+            DeparturePhaseTarget.PassingTrains => departure.IsPassing,
+            _ => true
+        };
+        return typeMatches && DepartureDisplayService.MatchesAnyPlatform(
+            departure.Platform, rule.Platform1, rule.Platform2, emptyMatchesAll: true);
+    }
 
     public static string GetStatusText(BoardProject project, Departure departure, TimeSpan currentTime)
     {

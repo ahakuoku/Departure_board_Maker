@@ -4,6 +4,10 @@ namespace DepartureBoardSimulator.Models;
 
 public sealed class BoardProject
 {
+    public string OudiaFilePath { get; set; } = "";
+    public string OudiaDiagramName { get; set; } = "";
+    public string OudiaStationName { get; set; } = "";
+    public string OudiaDirection { get; set; } = "下り";
     public int Rows { get; set; } = 3;
     public int Columns { get; set; } = 2;
     public List<double> RowHeights { get; set; } = [96, 96, 96];
@@ -42,6 +46,8 @@ public sealed class DeparturePhaseRule
     public string Name { get; set; } = "運行フェーズ";
     public bool Enabled { get; set; } = true;
     public DeparturePhaseTarget Target { get; set; }
+    public string Platform1 { get; set; } = "";
+    public string Platform2 { get; set; } = "";
     public int RelativeStartSeconds { get; set; } = -30;
     public int RelativeEndSeconds { get; set; }
     public string StatusText { get; set; } = "まもなく発車";
@@ -95,6 +101,8 @@ public sealed class BoardScene
     public string Name { get; set; } = "新しいシーン";
     public bool IsDepartureBoard { get; set; }
     public List<BoardFrame> Frames { get; set; } = [];
+    /// <summary>通常ループへ一定間隔で割り込むフレーム。</summary>
+    public List<BoardFrame> PeriodicFrames { get; set; } = [];
 
     // ソース互換用のプロキシ。新形式では先頭フレームを返し、旧JSONのTilesは
     // LegacyTilesを経由してProjectStore.Normalizeで先頭フレームへ移行する。
@@ -123,6 +131,8 @@ public sealed class BoardFrame
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "表示 1";
     public double DurationSeconds { get; set; } = 2;
+    /// <summary>定期割込みフレームの表示間隔（秒）。通常フレームでは使用しない。</summary>
+    public double PeriodicIntervalSeconds { get; set; } = 30;
     /// <summary>-1 は全行、0 以上はその行だけをこのフレームで差し替える。</summary>
     public int TargetRow { get; set; } = -1;
     public bool WaitForMarqueeCompletion { get; set; }
@@ -234,6 +244,8 @@ public enum SceneTriggerType
 
 public sealed class Departure
 {
+    /// <summary>OuDia再読込時に手編集を引き継ぐための、読込元上の安定した識別子。</summary>
+    public string SourceKey { get; set; } = "";
     public TimeSpan DepartureTime { get; set; }
     public TimeSpan? ArrivalTime { get; set; }
     public string TrainNumber { get; set; } = "";

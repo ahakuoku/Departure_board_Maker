@@ -23,11 +23,20 @@ public static class ProjectStore
 
     public static void Normalize(BoardProject project)
     {
+        project.OudiaFilePath ??= "";
+        project.OudiaDiagramName ??= "";
+        project.OudiaStationName ??= "";
+        project.OudiaDirection = project.OudiaDirection is "上り" or "下り" ? project.OudiaDirection : "下り";
         project.Departures ??= [];
         project.TrainTypeDisplayRules ??= [];
         project.DeparturePhaseRules ??= [];
         foreach (var rule in project.DeparturePhaseRules)
+        {
             if (!Enum.IsDefined(rule.Target)) rule.Target = DeparturePhaseTarget.All;
+            rule.Platform1 ??= "";
+            rule.Platform2 ??= "";
+        }
+        foreach (var departure in project.Departures) departure.SourceKey ??= "";
         project.PassingDestinationText ??= "通過";
         project.MinimumConsecutivePassingCount = Math.Clamp(project.MinimumConsecutivePassingCount, 2, 99);
         project.LedScale = Math.Clamp(project.LedScale, 2, 16);
@@ -41,17 +50,24 @@ public static class ProjectStore
 
     public static void Normalize(BoardScene scene)
     {
+        scene.PeriodicFrames ??= [];
         if (scene.Frames.Count == 0)
             scene.Frames.Add(new BoardFrame { Name = "表示 1", Tiles = scene.Tiles });
         foreach (var frame in scene.Frames)
-        {
-            frame.DurationSeconds = Math.Clamp(frame.DurationSeconds, 0.2, 3600);
-            frame.TargetRow = Math.Max(-1, frame.TargetRow);
-            frame.SyncTargetRow = Math.Max(-1, frame.SyncTargetRow);
-            frame.RequiredPhaseRuleId ??= "";
-            frame.SyncTargetFrameId ??= "";
-            foreach (var tile in frame.Tiles) Normalize(tile);
-        }
+            NormalizeFrame(frame);
+        foreach (var frame in scene.PeriodicFrames)
+            NormalizeFrame(frame, periodic: true);
+    }
+
+    private static void NormalizeFrame(BoardFrame frame, bool periodic = false)
+    {
+        frame.DurationSeconds = Math.Clamp(frame.DurationSeconds, 0.2, 3600);
+        frame.PeriodicIntervalSeconds = Math.Clamp(frame.PeriodicIntervalSeconds, frame.DurationSeconds, 86400);
+        frame.TargetRow = Math.Max(-1, frame.TargetRow);
+        frame.SyncTargetRow = periodic ? -1 : Math.Max(-1, frame.SyncTargetRow);
+        frame.RequiredPhaseRuleId = periodic ? "" : frame.RequiredPhaseRuleId ?? "";
+        frame.SyncTargetFrameId = periodic ? "" : frame.SyncTargetFrameId ?? "";
+        foreach (var tile in frame.Tiles) Normalize(tile);
     }
 
     public static void Normalize(BoardTile tile)
@@ -87,14 +103,20 @@ public static class ProjectStore
         tile.TextColor = run.TextColor;
     }
 
-    public static int ApplyTextTemplateToAllMatchingCells(BoardProject project, BoardTextRun source)
+    public static int ApplyTextTemplateToAllMatchingCells(BoardProject project, BoardTextRun source,
+        TimeSpan? currentTime = null)
     {
         var changed = 0;
-        foreach (var tile in project.Scenes.SelectMany(scene => scene.Frames).SelectMany(frame => frame.Tiles))
+        var upcoming = UsesDeparture(source.ContentSource)
+            ? TileContentResolver.GetUpcoming(project, currentTime ?? TimeSpan.Zero).ToList()
+            : [];
+        var sourceDeparture = upcoming.ElementAtOrDefault(Math.Max(0, source.DepartureOffset));
+        foreach (var tile in project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).SelectMany(frame => frame.Tiles))
         {
             Normalize(tile);
             foreach (var target in tile.TextRuns.Where(target =>
-                         !ReferenceEquals(target, source) && target.ContentSource == source.ContentSource))
+                         !ReferenceEquals(target, source) && target.ContentSource == source.ContentSource &&
+                         MatchesTemplateDestination(source, target, upcoming, sourceDeparture)))
             {
                 target.Text = source.Text;
                 target.UseCustomText = source.UseCustomText;
@@ -106,6 +128,23 @@ public static class ProjectStore
         return changed;
     }
 
+    private static bool MatchesTemplateDestination(BoardTextRun source, BoardTextRun target,
+        IReadOnlyList<Departure> upcoming, Departure? sourceDeparture)
+    {
+        if (!UsesDeparture(source.ContentSource)) return true;
+        if (sourceDeparture is null) return target.DepartureOffset == source.DepartureOffset;
+        var targetDeparture = upcoming.ElementAtOrDefault(Math.Max(0, target.DepartureOffset));
+        return targetDeparture is not null && string.Equals(targetDeparture.Destination,
+            sourceDeparture.Destination, StringComparison.Ordinal);
+    }
+
+    private static bool UsesDeparture(TileContentSource source) => source is
+        TileContentSource.DepartureTime or TileContentSource.TrainType or TileContentSource.Destination or
+        TileContentSource.Platform or TileContentSource.TrainNumber or TileContentSource.TrainName or
+        TileContentSource.TrainNameNumber or TileContentSource.Summary or TileContentSource.DelayStatus or
+        TileContentSource.DeparturePhase or TileContentSource.FormationCars or TileContentSource.Remarks or
+        TileContentSource.PlatformLeftArrow or TileContentSource.PlatformRightArrow;
+
     public static BoardScene CloneScene(BoardScene scene)
     {
         Normalize(scene);
@@ -115,6 +154,7 @@ public static class ProjectStore
         clone.Id = Guid.NewGuid().ToString("N");
         clone.Name += " のコピー";
         foreach (var frame in clone.Frames) frame.Id = Guid.NewGuid().ToString("N");
+        foreach (var frame in clone.PeriodicFrames) frame.Id = Guid.NewGuid().ToString("N");
         return clone;
     }
 
