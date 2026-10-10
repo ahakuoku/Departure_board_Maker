@@ -1,8 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
 using DepartureBoardSimulator.Models;
 
 namespace DepartureBoardSimulator.Services;
@@ -17,6 +15,12 @@ public static class LedMaskService
             return;
         }
 
+        visual.Width = double.NaN;
+        visual.Height = double.NaN;
+        visual.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        // キャッシュ1pxと論理1pxの幅を一致させる。端数幅のままキャッシュすると右端ほど位相がずれる。
+        visual.Width = Math.Max(1, Math.Ceiling(visual.DesiredSize.Width));
+        visual.Height = Math.Max(1, Math.Ceiling(visual.DesiredSize.Height));
         // 拡大前のWPF描画を等倍で確定し、ボード全体のLED倍率で拡大する。
         visual.CacheMode = new BitmapCache
         {
@@ -33,43 +37,44 @@ public static class LedMaskService
         RenderOptions.SetEdgeMode(visual, EdgeMode.Aliased);
     }
 
-    public static Rectangle? CreateCellOverlay(BoardProject project, BoardTile tile)
+    public static void ApplyCellMask(BoardProject project, BoardTile tile, FrameworkElement visual)
     {
-        if (!project.LedModeEnabled || !tile.UseLedEffect) return null;
-        var scale = Math.Clamp(project.LedScale, 2, 16);
-        var diameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
-        var stride = scale * 4;
-        var pixels = new byte[stride * scale];
-        var radius = scale * diameter / 2;
-        var center = (scale - 1) / 2.0;
-        for (var y = 0; y < scale; y++)
-        for (var x = 0; x < scale; x++)
+        if (!project.LedModeEnabled || !tile.UseLedEffect)
         {
-            var outside = Math.Pow(x - center, 2) + Math.Pow(y - center, 2) > radius * radius;
-            var offset = y * stride + x * 4;
-            pixels[offset + 3] = outside ? (byte)255 : (byte)0;
+            visual.OpacityMask = null;
+            visual.CacheMode = null;
+            return;
         }
-        var bitmap = BitmapSource.Create(scale, scale, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
-        bitmap.Freeze();
-        var brush = new ImageBrush(bitmap)
+        var diameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
+        // 内容そのものを円形ドットで抜く。同一ビジュアル内で合成するため、別レイヤーとの位相差が生じない。
+        var dot = new EllipseGeometry(new Point(0.5, 0.5), diameter / 2, diameter / 2);
+        dot.Freeze();
+        var drawing = new GeometryDrawing(Brushes.White, null, dot);
+        drawing.Freeze();
+        var brush = new DrawingBrush(drawing)
         {
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Viewbox = new Rect(0, 0, 1, 1),
             TileMode = TileMode.Tile,
             ViewportUnits = BrushMappingMode.Absolute,
-            // ボード全体がLED倍率で拡大されるため、拡大前の1pxごとに1ドットを置く。
             Viewport = new Rect(0, 0, 1, 1),
-            Stretch = Stretch.Fill
+            Stretch = Stretch.Fill,
+            AlignmentX = AlignmentX.Left,
+            AlignmentY = AlignmentY.Top
         };
         brush.Freeze();
-        var overlay = new Rectangle
+        visual.OpacityMask = brush;
+        // 文字／画像とドットマスクを同じ等倍キャッシュへ合成してから拡大する。
+        // 親Viewboxが非整数倍率でも、両者が別々に再サンプリングされないため位相はずれない。
+        visual.CacheMode = new BitmapCache
         {
-            Fill = brush,
-            IsHitTestVisible = false,
-            SnapsToDevicePixels = true,
-            UseLayoutRounding = true
+            RenderAtScale = 1,
+            EnableClearType = false,
+            SnapsToDevicePixels = true
         };
-        // ボード拡大後もドット境界を補間しない。
-        RenderOptions.SetBitmapScalingMode(overlay, BitmapScalingMode.NearestNeighbor);
-        RenderOptions.SetEdgeMode(overlay, EdgeMode.Aliased);
-        return overlay;
+        visual.SnapsToDevicePixels = true;
+        visual.UseLayoutRounding = true;
+        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
+        RenderOptions.SetEdgeMode(visual, EdgeMode.Aliased);
     }
 }

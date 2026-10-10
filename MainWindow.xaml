@@ -3,6 +3,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="発車標シミュレーター" Width="1420" Height="860" MinWidth="1050" MinHeight="680"
         Background="#202020" PreviewKeyDown="Window_PreviewKeyDown">
+  <Window.Resources>
+    <Style x:Key="InlineFormatButton" TargetType="Button">
+      <Setter Property="Padding" Value="5,2"/>
+      <Setter Property="Margin" Value="0,0,4,3"/>
+      <Setter Property="FontSize" Value="11"/>
+    </Style>
+  </Window.Resources>
   <DockPanel Margin="12">
     <ToolBar DockPanel.Dock="Top">
       <Button Click="NewProject_Click">新規</Button>
@@ -136,18 +143,38 @@
               <TextBox x:Name="DepartureOffsetBox" Text="0" Margin="0,3,0,7"/>
 
               <TextBlock Text="固定文字／表示テンプレート" Foreground="White"/>
+              <WrapPanel Margin="0,2,0,1">
+                <TextBlock Text="選択文字の書式:" Foreground="#BBBBBB" VerticalAlignment="Center" Margin="0,0,5,3"/>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">文字色</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+              </WrapPanel>
               <TextBox x:Name="StaticTextBox" Margin="0,3,0,4" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" VerticalScrollBarVisibility="Auto" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
               <CheckBox x:Name="UseCustomTextCheck" Content="OuDiaの値をこの文字で置換（{value}で元の値を挿入）" Foreground="White" Margin="0,0,0,4"/>
+              <CheckBox x:Name="ApplyTemplateToAllCellsCheck" Content="表示テンプレートを全セルへ適用（全シーン・全フレームの同じ表示項目）" Foreground="White" Margin="0,0,0,4"/>
               <CheckBox x:Name="BreakBeforeCheck" Content="この文字・情報の前で改行する" Foreground="White" Margin="0,0,0,7"/>
 
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
                   <TextBlock Text="前置文字" Foreground="White"/>
+                  <WrapPanel Margin="0,2,0,1">
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+                  </WrapPanel>
                   <TextBox x:Name="PrefixBox" Margin="0,3,0,7" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                   <TextBlock Text="後置文字" Foreground="White"/>
+                  <WrapPanel Margin="0,2,0,1">
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+                  </WrapPanel>
                   <TextBox x:Name="SuffixBox" Margin="0,3,0,7" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
                 </StackPanel>
               </Grid>
@@ -166,19 +193,6 @@
                   <CheckBox x:Name="TextRunBoldCheck" Content="太字" Foreground="White" Margin="0,6,0,7"/>
                 </StackPanel>
               </Grid>
-
-              <Border BorderBrush="#555" BorderThickness="1" Padding="7" Margin="0,2,0,9">
-                <StackPanel>
-                  <TextBlock Text="選択文字へ書式を設定" Foreground="White" FontWeight="Bold"/>
-                  <TextBlock Text="文字欄で範囲を選択し、下のボタンを押します。OuDia値は {value} を選択できます。" Foreground="#BBBBBB" TextWrapping="Wrap" Margin="0,2,0,5"/>
-                  <WrapPanel>
-                    <Button Click="InsertFontMarkup_Click" Padding="6,3" Margin="0,0,5,4">フォント</Button>
-                    <Button Click="InsertSizeMarkup_Click" Padding="6,3" Margin="0,0,5,4">大きさ</Button>
-                    <Button Click="InsertColorMarkup_Click" Padding="6,3" Margin="0,0,5,4">文字色</Button>
-                    <Button Click="InsertSpacingMarkup_Click" Padding="6,3" Margin="0,0,5,4">字間</Button>
-                  </WrapPanel>
-                </StackPanel>
-              </Border>
 
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -257,6 +271,13 @@
           <CheckBox x:Name="IncludePassingTrainsCheck" Content="通過列車も読み込む" Foreground="White" Margin="0,6,0,0"/>
           <CheckBox x:Name="ShowPassingTrainTimesCheck" Content="通過列車の時刻を表示する" Foreground="White"/>
           <CheckBox x:Name="ShowPassingTextInDestinationCheck" Content="通過列車の行先欄を指定文字にする" Foreground="White" IsChecked="True"/>
+          <WrapPanel Margin="18,2,0,0">
+            <TextBlock Text="選択文字の書式:" Foreground="#BBBBBB" VerticalAlignment="Center" Margin="0,0,5,3"/>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+          </WrapPanel>
           <TextBox x:Name="PassingDestinationTextBox" Text="通過" Margin="18,3,0,3" ToolTip="行先欄に表示する文字" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
           <CheckBox x:Name="HidePassingTrainTypeCheck" Content="通過列車の種別を表示しない" Foreground="White" IsChecked="True"/>
           <CheckBox x:Name="CollapseConsecutivePassingTrainsCheck" Content="連続する通過列車を1列車分にまとめる" Foreground="White"/>
@@ -279,8 +300,22 @@
           <Button Click="ApplyDepartureDisplaySettings_Click" Padding="8,4">列車抽出・番線表示設定を適用</Button>
           <TextBlock x:Name="ImportSummary" Foreground="#CCCCCC" Margin="0,4" TextWrapping="Wrap"/>
           <TextBlock Text="駅名" Foreground="White" Margin="0,8,0,0"/>
+          <WrapPanel Margin="0,2,0,0">
+            <TextBlock Text="選択文字の書式:" Foreground="#BBBBBB" VerticalAlignment="Center" Margin="0,0,5,3"/>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+          </WrapPanel>
           <TextBox x:Name="StationNameBox" Margin="0,3,0,5" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
           <TextBlock Text="案内・運行情報" Foreground="White"/>
+          <WrapPanel Margin="0,2,0,0">
+            <TextBlock Text="選択文字の書式:" Foreground="#BBBBBB" VerticalAlignment="Center" Margin="0,0,5,3"/>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+          </WrapPanel>
           <TextBox x:Name="NoticeTextBox" Margin="0,3,0,5" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="48" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
           <Button Click="ApplyBoardInfo_Click" Padding="8,4">駅名・案内を更新</Button>
           <Grid Margin="0,8,0,0">
@@ -301,7 +336,16 @@
           <Grid Margin="0,5,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="82"/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0"><TextBlock Text="編成両数" Foreground="White"/><TextBox x:Name="FormationCarsBox" Margin="0,3,0,0"/></StackPanel>
-            <StackPanel Grid.Column="2"><TextBlock Text="備考" Foreground="White"/><TextBox x:Name="DepartureRemarksBox" Margin="0,3,0,0" TextWrapping="Wrap" AcceptsReturn="True" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/></StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock Text="備考" Foreground="White"/>
+              <WrapPanel Margin="0,2,0,0">
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+              </WrapPanel>
+              <TextBox x:Name="DepartureRemarksBox" Margin="0,3,0,0" TextWrapping="Wrap" AcceptsReturn="True" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
+            </StackPanel>
           </Grid>
           <Button Click="ApplyDepartureDetails_Click" Padding="8,4" Margin="0,5,0,0">選択列車へ適用</Button>
 
@@ -344,6 +388,13 @@
                 <StackPanel Grid.Column="2"><TextBlock Text="終了秒" Foreground="White"/><TextBox x:Name="PhaseEndBox" Text="0" Margin="0,3,0,5"/></StackPanel>
               </Grid>
               <TextBlock Text="表示文言（{minutes}・{seconds}が使用可能）" Foreground="White"/>
+              <WrapPanel Margin="0,2,0,0">
+                <TextBlock Text="選択文字の書式:" Foreground="#BBBBBB" VerticalAlignment="Center" Margin="0,0,5,3"/>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+              </WrapPanel>
               <TextBox x:Name="PhaseStatusTextBox" Margin="0,3,0,5" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>

@@ -90,6 +90,7 @@ public partial class BoardPreviewControl : UserControl
         var style = TileStyleResolver.Resolve(tile, _project!, currentTime);
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
         if (CreateImage(tile.ImagePath) is { } image) border.Child = image;
+        LedMaskService.ApplyCellMask(_project!, tile, border);
         return border;
     }
 
@@ -127,11 +128,7 @@ public partial class BoardPreviewControl : UserControl
                 StartAlternating(primary.Root, alternate.Root, animationInterval);
                 break;
         }
-        if (LedMaskService.CreateCellOverlay(_project!, tile) is { } ledMask)
-        {
-            Panel.SetZIndex(ledMask, int.MaxValue);
-            layers.Children.Add(ledMask);
-        }
+        LedMaskService.ApplyCellMask(_project!, tile, layers);
         border.Child = layers;
         if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, background, primary.Root,
             primary.Text, animationType, animationInterval, waitForMarqueeCompletion);
@@ -230,7 +227,10 @@ public partial class BoardPreviewControl : UserControl
             visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
             visual.Background.Background = ToBrush(style.BackgroundColor, Brushes.Black);
             if (textChanged)
+            {
                 PopulateRuns(visual.Text, tile, currentTime, style);
+                LedMaskService.ApplySourcePixelRasterization(_project, tile, visual.Text);
+            }
             if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text,
                     TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion);
@@ -275,11 +275,9 @@ public partial class BoardPreviewControl : UserControl
                 return;
             }
             Canvas.SetLeft(text, 0);
-            var from = viewport.ActualWidth - inkBounds.Left;
-            var to = -inkBounds.Right - 4;
-            var distance = from - to;
-            transform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(from, to,
-                TimeSpan.FromSeconds(distance / speed)) { RepeatBehavior = repeat ? RepeatBehavior.Forever : new RepeatBehavior(1) });
+            transform.BeginAnimation(TranslateTransform.XProperty,
+                TextInlineService.CreatePixelMarqueeAnimation(
+                    viewport.ActualWidth - inkBounds.Left, -inkBounds.Right - 4, speed, repeat));
         }
         if (viewport.IsLoaded) Configure();
         else viewport.Loaded += (_, _) => Configure();

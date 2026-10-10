@@ -218,6 +218,26 @@ Assert(multiRunTile.TextRuns[1].BreakBefore && multiRunTile.TextRuns.Select(run 
        multiRunTile.TextRuns.Select(run => run.FontFamily).Distinct().Count() == 2,
     "途中改行・途中色・途中フォント用文字要素");
 
+var templateSource = new BoardTextRun
+{
+    Name = "行先テンプレート", ContentSource = TileContentSource.Destination,
+    Text = "[font=JF Dot jiskan24]{value}[/font]", UseCustomText = true
+};
+var templateTarget = new BoardTextRun { ContentSource = TileContentSource.Destination, Text = "{value}" };
+var differentSource = new BoardTextRun { ContentSource = TileContentSource.DepartureTime, Text = "{value}" };
+var templateProject = new BoardProject
+{
+    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles =
+    [
+        new BoardTile { TextRuns = [templateSource] },
+        new BoardTile { TextRuns = [templateTarget] },
+        new BoardTile { TextRuns = [differentSource] }
+    ] }] }]
+};
+var appliedTemplateCount = ProjectStore.ApplyTextTemplateToAllMatchingCells(templateProject, templateSource);
+Assert(appliedTemplateCount == 1 && templateTarget.Text == templateSource.Text && templateTarget.UseCustomText &&
+       differentSource.Text == "{value}", "表示テンプレートの全セル一括適用（同じ表示項目のみ）");
+
 var frameScene = new BoardScene
 {
     Frames =

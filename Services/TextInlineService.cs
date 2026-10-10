@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using DepartureBoardSimulator.Models;
 
 namespace DepartureBoardSimulator.Services;
@@ -60,6 +61,8 @@ public static class TextInlineService
         block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var width = Math.Max(1, Math.Ceiling(block.DesiredSize.Width));
         var height = Math.Max(1, Math.Ceiling(block.DesiredSize.Height));
+        block.Width = width;
+        block.Height = height;
         block.Arrange(new Rect(0, 0, width, height));
         block.UpdateLayout();
         var inkBounds = Rect.Empty;
@@ -67,6 +70,24 @@ public static class TextInlineService
         return !inkBounds.IsEmpty && inkBounds.Width > 0 && inkBounds.Height > 0
             ? inkBounds
             : new Rect(0, 0, width, height);
+    }
+
+    public static DoubleAnimationUsingKeyFrames CreatePixelMarqueeAnimation(double from, double to,
+        double pixelsPerSecond, bool repeat)
+    {
+        var start = Math.Ceiling(from);
+        var end = Math.Floor(to);
+        var steps = Math.Max(1, (int)Math.Ceiling(start - end));
+        var speed = Math.Max(1, pixelsPerSecond);
+        var animation = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = TimeSpan.FromSeconds(steps / speed),
+            RepeatBehavior = repeat ? RepeatBehavior.Forever : new RepeatBehavior(1)
+        };
+        for (var step = 0; step <= steps; step++)
+            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(start - step,
+                KeyTime.FromTimeSpan(TimeSpan.FromSeconds(step / speed))));
+        return animation;
     }
 
     private static void AccumulateDrawingBounds(Visual visual, Visual root, ref Rect bounds)

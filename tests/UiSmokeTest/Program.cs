@@ -96,7 +96,13 @@ internal static class Program
             characters.Any(character => Math.Abs(character.Margin.Right - 2) > 0.001) ||
             characters.Any(character => character.Foreground is not SolidColorBrush brush || brush.Color != Color.FromRgb(255, 64, 0)))
             throw new InvalidOperationException("選択範囲のフォント・大きさ・色・字間構文を描画できませんでした。");
+        var marquee = TextInlineService.CreatePixelMarqueeAnimation(200.4, -320.7, 60, true);
+        if (marquee.KeyFrames.Count == 0 || marquee.KeyFrames.Cast<System.Windows.Media.Animation.DoubleKeyFrame>().Any(frame =>
+                frame is not System.Windows.Media.Animation.DiscreteDoubleKeyFrame discrete ||
+                Math.Abs(discrete.Value - Math.Round(discrete.Value)) > 0.001))
+            throw new InvalidOperationException("スクロールが整数px単位になっていません。");
         Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・字間）");
+        Console.WriteLine("OK: LEDスクロールの整数px移動");
     }
 
     private static void RenderLedFontSample(BoardProject project, string fontFamily, string outputPath)
@@ -129,7 +135,7 @@ internal static class Program
         };
         LedMaskService.ApplySourcePixelRasterization(renderProject, tile, text);
         source.Children.Add(text);
-        source.Children.Add(LedMaskService.CreateCellOverlay(renderProject, tile)!);
+        LedMaskService.ApplyCellMask(renderProject, tile, source);
 
         var host = new Border { Width = 1280, Height = 384, Background = Brushes.Black, Child = source };
         host.Measure(new Size(host.Width, host.Height));

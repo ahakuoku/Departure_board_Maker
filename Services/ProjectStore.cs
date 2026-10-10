@@ -32,6 +32,10 @@ public static class ProjectStore
         project.MinimumConsecutivePassingCount = Math.Clamp(project.MinimumConsecutivePassingCount, 2, 99);
         project.LedScale = Math.Clamp(project.LedScale, 2, 16);
         project.LedDotDiameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
+        for (var index = 0; index < project.RowHeights.Count; index++)
+            project.RowHeights[index] = Math.Max(1, Math.Round(project.RowHeights[index], MidpointRounding.AwayFromZero));
+        for (var index = 0; index < project.ColumnWidths.Count; index++)
+            project.ColumnWidths[index] = Math.Max(1, Math.Round(project.ColumnWidths[index], MidpointRounding.AwayFromZero));
         foreach (var scene in project.Scenes) Normalize(scene);
     }
 
@@ -81,6 +85,25 @@ public static class ProjectStore
         tile.Suffix = run.Suffix;
         tile.FontSize = run.FontSize;
         tile.TextColor = run.TextColor;
+    }
+
+    public static int ApplyTextTemplateToAllMatchingCells(BoardProject project, BoardTextRun source)
+    {
+        var changed = 0;
+        foreach (var tile in project.Scenes.SelectMany(scene => scene.Frames).SelectMany(frame => frame.Tiles))
+        {
+            Normalize(tile);
+            foreach (var target in tile.TextRuns.Where(target =>
+                         !ReferenceEquals(target, source) && target.ContentSource == source.ContentSource))
+            {
+                target.Text = source.Text;
+                target.UseCustomText = source.UseCustomText;
+                target.Name = source.Name;
+                changed++;
+            }
+            SyncLegacyText(tile);
+        }
+        return changed;
     }
 
     public static BoardScene CloneScene(BoardScene scene)

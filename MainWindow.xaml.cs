@@ -292,6 +292,7 @@ public partial class MainWindow : Window
         var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
         if (CreateTileImage(tile.ImagePath) is { } image) border.Child = image;
+        LedMaskService.ApplyCellMask(_project, tile, border);
         return border;
     }
 
@@ -339,11 +340,7 @@ public partial class MainWindow : Window
             }
         }
 
-        if (LedMaskService.CreateCellOverlay(_project, tile) is { } ledMask)
-        {
-            Panel.SetZIndex(ledMask, int.MaxValue);
-            layers.Children.Add(ledMask);
-        }
+        LedMaskService.ApplyCellMask(_project, tile, layers);
 
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)
@@ -479,16 +476,8 @@ public partial class MainWindow : Window
             }
 
             Canvas.SetLeft(text, 0);
-            var from = viewport.ActualWidth - inkBounds.Left;
-            var to = -inkBounds.Right - 4;
-            var distance = from - to;
-            var animation = new DoubleAnimation(
-                from,
-                to,
-                TimeSpan.FromSeconds(distance / pixelsPerSecond))
-            {
-                RepeatBehavior = repeat ? RepeatBehavior.Forever : new RepeatBehavior(1)
-            };
+            var animation = TextInlineService.CreatePixelMarqueeAnimation(
+                viewport.ActualWidth - inkBounds.Left, -inkBounds.Right - 4, pixelsPerSecond, repeat);
             transform.BeginAnimation(TranslateTransform.XProperty, animation);
         }
 
@@ -542,7 +531,10 @@ public partial class MainWindow : Window
             visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
             visual.Background.Background = ToBrush(style.BackgroundColor, Brushes.Black);
             if (textChanged)
+            {
                 PopulateRuns(visual.Text, tile, now, style);
+                LedMaskService.ApplySourcePixelRasterization(_project, tile, visual.Text);
+            }
             if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text,
                     TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion);
@@ -621,9 +613,9 @@ public partial class MainWindow : Window
     private void GridSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
     {
         for (var row = 0; row < _project.Rows; row++)
-            _project.RowHeights[row] = Math.Max(1, BoardGrid.RowDefinitions[row].ActualHeight);
+            _project.RowHeights[row] = Math.Max(1, Math.Round(BoardGrid.RowDefinitions[row].ActualHeight));
         for (var column = 0; column < _project.Columns; column++)
-            _project.ColumnWidths[column] = Math.Max(1, BoardGrid.ColumnDefinitions[column].ActualWidth);
+            _project.ColumnWidths[column] = Math.Max(1, Math.Round(BoardGrid.ColumnDefinitions[column].ActualWidth));
     }
 
     private void GridSplitter_DragStarted(object sender, DragStartedEventArgs e) => CaptureHistory();
@@ -706,6 +698,11 @@ public partial class MainWindow : Window
             NoticeTextBox.Text = _project.NoticeText;
         }
         run.Name = string.IsNullOrWhiteSpace(run.Text) ? _bindingOptions.First(option => option.Source == run.ContentSource).Label : run.Text;
+        if (ApplyTemplateToAllCellsCheck.IsChecked == true)
+        {
+            ProjectStore.ApplyTextTemplateToAllMatchingCells(_project, run);
+            ApplyTemplateToAllCellsCheck.IsChecked = false;
+        }
         ProjectStore.SyncLegacyText(tile);
         tile.Layer = int.TryParse(LayerBox.Text, out var layer) ? layer : 0;
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
@@ -718,9 +715,9 @@ public partial class MainWindow : Window
         tile.AnimationIntervalSeconds = TileAnimationEngine.GetIntervalSeconds(tile);
         tile.ScrollSpeed = TileAnimationEngine.GetScrollSpeed(tile);
         if (double.TryParse(RowHeightBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var rowHeight))
-            for (var row = bounds.Row1; row <= bounds.Row2; row++) _project.RowHeights[row] = Math.Max(1, rowHeight);
+            for (var row = bounds.Row1; row <= bounds.Row2; row++) _project.RowHeights[row] = Math.Max(1, Math.Round(rowHeight));
         if (double.TryParse(ColumnWidthBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var columnWidth))
-            for (var column = bounds.Column1; column <= bounds.Column2; column++) _project.ColumnWidths[column] = Math.Max(1, columnWidth);
+            for (var column = bounds.Column1; column <= bounds.Column2; column++) _project.ColumnWidths[column] = Math.Max(1, Math.Round(columnWidth));
         TextRunList.Items.Refresh();
         RenderCurrentScene();
     }
@@ -740,6 +737,7 @@ public partial class MainWindow : Window
         TextColorBox.Text = run?.TextColor ?? "#FFFFA000";
         TextRunBoldCheck.IsChecked = run?.Bold ?? false;
         CharacterSpacingBox.Text = (run?.CharacterSpacing ?? 0).ToString("0.##", CultureInfo.InvariantCulture);
+        ApplyTemplateToAllCellsCheck.IsChecked = false;
     }
 
     private void MarkupTextBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
