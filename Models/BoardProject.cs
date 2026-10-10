@@ -14,6 +14,15 @@ public sealed class BoardProject
     public List<DeparturePhaseRule> DeparturePhaseRules { get; set; } = [];
     public List<Departure> Departures { get; set; } = [];
     public int DepartureRowAdvanceSeconds { get; set; } = 5;
+    public bool IncludePassingTrains { get; set; }
+    public bool ShowPassingTrainTimes { get; set; }
+    public bool FilterByPlatforms { get; set; }
+    public string PlatformFilter1 { get; set; } = "";
+    public string PlatformFilter2 { get; set; } = "";
+    public bool ShowPlatformSuffix { get; set; } = true;
+    public string LeftArrowPlatforms { get; set; } = "";
+    public string RightArrowPlatforms { get; set; } = "";
+    public List<TrainTypeDisplayRule> TrainTypeDisplayRules { get; set; } = [];
     public string StationName { get; set; } = "駅名未設定";
     public string NoticeText { get; set; } = "お知らせは編集画面から設定できます。";
     public bool LedModeEnabled { get; set; }
@@ -35,6 +44,7 @@ public sealed class DeparturePhaseRule
     public TileAnimationType AnimationType { get; set; }
     public double AnimationIntervalSeconds { get; set; } = 1;
     public bool UseSceneOverride { get; set; }
+    public bool HideDeparture { get; set; }
     public string SceneId { get; set; } = "";
     public int Priority { get; set; }
 }
@@ -51,6 +61,16 @@ public sealed class TrainStyleRule
     public double FontSizeMultiplier { get; set; } = 1;
     public bool Bold { get; set; }
     public int Priority { get; set; }
+}
+
+public sealed class TrainTypeDisplayRule
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string TrainType { get; set; } = "";
+    public bool HideTrain { get; set; }
+    public bool ShowTypeInDestination { get; set; }
+    public bool HideType { get; set; }
+    public bool HideTime { get; set; }
 }
 
 public sealed class BoardScene
@@ -158,7 +178,11 @@ public enum TileContentSource
     StationName,
     DelayStatus,
     Notice,
-    DeparturePhase
+    DeparturePhase,
+    FormationCars,
+    Remarks,
+    PlatformLeftArrow,
+    PlatformRightArrow
 }
 
 public sealed class DisplayRule
@@ -192,4 +216,12 @@ public sealed class Departure
     public string Platform { get; set; } = "";
     public string Type { get; set; } = "";
     public int DelayMinutes { get; set; }
+    public int FormationCars { get; set; }
+    public string Remarks { get; set; } = "";
+    public bool IsPassing { get; set; }
+
+    public override string ToString() =>
+        $"{TileTime(DepartureTime)}  {(IsPassing ? "[通過] " : "")}{TrainNumber} {Type} {Destination} {Platform}".TrimEnd();
+
+    private static string TileTime(TimeSpan time) => new TimeSpan(time.Ticks % TimeSpan.TicksPerDay).ToString(@"hh\:mm");
 }

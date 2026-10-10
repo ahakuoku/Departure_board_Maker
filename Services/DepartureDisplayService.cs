@@ -1,0 +1,29 @@
+using DepartureBoardSimulator.Models;
+
+namespace DepartureBoardSimulator.Services;
+
+public static class DepartureDisplayService
+{
+    public static IEnumerable<Departure> GetVisibleDepartures(BoardProject project) => project.Departures
+        .Where(departure => project.IncludePassingTrains || !departure.IsPassing)
+        .Where(departure => GetRule(project, departure)?.HideTrain != true)
+        .Where(departure => !project.FilterByPlatforms || MatchesPlatformFilter(project, departure.Platform));
+
+    public static TrainTypeDisplayRule? GetRule(BoardProject project, Departure departure) =>
+        project.TrainTypeDisplayRules.LastOrDefault(rule =>
+            !string.IsNullOrWhiteSpace(rule.TrainType) &&
+            string.Equals(rule.TrainType.Trim(), departure.Type, StringComparison.OrdinalIgnoreCase));
+
+    public static bool MatchesPlatformFilter(BoardProject project, string platform) =>
+        Matches(platform, project.PlatformFilter1) || Matches(platform, project.PlatformFilter2);
+
+    public static bool MatchesPlatformList(string platform, string configuredPlatforms) => configuredPlatforms
+        .Split([',', '、', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Any(candidate => Matches(platform, candidate));
+
+    private static bool Matches(string actual, string expected) =>
+        !string.IsNullOrWhiteSpace(expected) &&
+        string.Equals(NormalizePlatform(actual), NormalizePlatform(expected), StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizePlatform(string value) => value.Trim().Replace("番線", "", StringComparison.Ordinal);
+}

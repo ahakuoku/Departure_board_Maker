@@ -71,7 +71,7 @@ public partial class BoardPreviewControl : UserControl
         var border = new Border
         {
             Background = ToBrush(style.BackgroundColor, Brushes.Black),
-            ClipToBounds = true
+            ClipToBounds = false
         };
         var layers = new Grid();
         var primary = CreateContentLayer(tile, currentTime, tile.ImagePath, tile.ForegroundImagePath, style, true);
@@ -80,6 +80,7 @@ public partial class BoardPreviewControl : UserControl
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
+        border.ClipToBounds = animationType == TileAnimationType.Marquee;
         switch (animationType)
         {
             case TileAnimationType.Marquee when primary.Text is not null:
@@ -120,18 +121,11 @@ public partial class BoardPreviewControl : UserControl
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
+                TextWrapping = TextWrapping.NoWrap,
                 Margin = new Thickness(4)
             };
             PopulateRuns(block, tile, currentTime, style);
-            if (tile.AnimationType != TileAnimationType.Marquee)
-                root.Children.Add(new Viewbox
-                {
-                    Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
-                    Margin = new Thickness(2), Child = block
-                });
-            else
-                root.Children.Add(block);
+            root.Children.Add(block);
         }
         if (CreateImage(foregroundImagePath) is { } foreground) root.Children.Add(foreground);
         return new ContentLayer(root, block);

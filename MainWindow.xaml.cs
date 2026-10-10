@@ -34,7 +34,11 @@ public partial class MainWindow : Window
         new(TileContentSource.StationName, "駅名"),
         new(TileContentSource.DelayStatus, "運行状況"),
         new(TileContentSource.Notice, "案内・運行情報"),
-        new(TileContentSource.DeparturePhase, "運行フェーズ表示")
+        new(TileContentSource.DeparturePhase, "運行フェーズ表示"),
+        new(TileContentSource.FormationCars, "編成両数"),
+        new(TileContentSource.Remarks, "列車備考"),
+        new(TileContentSource.PlatformLeftArrow, "番線に応じた ←"),
+        new(TileContentSource.PlatformRightArrow, "番線に応じた →")
     ];
     private readonly List<TriggerOption> _triggerOptions =
     [
@@ -133,14 +137,30 @@ public partial class MainWindow : Window
         StyleRuleList.ItemsSource = _project.TrainStyleRules;
         PhaseRuleList.ItemsSource = null;
         PhaseRuleList.ItemsSource = _project.DeparturePhaseRules;
+        TypeDisplayRuleList.ItemsSource = null;
+        TypeDisplayRuleList.ItemsSource = _project.TrainTypeDisplayRules;
+        DepartureList.ItemsSource = null;
+        DepartureList.ItemsSource = _project.Departures;
         SceneList.SelectedItem = selectedScene ?? _project.Scenes.FirstOrDefault();
         RefreshFrameList();
         RuleList.SelectedItem = _project.Rules.FirstOrDefault();
         StyleRuleList.SelectedItem = _project.TrainStyleRules.FirstOrDefault();
         PhaseRuleList.SelectedItem = _project.DeparturePhaseRules.FirstOrDefault();
+        TypeDisplayRuleList.SelectedItem = _project.TrainTypeDisplayRules.FirstOrDefault();
+        DepartureList.SelectedItem = _project.Departures.FirstOrDefault();
         DepartureRowAdvanceSecondsBox.Text = _project.DepartureRowAdvanceSeconds.ToString(CultureInfo.InvariantCulture);
         StationNameBox.Text = _project.StationName;
         NoticeTextBox.Text = _project.NoticeText;
+        IncludePassingTrainsCheck.IsChecked = _project.IncludePassingTrains;
+        ShowPassingTrainTimesCheck.IsChecked = _project.ShowPassingTrainTimes;
+        FilterByPlatformsCheck.IsChecked = _project.FilterByPlatforms;
+        PlatformFilter1Box.Text = _project.PlatformFilter1;
+        PlatformFilter2Box.Text = _project.PlatformFilter2;
+        ShowPlatformSuffixCheck.IsChecked = _project.ShowPlatformSuffix;
+        LeftArrowPlatformsBox.Text = _project.LeftArrowPlatforms;
+        RightArrowPlatformsBox.Text = _project.RightArrowPlatforms;
+        var trainTypes = (_oudia?.TrainTypes ?? _project.Departures.Select(item => item.Type).Distinct().ToList()).ToList();
+        TypeDisplayTrainTypeBox.ItemsSource = trainTypes;
         LedModeCheck.IsChecked = _project.LedModeEnabled;
         LedScaleBox.Text = _project.LedScale.ToString(CultureInfo.InvariantCulture);
         LedDotDiameterBox.Text = (_project.LedDotDiameter * 100).ToString("0", CultureInfo.InvariantCulture);
@@ -239,7 +259,7 @@ public partial class MainWindow : Window
             Background = ToBrush(style.BackgroundColor, Brushes.Black),
             BorderBrush = selected ? Brushes.DeepSkyBlue : (_isEditing ? Brushes.DimGray : Brushes.Black),
             BorderThickness = new Thickness(selected ? 3 : 1),
-            ClipToBounds = true
+            ClipToBounds = _isEditing
         };
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
@@ -249,6 +269,7 @@ public partial class MainWindow : Window
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
+        border.ClipToBounds = _isEditing || animationType == TileAnimationType.Marquee;
 
         if (!_isEditing)
         {
@@ -298,11 +319,11 @@ public partial class MainWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
+                TextWrapping = _isEditing ? TextWrapping.Wrap : TextWrapping.NoWrap,
                 Margin = new Thickness(4)
             };
             PopulateRuns(textBlock, tile, currentTime, style);
-            if (_isEditing || tile.AnimationType != TileAnimationType.Marquee)
+            if (_isEditing)
                 root.Children.Add(new Viewbox
                 {
                     Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
@@ -796,8 +817,9 @@ public partial class MainWindow : Window
 
     private void RemoveRow_Click(object sender, RoutedEventArgs e)
     {
+        if (SelectedBounds is not { } bounds) return;
         CaptureHistory();
-        BoardLayoutService.RemoveLastRow(_project);
+        BoardLayoutService.RemoveRow(_project, bounds.Row1);
         ClearSelectionAndRender();
     }
 
@@ -811,9 +833,37 @@ public partial class MainWindow : Window
 
     private void RemoveColumn_Click(object sender, RoutedEventArgs e)
     {
+        if (SelectedBounds is not { } bounds) return;
         CaptureHistory();
-        BoardLayoutService.RemoveLastColumn(_project);
+        BoardLayoutService.RemoveColumn(_project, bounds.Column1);
         ClearSelectionAndRender();
+    }
+
+    private void InsertRowAbove_Click(object sender, RoutedEventArgs e) => InsertSelectedRow(false);
+    private void InsertRowBelow_Click(object sender, RoutedEventArgs e) => InsertSelectedRow(true);
+    private void InsertColumnLeft_Click(object sender, RoutedEventArgs e) => InsertSelectedColumn(false);
+    private void InsertColumnRight_Click(object sender, RoutedEventArgs e) => InsertSelectedColumn(true);
+
+    private void InsertSelectedRow(bool after)
+    {
+        if (SelectedBounds is not { } bounds) return;
+        CaptureHistory();
+        var index = after ? bounds.Row2 + 1 : bounds.Row1;
+        BoardLayoutService.InsertRow(_project, index);
+        _selectionStart = _selectionEnd = new CellAddress(index, bounds.Column1);
+        UpdateCellEditor();
+        RenderCurrentScene();
+    }
+
+    private void InsertSelectedColumn(bool after)
+    {
+        if (SelectedBounds is not { } bounds) return;
+        CaptureHistory();
+        var index = after ? bounds.Column2 + 1 : bounds.Column1;
+        BoardLayoutService.InsertColumn(_project, index);
+        _selectionStart = _selectionEnd = new CellAddress(bounds.Row1, index);
+        UpdateCellEditor();
+        RenderCurrentScene();
     }
 
     private void ToggleEditMode_Click(object sender, RoutedEventArgs e)
@@ -1042,8 +1092,29 @@ public partial class MainWindow : Window
     {
         if (_oudia is null || DiagramCombo.SelectedItem is not string diagram ||
             StationCombo.SelectedIndex < 0 || DirectionCombo.SelectedItem is not string directionLabel) return;
+        var connectedStationIndices = _oudia.GetConnectedStationIndices(StationCombo.SelectedIndex);
+        var platformChoices = connectedStationIndices.SelectMany(index => _oudia.Stations[index].Tracks)
+            .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct().ToList();
+        PlatformFilter1Box.ItemsSource = platformChoices;
+        PlatformFilter2Box.ItemsSource = platformChoices;
         var direction = directionLabel == "上り" ? "Nobori" : "Kudari";
-        _project.Departures = _oudia.GetDepartures(diagram, StationCombo.SelectedIndex, direction).ToList();
+        var previous = _project.Departures.ToList();
+        // 通過列車もプロジェクト内には保持し、表示の有無だけを設定で切り替える。
+        // これにより、非表示へ切り替えても手入力した編成両数・備考が失われない。
+        // 番線指定時は方向選択を使わず、同じ実駅に接続された分岐側も含めて全方面から取得する。
+        var imported = (_project.FilterByPlatforms
+            ? _oudia.GetDeparturesAllDirections(diagram, StationCombo.SelectedIndex, includePassing: true)
+            : _oudia.GetDepartures(diagram, StationCombo.SelectedIndex, direction, includePassing: true)).ToList();
+        foreach (var departure in imported)
+        {
+            var old = previous.FirstOrDefault(item => item.TrainNumber == departure.TrainNumber &&
+                item.DepartureTime == departure.DepartureTime && item.IsPassing == departure.IsPassing);
+            if (old is null) continue;
+            departure.FormationCars = old.FormationCars;
+            departure.Remarks = old.Remarks;
+            departure.DelayMinutes = old.DelayMinutes;
+        }
+        _project.Departures = imported;
         _project.StationName = StationCombo.SelectedItem as string ?? _project.StationName;
         var board = _project.Scenes.FirstOrDefault(scene => scene.IsDepartureBoard);
         if (board is null)
@@ -1061,10 +1132,88 @@ public partial class MainWindow : Window
                 SceneId = board.Id,
                 Priority = 1
             });
-        ImportSummary.Text = $"{_oudia.RouteName} / {diagram} / {StationCombo.SelectedItem} / {directionLabel} / {_project.Departures.Count}本";
+        var visibleCount = DepartureDisplayService.GetVisibleDepartures(_project).Count();
+        var directionSummary = _project.FilterByPlatforms ? "全方面（番線指定）" : directionLabel;
+        ImportSummary.Text = $"{_oudia.RouteName} / {diagram} / {StationCombo.SelectedItem} / {directionSummary} / 表示{visibleCount}本（取得{_project.Departures.Count}本）";
+        DepartureList.ItemsSource = null;
+        DepartureList.ItemsSource = _project.Departures;
         StationNameBox.Text = _project.StationName;
         _selectionStart = _selectionEnd = null;
         RefreshAll(board);
+    }
+
+    private void ApplyDepartureDisplaySettings_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        _project.IncludePassingTrains = IncludePassingTrainsCheck.IsChecked == true;
+        _project.ShowPassingTrainTimes = ShowPassingTrainTimesCheck.IsChecked == true;
+        _project.FilterByPlatforms = FilterByPlatformsCheck.IsChecked == true;
+        _project.PlatformFilter1 = PlatformFilter1Box.Text.Trim();
+        _project.PlatformFilter2 = PlatformFilter2Box.Text.Trim();
+        _project.ShowPlatformSuffix = ShowPlatformSuffixCheck.IsChecked == true;
+        _project.LeftArrowPlatforms = LeftArrowPlatformsBox.Text.Trim();
+        _project.RightArrowPlatforms = RightArrowPlatformsBox.Text.Trim();
+        ApplyOudiaSelection();
+        RefreshPhaseOutput();
+    }
+
+    private void DepartureList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var departure = DepartureList.SelectedItem as Departure;
+        FormationCarsBox.Text = (departure?.FormationCars ?? 0).ToString(CultureInfo.InvariantCulture);
+        DepartureRemarksBox.Text = departure?.Remarks ?? "";
+    }
+
+    private void ApplyDepartureDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (DepartureList.SelectedItem is not Departure departure) return;
+        CaptureHistory();
+        departure.FormationCars = int.TryParse(FormationCarsBox.Text, out var cars) ? Math.Clamp(cars, 0, 99) : 0;
+        departure.Remarks = DepartureRemarksBox.Text;
+        DepartureList.Items.Refresh();
+        RefreshPhaseOutput();
+    }
+
+    private void TypeDisplayRuleList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var rule = TypeDisplayRuleList.SelectedItem as TrainTypeDisplayRule;
+        TypeDisplayTrainTypeBox.Text = rule?.TrainType ?? "";
+        TypeDisplayHideTrainCheck.IsChecked = rule?.HideTrain ?? false;
+        TypeDisplayInDestinationCheck.IsChecked = rule?.ShowTypeInDestination ?? false;
+        TypeDisplayHideTypeCheck.IsChecked = rule?.HideType ?? false;
+        TypeDisplayHideTimeCheck.IsChecked = rule?.HideTime ?? false;
+    }
+
+    private void AddTypeDisplayRule_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        var rule = new TrainTypeDisplayRule { TrainType = "列車種別" };
+        _project.TrainTypeDisplayRules.Add(rule);
+        TypeDisplayRuleList.Items.Refresh();
+        TypeDisplayRuleList.SelectedItem = rule;
+    }
+
+    private void DeleteTypeDisplayRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (TypeDisplayRuleList.SelectedItem is not TrainTypeDisplayRule rule) return;
+        CaptureHistory();
+        _project.TrainTypeDisplayRules.Remove(rule);
+        TypeDisplayRuleList.Items.Refresh();
+        TypeDisplayRuleList.SelectedItem = _project.TrainTypeDisplayRules.FirstOrDefault();
+        RefreshPhaseOutput();
+    }
+
+    private void ApplyTypeDisplayRule_Click(object sender, RoutedEventArgs e)
+    {
+        if (TypeDisplayRuleList.SelectedItem is not TrainTypeDisplayRule rule || string.IsNullOrWhiteSpace(TypeDisplayTrainTypeBox.Text)) return;
+        CaptureHistory();
+        rule.TrainType = TypeDisplayTrainTypeBox.Text.Trim();
+        rule.HideTrain = TypeDisplayHideTrainCheck.IsChecked == true;
+        rule.ShowTypeInDestination = TypeDisplayInDestinationCheck.IsChecked == true;
+        rule.HideType = TypeDisplayHideTypeCheck.IsChecked == true;
+        rule.HideTime = TypeDisplayHideTimeCheck.IsChecked == true;
+        TypeDisplayRuleList.Items.Refresh();
+        RefreshPhaseOutput();
     }
 
     private void AddScene_Click(object sender, RoutedEventArgs e)
@@ -1304,6 +1453,7 @@ public partial class MainWindow : Window
         PhaseAnimationCombo.SelectedItem = _phaseAnimationOptions.First(option => option.AnimationType == rule.AnimationType);
         PhaseAnimationIntervalBox.Text = rule.AnimationIntervalSeconds.ToString("0.##", CultureInfo.InvariantCulture);
         PhaseSceneOverrideCheck.IsChecked = rule.UseSceneOverride;
+        PhaseHideDepartureCheck.IsChecked = rule.HideDeparture;
         PhaseSceneCombo.SelectedItem = _project.Scenes.FirstOrDefault(scene => scene.Id == rule.SceneId);
         PhasePriorityBox.Text = rule.Priority.ToString(CultureInfo.InvariantCulture);
     }
@@ -1366,6 +1516,7 @@ public partial class MainWindow : Window
         rule.AnimationIntervalSeconds = double.TryParse(PhaseAnimationIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval)
             ? Math.Clamp(interval, 0.2, 3600) : 1;
         rule.UseSceneOverride = PhaseSceneOverrideCheck.IsChecked == true;
+        rule.HideDeparture = PhaseHideDepartureCheck.IsChecked == true;
         rule.SceneId = (PhaseSceneCombo.SelectedItem as BoardScene)?.Id ?? "";
         rule.Priority = int.TryParse(PhasePriorityBox.Text, out var priority) ? priority : 0;
         PhaseRuleList.Items.Refresh();
@@ -1670,6 +1821,8 @@ public partial class MainWindow : Window
         DiagramCombo.ItemsSource = null;
         StationCombo.ItemsSource = null;
         DirectionCombo.ItemsSource = null;
+        PlatformFilter1Box.ItemsSource = null;
+        PlatformFilter2Box.ItemsSource = null;
         ImportSummary.Text = "";
     }
 

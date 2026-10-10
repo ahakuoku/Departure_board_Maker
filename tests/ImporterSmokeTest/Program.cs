@@ -17,16 +17,42 @@ Assert(small.Stations.Count == 38, "sample2.oud2 の駅数");
 Assert(small.TrainTypes.Count == 13, "sample2.oud2 の列車種別数");
 Assert(small.Diagrams.Count == 2, "sample2.oud2 のダイヤ数");
 var departures = small.GetDepartures("平日ダイヤ", 13, "Kudari");
+var departuresWithPassing = small.GetDepartures("平日ダイヤ", 13, "Kudari", includePassing: true);
 Assert(small.Stations[13].Name == "団扇町", "選択駅名");
-Assert(departures.Count == 5, "団扇町・平日・下りの発車本数");
-Assert(departures[0].TrainNumber == "101", "最初の列車番号");
-Assert(departures[0].DepartureTime == new TimeSpan(0, 37, 0), "最初の発時刻");
+Assert(departures.Count > 5, "団扇町・平日・下りで分岐側を含む発車本数");
+Assert(departuresWithPassing.Count >= departures.Count && departuresWithPassing.Count(item => item.IsPassing) == departuresWithPassing.Count - departures.Count,
+    "通過列車を含むOuDia抽出");
+Assert(departures.Any(item => item.TrainNumber == "101" && item.DepartureTime == new TimeSpan(0, 37, 0)),
+    "従来の本線側列車も保持");
+
+var branchStationIndex = Enumerable.Range(0, small.Stations.Count)
+    .First(index => small.Stations[index].BranchCoreStationIndex is not null);
+var branchCoreStationIndex = small.Stations[branchStationIndex].BranchCoreStationIndex!.Value;
+var connectedFromCore = small.GetConnectedStationIndices(branchCoreStationIndex);
+var connectedFromBranch = small.GetConnectedStationIndices(branchStationIndex);
+Assert(connectedFromCore.Contains(branchStationIndex) && connectedFromCore.SequenceEqual(connectedFromBranch),
+    "分岐元・派生駅の双方向かつ推移的な同一駅判定");
+var branchOnlyTrain = small.Diagrams[0].Trains.FirstOrDefault(train =>
+    train.StationTimes[branchCoreStationIndex].Handling == 0 && connectedFromCore
+        .Where(index => index != branchCoreStationIndex)
+        .Any(index => train.StationTimes[index].Handling is 1 or 2 &&
+            (train.StationTimes[index].Departure is not null || train.StationTimes[index].Arrival is not null)));
+Assert(branchOnlyTrain is not null && small.GetDepartures(small.Diagrams[0].Name, branchCoreStationIndex,
+        branchOnlyTrain.Direction, includePassing: true).Any(item => item.TrainNumber == branchOnlyTrain.Number),
+    "分岐側だけを通る列車も分岐元駅から取得");
+var allDirections = small.GetDeparturesAllDirections("平日ダイヤ", branchCoreStationIndex, includePassing: true);
+var kudariAtBranch = small.GetDepartures("平日ダイヤ", branchCoreStationIndex, "Kudari", includePassing: true);
+var noboriAtBranch = small.GetDepartures("平日ダイヤ", branchCoreStationIndex, "Nobori", includePassing: true);
+Assert(allDirections.Count == kudariAtBranch.Count + noboriAtBranch.Count,
+    "番線指定用の全方面抽出");
+
+var tileDepartures = departures.OrderBy(item => item.DepartureTime).Take(2).ToList();
 var timeTile = new BoardTile { ContentSource = TileContentSource.DepartureTime };
 var destinationTile = new BoardTile { ContentSource = TileContentSource.Destination, Prefix = "行先 " };
 var secondTrainTile = new BoardTile { ContentSource = TileContentSource.TrainNumber, DepartureOffset = 1 };
-Assert(TileContentResolver.Resolve(timeTile, departures, TimeSpan.Zero) == "00:37", "発時刻セルの解決");
-Assert(TileContentResolver.Resolve(destinationTile, departures, TimeSpan.Zero).StartsWith("行先 "), "前置文字付き行先セルの解決");
-Assert(TileContentResolver.Resolve(secondTrainTile, departures, TimeSpan.Zero) == "303", "2本目の列車番号セルの解決");
+Assert(TileContentResolver.Resolve(timeTile, tileDepartures, TimeSpan.Zero) == tileDepartures[0].DepartureTime.ToString(@"hh\:mm"), "発時刻セルの解決");
+Assert(TileContentResolver.Resolve(destinationTile, tileDepartures, TimeSpan.Zero).StartsWith("行先 "), "前置文字付き行先セルの解決");
+Assert(TileContentResolver.Resolve(secondTrainTile, tileDepartures, TimeSpan.Zero) == tileDepartures[1].TrainNumber, "2本目の列車番号セルの解決");
 
 var informationProject = new BoardProject
 {
@@ -38,6 +64,53 @@ Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSo
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.CurrentTime }, informationProject, new TimeSpan(9, 8, 7)) == "09:08:07", "現在時刻セルの解決");
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "約7分遅れ", "遅延セルの解決");
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.Notice }, informationProject, new TimeSpan(9, 0, 0)).StartsWith("本日も"), "案内セルの解決");
+
+var detailedDeparture = new Departure
+{
+    DepartureTime = new TimeSpan(10, 0, 0), Type = "回送", Destination = "車庫", Platform = "2",
+    FormationCars = 10, Remarks = "当駅止まり", IsPassing = true
+};
+var displayProject = new BoardProject
+{
+    IncludePassingTrains = true,
+    ShowPassingTrainTimes = false,
+    ShowPlatformSuffix = false,
+    LeftArrowPlatforms = "1, 2",
+    RightArrowPlatforms = "2",
+    Departures = [detailedDeparture],
+    TrainTypeDisplayRules =
+    [
+        new TrainTypeDisplayRule
+        {
+            TrainType = "回送", ShowTypeInDestination = true, HideType = true, HideTime = true
+        }
+    ]
+};
+var passingProject = new BoardProject { IncludePassingTrains = true, Departures = [detailedDeparture] };
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.DepartureTime }, passingProject, TimeSpan.Zero) == "", "通過時刻の初期非表示");
+passingProject.ShowPassingTrainTimes = true;
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.DepartureTime }, passingProject, TimeSpan.Zero) == "10:00", "通過時刻の表示切替");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.DepartureTime }, displayProject, TimeSpan.Zero) == "", "通過列車・種別設定の時刻非表示");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.TrainType }, displayProject, TimeSpan.Zero) == "", "指定種別の種別欄非表示");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Destination }, displayProject, TimeSpan.Zero) == "回送", "行先欄への種別表示");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.FormationCars, Suffix = "両" }, displayProject, TimeSpan.Zero) == "10両", "編成両数表示");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Remarks }, displayProject, TimeSpan.Zero) == "当駅止まり", "列車備考表示");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Platform, Suffix = "番線" }, displayProject, TimeSpan.Zero) == "2", "番線接尾辞の非表示");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.PlatformLeftArrow }, displayProject, TimeSpan.Zero) == "←" &&
+       TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.PlatformRightArrow }, displayProject, TimeSpan.Zero) == "→", "同一番線で左右矢印の共存");
+displayProject.FilterByPlatforms = true;
+displayProject.PlatformFilter1 = "1";
+displayProject.PlatformFilter2 = "3";
+Assert(!TileContentResolver.GetUpcoming(displayProject, TimeSpan.Zero).Any(), "最大2番線による列車絞り込み");
+displayProject.PlatformFilter2 = "2番線";
+Assert(TileContentResolver.GetUpcoming(displayProject, TimeSpan.Zero).Single() == detailedDeparture, "2つ目の番線条件と番線表記の正規化");
+displayProject.FilterByPlatforms = false;
+displayProject.TrainTypeDisplayRules[0].HideTrain = true;
+Assert(!TileContentResolver.GetUpcoming(displayProject, TimeSpan.Zero).Any(), "指定種別を発車標から除外");
+var restoredDisplayProject = ProjectStore.Deserialize(ProjectStore.Serialize(displayProject));
+Assert(restoredDisplayProject.Departures[0].FormationCars == 10 && restoredDisplayProject.Departures[0].Remarks == "当駅止まり" &&
+       restoredDisplayProject.TrainTypeDisplayRules[0].HideTrain && restoredDisplayProject.PlatformFilter2 == "2番線",
+    "列車追加情報・種別ルール・番線設定の保存復元");
 
 var styleProject = new BoardProject
 {
@@ -148,6 +221,11 @@ Assert(TileContentResolver.GetUpcoming(phaseProject, new TimeSpan(10, 5, 3)).Fir
 Assert(TileContentResolver.GetUpcoming(phaseProject, new TimeSpan(10, 5, 6)).First() == phaseProject.Departures[1], "保持終了後の行繰り上げ");
 var phaseStyle = TileStyleResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DeparturePhase }, phaseProject, new TimeSpan(10, 4, 40));
 Assert(phaseStyle.AnimationOverride == TileAnimationType.BlinkDiscrete, "フェーズによる表示演出");
+phaseProject.DeparturePhaseRules[1].HideDeparture = true;
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Destination }, phaseProject, new TimeSpan(10, 4, 40)) == "",
+    "行を保持したまま運行フェーズ中の列車を非表示");
+Assert(TileContentResolver.GetUpcoming(phaseProject, new TimeSpan(10, 4, 40)).First() == delayedDeparture,
+    "フェーズ非表示中も列車行を保持");
 
 var editScene = new BoardScene
 {
@@ -167,6 +245,11 @@ Assert(BoardLayoutService.Unmerge(editScene, 1, 1), "結合セル内部からの
 Assert(mergedTile.RowSpan == 1 && mergedTile.ColumnSpan == 1, "結合解除後のセル範囲");
 
 var layoutProject = new BoardProject { Rows = 2, Columns = 2, RowHeights = [80, 90], ColumnWidths = [100, 110], Scenes = [editScene] };
+BoardLayoutService.InsertRow(layoutProject, 1);
+BoardLayoutService.InsertColumn(layoutProject, 1);
+Assert(layoutProject.Rows == 3 && layoutProject.Columns == 3, "選択位置相当への行列挿入");
+BoardLayoutService.RemoveRow(layoutProject, 1);
+BoardLayoutService.RemoveColumn(layoutProject, 1);
 BoardLayoutService.RemoveLastRow(layoutProject);
 BoardLayoutService.RemoveLastColumn(layoutProject);
 Assert(layoutProject.Rows == 1 && layoutProject.Columns == 1, "行列の削除");
@@ -212,9 +295,10 @@ Assert(TileAnimationEngine.GetScrollSpeed(animationTile) == 2000, "スクロー�
 
 Console.WriteLine($"OK: {large.RouteName} {large.Stations.Count}駅/{large.Diagrams.Count}ダイヤ");
 Console.WriteLine($"OK: {small.RouteName} {small.Stations.Count}駅/{small.Diagrams.Count}ダイヤ");
-Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り {departures.Count}本、初列車 {departures[0].TrainNumber} {departures[0].DepartureTime:hh\\:mm}");
+Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り（分岐側を含む）{departures.Count}本");
 Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
 Console.WriteLine("OK: 駅名/現在時刻/遅延/案内セル");
+Console.WriteLine("OK: 通過列車、編成両数・備考、種別表示制御、全方面番線絞り込み・分岐駅・矢印");
 Console.WriteLine("OK: 種別・遅延スタイル、シーン複製、スタイル保存");
 Console.WriteLine("OK: 旧形式移行、複数文字・フォント・途中色、任意フレーム、フレーム別結合、セル別LED設定");
 Console.WriteLine("OK: 遅延反映、運行フェーズ、シーン切替、行保持・繰り上げ");

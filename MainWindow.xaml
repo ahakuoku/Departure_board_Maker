@@ -18,6 +18,10 @@
       <Button Click="RemoveRow_Click">行を削除</Button>
       <Button Click="AddColumn_Click">列を追加</Button>
       <Button Click="RemoveColumn_Click">列を削除</Button>
+      <Button Click="InsertRowAbove_Click">上に行挿入</Button>
+      <Button Click="InsertRowBelow_Click">下に行挿入</Button>
+      <Button Click="InsertColumnLeft_Click">左に列挿入</Button>
+      <Button Click="InsertColumnRight_Click">右に列挿入</Button>
       <Button Click="MergeCells_Click">セル結合</Button>
       <Button Click="UnmergeCell_Click">結合解除</Button>
       <Separator/>
@@ -218,6 +222,20 @@
           <ComboBox x:Name="DiagramCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
           <ComboBox x:Name="StationCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
           <ComboBox x:Name="DirectionCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
+          <CheckBox x:Name="IncludePassingTrainsCheck" Content="通過列車も読み込む" Foreground="White" Margin="0,6,0,0"/>
+          <CheckBox x:Name="ShowPassingTrainTimesCheck" Content="通過列車の時刻を表示する" Foreground="White"/>
+          <CheckBox x:Name="FilterByPlatformsCheck" Content="指定番線の列車だけ表示する" Foreground="White" Margin="0,5,0,0"/>
+          <Grid Margin="0,3,0,4">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <ComboBox x:Name="PlatformFilter1Box" Grid.Column="0" IsEditable="True" ToolTip="番線1"/>
+            <ComboBox x:Name="PlatformFilter2Box" Grid.Column="2" IsEditable="True" ToolTip="番線2（省略可）"/>
+          </Grid>
+          <CheckBox x:Name="ShowPlatformSuffixCheck" Content="発車ホームに「番線」を表示する" Foreground="White" IsChecked="True"/>
+          <TextBlock Text="←を表示する番線（カンマ区切り）" Foreground="White" Margin="0,5,0,0"/>
+          <TextBox x:Name="LeftArrowPlatformsBox" Margin="0,3,0,3"/>
+          <TextBlock Text="→を表示する番線（カンマ区切り）" Foreground="White"/>
+          <TextBox x:Name="RightArrowPlatformsBox" Margin="0,3,0,4"/>
+          <Button Click="ApplyDepartureDisplaySettings_Click" Padding="8,4">列車抽出・番線表示設定を適用</Button>
           <TextBlock x:Name="ImportSummary" Foreground="#CCCCCC" Margin="0,4" TextWrapping="Wrap"/>
           <TextBlock Text="駅名" Foreground="White" Margin="0,8,0,0"/>
           <TextBox x:Name="StationNameBox" Margin="0,3,0,5"/>
@@ -236,6 +254,29 @@
             </StackPanel>
           </Grid>
           <Button Click="ApplyDelay_Click" Padding="8,4">列車の運行状況を更新</Button>
+
+          <TextBlock Text="列車ごとの追加情報" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
+          <ListBox x:Name="DepartureList" Height="110" SelectionChanged="DepartureList_SelectionChanged"/>
+          <Grid Margin="0,5,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="82"/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0"><TextBlock Text="編成両数" Foreground="White"/><TextBox x:Name="FormationCarsBox" Margin="0,3,0,0"/></StackPanel>
+            <StackPanel Grid.Column="2"><TextBlock Text="備考" Foreground="White"/><TextBox x:Name="DepartureRemarksBox" Margin="0,3,0,0" TextWrapping="Wrap" AcceptsReturn="True"/></StackPanel>
+          </Grid>
+          <Button Click="ApplyDepartureDetails_Click" Padding="8,4" Margin="0,5,0,0">選択列車へ適用</Button>
+
+          <TextBlock Text="列車種別ごとの表示設定" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
+          <ListBox x:Name="TypeDisplayRuleList" Height="82" DisplayMemberPath="TrainType" SelectionChanged="TypeDisplayRuleList_SelectionChanged"/>
+          <StackPanel Orientation="Horizontal" Margin="0,5,0,5">
+            <Button Click="AddTypeDisplayRule_Click" Padding="8,3">追加</Button>
+            <Button Click="DeleteTypeDisplayRule_Click" Padding="8,3" Margin="5,0,0,0">削除</Button>
+          </StackPanel>
+          <TextBlock Text="対象列車種別" Foreground="White"/>
+          <ComboBox x:Name="TypeDisplayTrainTypeBox" IsEditable="True" Margin="0,3,0,4"/>
+          <CheckBox x:Name="TypeDisplayHideTrainCheck" Content="この種別を発車標に出さない" Foreground="White"/>
+          <CheckBox x:Name="TypeDisplayInDestinationCheck" Content="行先欄に列車種別を表示" Foreground="White"/>
+          <CheckBox x:Name="TypeDisplayHideTypeCheck" Content="種別欄を非表示" Foreground="White"/>
+          <CheckBox x:Name="TypeDisplayHideTimeCheck" Content="時刻を非表示" Foreground="White"/>
+          <Button Click="ApplyTypeDisplayRule_Click" Padding="8,4" Margin="0,5,0,0">種別設定を適用</Button>
 
           <TextBlock Text="運行フェーズ" Foreground="White" FontWeight="Bold" Margin="0,18,0,4"/>
           <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
@@ -277,6 +318,7 @@
                 <StackPanel Grid.Column="2"><TextBlock Text="優先度" Foreground="White"/><TextBox x:Name="PhasePriorityBox" Text="0" Margin="0,3,0,5"/></StackPanel>
               </Grid>
               <CheckBox x:Name="PhaseSceneOverrideCheck" Content="このフェーズ中はシーンを切り替える" Foreground="White"/>
+              <CheckBox x:Name="PhaseHideDepartureCheck" Content="行を保持したまま、この列車の表示を消す" Foreground="White" Margin="0,3,0,0"/>
               <ComboBox x:Name="PhaseSceneCombo" DisplayMemberPath="Name" Margin="0,3,0,5"/>
               <Button Click="ApplyPhaseRule_Click" Padding="8,5" Margin="0,5,0,0" FontWeight="Bold">フェーズを適用</Button>
               <TextBlock Text="発車前は負数、発車後は正数で指定します。" Foreground="#AAA" Margin="0,6,0,0"/>

@@ -36,7 +36,9 @@ public sealed class OudiaSecondV2Importer
             .Where(child => child.Name == "EkiTrack2")
             .Select(child => child.Get("TrackRyakusyou", child.Get("TrackName")))
             .ToList() ?? [];
-        return new OudiaStation(node.Get("Ekimei"), tracks);
+        return new OudiaStation(node.Get("Ekimei"), tracks,
+            ParseOptionalInt(node.Get("BrunchCoreEkiIndex")),
+            ParseOptionalInt(node.Get("LoopOriginEkiIndex")));
     }
 
     private static OudiaDiagram ParseDiagram(Node node, int stationCount)
@@ -85,6 +87,9 @@ public sealed class OudiaSecondV2Importer
 
     private static int ParseInt(string value) => int.TryParse(value, out var result) ? result : 0;
 
+    private static int? ParseOptionalInt(string value) =>
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? result : null;
+
     private static Node Parse(IEnumerable<string> lines)
     {
         var root = new Node("Root");
@@ -119,35 +124,108 @@ public sealed class OudiaSecondV2Importer
 public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyList<OudiaStation> Stations,
     IReadOnlyList<string> TrainTypes, IReadOnlyList<OudiaDiagram> Diagrams)
 {
-    public IReadOnlyList<Departure> GetDepartures(string diagramName, int stationIndex, string direction)
+    public IReadOnlyList<Departure> GetDepartures(string diagramName, int stationIndex, string direction, bool includePassing = false)
+        => GetDeparturesCore(diagramName, stationIndex, train => train.Direction == direction, includePassing);
+
+    /// <summary>選択駅を発車する列車を、下り・上りの区別なく取得します。</summary>
+    public IReadOnlyList<Departure> GetDeparturesAllDirections(string diagramName, int stationIndex, bool includePassing = false)
+        => GetDeparturesCore(diagramName, stationIndex, _ => true, includePassing);
+
+    /// <summary>
+    /// 分岐駅・環状線設定で同一駅扱いになっている駅Indexを、間接接続を含めて返します。
+    /// </summary>
+    public IReadOnlyList<int> GetConnectedStationIndices(int stationIndex)
+    {
+        if (stationIndex < 0 || stationIndex >= Stations.Count) return [];
+        var connected = new HashSet<int> { stationIndex };
+        var pending = new Queue<int>();
+        pending.Enqueue(stationIndex);
+
+        while (pending.Count > 0)
+        {
+            var current = pending.Dequeue();
+            for (var index = 0; index < Stations.Count; index++)
+            {
+                if (connected.Contains(index)) continue;
+                var station = Stations[index];
+                var linksToCurrent = station.BranchCoreStationIndex == current || station.LoopOriginStationIndex == current;
+                var currentStation = Stations[current];
+                var currentLinksToStation = currentStation.BranchCoreStationIndex == index ||
+                    currentStation.LoopOriginStationIndex == index;
+                if (!linksToCurrent && !currentLinksToStation) continue;
+                connected.Add(index);
+                pending.Enqueue(index);
+            }
+        }
+
+        return connected.OrderBy(index => index).ToList();
+    }
+
+    private IReadOnlyList<Departure> GetDeparturesCore(string diagramName, int stationIndex,
+        Func<OudiaTrain, bool> directionFilter, bool includePassing)
     {
         if (stationIndex < 0 || stationIndex >= Stations.Count) return [];
         var diagram = Diagrams.FirstOrDefault(item => item.Name == diagramName) ?? Diagrams[0];
-        return diagram.Trains.Where(train => train.Direction == direction && stationIndex < train.StationTimes.Count)
-            .Select(train => ToDeparture(train, stationIndex)).Where(item => item is not null)
+        var connectedStationIndices = GetConnectedStationIndices(stationIndex);
+        return diagram.Trains.Where(directionFilter)
+            .Select(train => ToDeparture(train, connectedStationIndices, includePassing)).Where(item => item is not null)
             .Cast<Departure>().OrderBy(item => item.DepartureTime).ToList();
     }
 
-    private Departure? ToDeparture(OudiaTrain train, int stationIndex)
+    private Departure? ToDeparture(OudiaTrain train, IReadOnlyList<int> stationIndices, bool includePassing)
     {
-        var stationTime = train.StationTimes[stationIndex];
-        if (stationTime.Handling != 1 || stationTime.Departure is null) return null;
+        var stationVisits = stationIndices
+            .Where(index => index >= 0 && index < train.StationTimes.Count)
+            .Select(index => (Index: index, Time: train.StationTimes[index]))
+            .Where(item => item.Time.Handling is 1 or 2)
+            .ToList();
+        if (stationVisits.Count == 0) return null;
+
+        // A-B-C/B-D のような分岐では、Bへの着時刻とBからの発時刻が別の駅Indexに
+        // 分かれて保存される。接続駅群を一つの実駅として扱い、列車を一行に統合する。
+        var isPassing = stationVisits.All(item => item.Time.Handling == 2);
+        if (isPassing && !includePassing) return null;
+        var departureVisit = OrderInTravelDirection(stationVisits, train.Direction)
+            .FirstOrDefault(item => item.Time.Departure is not null);
+        var eventTime = departureVisit.Time?.Departure;
+        if (isPassing && eventTime is null)
+        {
+            departureVisit = OrderInTravelDirection(stationVisits, train.Direction)
+                .FirstOrDefault(item => item.Time.Arrival is not null);
+            eventTime = departureVisit.Time?.Arrival;
+        }
+        if (eventTime is null) return null;
+
+        var arrivalVisit = OrderAgainstTravelDirection(stationVisits, train.Direction)
+            .FirstOrDefault(item => item.Time.Arrival is not null);
+        var arrivalTime = arrivalVisit.Time?.Arrival;
         var activeIndices = train.StationTimes.Select((time, index) => (time, index))
             .Where(item => item.time.Handling != 0).Select(item => item.index).ToList();
+        var fallbackStationIndex = departureVisit.Index;
         var destinationIndex = train.Direction == "Nobori"
-            ? activeIndices.DefaultIfEmpty(stationIndex).Min()
-            : activeIndices.DefaultIfEmpty(stationIndex).Max();
+            ? activeIndices.DefaultIfEmpty(fallbackStationIndex).Min()
+            : activeIndices.DefaultIfEmpty(fallbackStationIndex).Max();
         var type = train.TypeIndex >= 0 && train.TypeIndex < TrainTypes.Count ? TrainTypes[train.TypeIndex] : "列車";
-        var tracks = Stations[stationIndex].Tracks;
+        var stationTime = departureVisit.Time!;
+        var tracks = Stations[departureVisit.Index].Tracks;
         var platform = stationTime.TrackIndex >= 0 && stationTime.TrackIndex < tracks.Count && tracks[stationTime.TrackIndex].Length > 0
             ? tracks[stationTime.TrackIndex] : (stationTime.TrackIndex + 1).ToString(CultureInfo.InvariantCulture);
-        return new Departure { DepartureTime = stationTime.Departure.Value, ArrivalTime = stationTime.Arrival,
+        return new Departure { DepartureTime = eventTime.Value, ArrivalTime = arrivalTime,
             TrainNumber = train.Number, TrainName = train.Name, Destination = Stations[destinationIndex].Name,
-            Platform = platform, Type = type };
+            Platform = platform, Type = type, IsPassing = isPassing };
     }
+
+    private static IEnumerable<(int Index, OudiaStationTime Time)> OrderInTravelDirection(
+        IEnumerable<(int Index, OudiaStationTime Time)> visits, string direction) =>
+        direction == "Nobori" ? visits.OrderBy(item => item.Index) : visits.OrderByDescending(item => item.Index);
+
+    private static IEnumerable<(int Index, OudiaStationTime Time)> OrderAgainstTravelDirection(
+        IEnumerable<(int Index, OudiaStationTime Time)> visits, string direction) =>
+        direction == "Nobori" ? visits.OrderByDescending(item => item.Index) : visits.OrderBy(item => item.Index);
 }
 
-public sealed record OudiaStation(string Name, IReadOnlyList<string> Tracks);
+public sealed record OudiaStation(string Name, IReadOnlyList<string> Tracks,
+    int? BranchCoreStationIndex, int? LoopOriginStationIndex);
 public sealed record OudiaDiagram(string Name, IReadOnlyList<OudiaTrain> Trains);
 public sealed record OudiaTrain(string Direction, string Number, string Name, int TypeIndex, IReadOnlyList<OudiaStationTime> StationTimes);
 public sealed record OudiaStationTime(int Handling, TimeSpan? Arrival, TimeSpan? Departure, int TrackIndex)

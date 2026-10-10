@@ -50,34 +50,85 @@ public static class BoardLayoutService
     }
 
     public static void RemoveLastRow(BoardProject project)
+        => RemoveRow(project, project.Rows - 1);
+
+    public static void InsertRow(BoardProject project, int index)
     {
-        if (project.Rows <= 1) return;
-        project.Rows--;
-        if (project.RowHeights.Count > project.Rows) project.RowHeights.RemoveAt(project.RowHeights.Count - 1);
-        foreach (var scene in project.Scenes)
+        index = Math.Clamp(index, 0, project.Rows);
+        var template = project.RowHeights.ElementAtOrDefault(Math.Min(index, project.Rows - 1));
+        project.RowHeights.Insert(index, template > 0 ? template : 96);
+        project.Rows++;
+        foreach (var frame in AllFrames(project))
+        foreach (var tile in frame.Tiles)
         {
-            ProjectStore.Normalize(scene);
-            foreach (var frame in scene.Frames)
+            if (tile.Row >= index) tile.Row++;
+            else if (tile.Row + tile.RowSpan > index) tile.RowSpan++;
+        }
+    }
+
+    public static void RemoveRow(BoardProject project, int index)
+    {
+        if (project.Rows <= 1 || index < 0 || index >= project.Rows) return;
+        project.Rows--;
+        if (index < project.RowHeights.Count) project.RowHeights.RemoveAt(index);
+        foreach (var frame in AllFrames(project))
+        {
+            for (var tileIndex = frame.Tiles.Count - 1; tileIndex >= 0; tileIndex--)
             {
-                frame.Tiles.RemoveAll(tile => tile.Row >= project.Rows);
-                foreach (var tile in frame.Tiles) tile.RowSpan = Math.Max(1, Math.Min(tile.RowSpan, project.Rows - tile.Row));
+                var tile = frame.Tiles[tileIndex];
+                if (tile.Row > index) tile.Row--;
+                else if (tile.Row <= index && tile.Row + tile.RowSpan > index)
+                {
+                    if (tile.RowSpan == 1) frame.Tiles.RemoveAt(tileIndex);
+                    else tile.RowSpan--;
+                }
             }
         }
     }
 
     public static void RemoveLastColumn(BoardProject project)
+        => RemoveColumn(project, project.Columns - 1);
+
+    public static void InsertColumn(BoardProject project, int index)
     {
-        if (project.Columns <= 1) return;
+        index = Math.Clamp(index, 0, project.Columns);
+        var template = project.ColumnWidths.ElementAtOrDefault(Math.Min(index, project.Columns - 1));
+        project.ColumnWidths.Insert(index, template > 0 ? template : 180);
+        project.Columns++;
+        foreach (var frame in AllFrames(project))
+        foreach (var tile in frame.Tiles)
+        {
+            if (tile.Column >= index) tile.Column++;
+            else if (tile.Column + tile.ColumnSpan > index) tile.ColumnSpan++;
+        }
+    }
+
+    public static void RemoveColumn(BoardProject project, int index)
+    {
+        if (project.Columns <= 1 || index < 0 || index >= project.Columns) return;
         project.Columns--;
-        if (project.ColumnWidths.Count > project.Columns) project.ColumnWidths.RemoveAt(project.ColumnWidths.Count - 1);
+        if (index < project.ColumnWidths.Count) project.ColumnWidths.RemoveAt(index);
+        foreach (var frame in AllFrames(project))
+        {
+            for (var tileIndex = frame.Tiles.Count - 1; tileIndex >= 0; tileIndex--)
+            {
+                var tile = frame.Tiles[tileIndex];
+                if (tile.Column > index) tile.Column--;
+                else if (tile.Column <= index && tile.Column + tile.ColumnSpan > index)
+                {
+                    if (tile.ColumnSpan == 1) frame.Tiles.RemoveAt(tileIndex);
+                    else tile.ColumnSpan--;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<BoardFrame> AllFrames(BoardProject project)
+    {
         foreach (var scene in project.Scenes)
         {
             ProjectStore.Normalize(scene);
-            foreach (var frame in scene.Frames)
-            {
-                frame.Tiles.RemoveAll(tile => tile.Column >= project.Columns);
-                foreach (var tile in frame.Tiles) tile.ColumnSpan = Math.Max(1, Math.Min(tile.ColumnSpan, project.Columns - tile.Column));
-            }
+            foreach (var frame in scene.Frames) yield return frame;
         }
     }
 

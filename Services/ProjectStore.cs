@@ -23,6 +23,8 @@ public static class ProjectStore
 
     public static void Normalize(BoardProject project)
     {
+        project.Departures ??= [];
+        project.TrainTypeDisplayRules ??= [];
         project.LedScale = Math.Clamp(project.LedScale, 2, 16);
         project.LedDotDiameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
         foreach (var scene in project.Scenes) Normalize(scene);

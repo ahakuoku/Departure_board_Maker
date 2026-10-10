@@ -15,35 +15,9 @@ public static class TileContentResolver
     public static string Resolve(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime)
         => ResolveCore(tile, departures, currentTime, "", "");
 
-    public static string Resolve(BoardTile tile, BoardProject project, TimeSpan currentTime)
-    {
-        var projectValue = tile.ContentSource switch
-        {
-            TileContentSource.StaticText => tile.Text ?? "",
-            TileContentSource.CurrentTime => currentTime.ToString(@"hh\:mm\:ss"),
-            TileContentSource.StationName => project.StationName,
-            TileContentSource.Notice => project.NoticeText,
-            _ => null
-        };
-        if (projectValue is not null) return tile.Prefix + projectValue + tile.Suffix;
-
-        var departure = GetUpcoming(project, currentTime).ElementAtOrDefault(Math.Max(0, tile.DepartureOffset));
-        if (departure is null) return "";
-        var value = tile.ContentSource switch
-        {
-            TileContentSource.DepartureTime => FormatClock(departure.DepartureTime),
-            TileContentSource.TrainType => departure.Type,
-            TileContentSource.Destination => departure.Destination,
-            TileContentSource.Platform => departure.Platform,
-            TileContentSource.TrainNumber => departure.TrainNumber,
-            TileContentSource.TrainName => departure.TrainName,
-            TileContentSource.DelayStatus => departure.DelayMinutes > 0 ? $"約{departure.DelayMinutes}分遅れ" : "定刻",
-            TileContentSource.DeparturePhase => DeparturePhaseEngine.GetStatusText(project, departure, currentTime),
-            TileContentSource.Summary => $"{FormatClock(departure.DepartureTime)}  {departure.Type}  {departure.Destination}",
-            _ => tile.Text ?? ""
-        };
-        return tile.Prefix + value + tile.Suffix;
-    }
+    public static string Resolve(BoardTile tile, BoardProject project, TimeSpan currentTime) =>
+        ResolveCore(tile.ContentSource, tile.Text, tile.DepartureOffset, tile.Prefix, tile.Suffix,
+            project.Departures, currentTime, project.StationName, project.NoticeText, project, false);
 
     private static string ResolveCore(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime,
         string stationName, string noticeText)
@@ -68,20 +42,33 @@ public static class TileContentResolver
         var departure = (project is null ? GetUpcoming(departures, currentTime) : GetUpcoming(project, currentTime))
             .ElementAtOrDefault(Math.Max(0, departureOffset));
         if (departure is null) return "";
+        if (project is not null && DeparturePhaseEngine.GetActivePhase(project, departure, currentTime)?.HideDeparture == true)
+            return "";
+        var displayRule = project is null ? null : DepartureDisplayService.GetRule(project, departure);
+        if (contentSource == TileContentSource.DepartureTime &&
+            ((departure.IsPassing && project?.ShowPassingTrainTimes != true) || displayRule?.HideTime == true)) return "";
+        if (contentSource == TileContentSource.TrainType && displayRule?.HideType == true) return "";
         var value = contentSource switch
         {
             TileContentSource.DepartureTime => FormatClock(departure.DepartureTime),
             TileContentSource.TrainType => departure.Type,
+            TileContentSource.Destination when displayRule?.ShowTypeInDestination == true => departure.Type,
             TileContentSource.Destination => departure.Destination,
             TileContentSource.Platform => departure.Platform,
+            TileContentSource.PlatformLeftArrow when project is not null && DepartureDisplayService.MatchesPlatformList(departure.Platform, project.LeftArrowPlatforms) => "←",
+            TileContentSource.PlatformRightArrow when project is not null && DepartureDisplayService.MatchesPlatformList(departure.Platform, project.RightArrowPlatforms) => "→",
             TileContentSource.TrainNumber => departure.TrainNumber,
             TileContentSource.TrainName => departure.TrainName,
+            TileContentSource.FormationCars => departure.FormationCars > 0 ? departure.FormationCars.ToString() : "",
+            TileContentSource.Remarks => departure.Remarks,
             TileContentSource.DelayStatus => departure.DelayMinutes > 0 ? $"約{departure.DelayMinutes}分遅れ" : "定刻",
             TileContentSource.DeparturePhase when project is not null => DeparturePhaseEngine.GetStatusText(project, departure, currentTime),
-            TileContentSource.Summary => $"{FormatClock(departure.DepartureTime)}  {departure.Type}  {departure.Destination}",
+            TileContentSource.Summary => BuildSummary(project, departure, displayRule),
             _ => text ?? ""
         };
-        return prefix + Customize(value, contentSource, text, useCustomText) + suffix;
+        if (value.Length == 0 && !useCustomText) return "";
+        var effectiveSuffix = contentSource == TileContentSource.Platform && project?.ShowPlatformSuffix == false ? "" : suffix;
+        return prefix + Customize(value, contentSource, text, useCustomText) + effectiveSuffix;
     }
 
     private static string Customize(string value, TileContentSource source, string? text, bool useCustomText)
@@ -93,11 +80,24 @@ public static class TileContentResolver
             : template;
     }
 
+    private static string BuildSummary(BoardProject? project, Departure departure, TrainTypeDisplayRule? rule)
+    {
+        var hideTime = rule?.HideTime == true || (departure.IsPassing && project?.ShowPassingTrainTimes != true);
+        var destination = rule?.ShowTypeInDestination == true ? departure.Type : departure.Destination;
+        return string.Join("  ", new[]
+        {
+            hideTime ? "" : FormatClock(departure.DepartureTime),
+            rule?.HideType == true ? "" : departure.Type,
+            destination
+        }.Where(value => !string.IsNullOrWhiteSpace(value)));
+    }
+
     public static IEnumerable<Departure> GetUpcoming(IEnumerable<Departure> departures, TimeSpan currentTime) =>
         departures.OrderBy(item => DeparturePhaseEngine.GetSortKey(item, currentTime, 0));
 
     public static IEnumerable<Departure> GetUpcoming(BoardProject project, TimeSpan currentTime) =>
-        project.Departures.OrderBy(item => DeparturePhaseEngine.GetSortKey(item, currentTime, project.DepartureRowAdvanceSeconds));
+        DepartureDisplayService.GetVisibleDepartures(project)
+            .OrderBy(item => DeparturePhaseEngine.GetSortKey(item, currentTime, project.DepartureRowAdvanceSeconds));
 
     public static string FormatClock(TimeSpan value)
     {
