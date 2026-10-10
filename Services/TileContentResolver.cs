@@ -47,11 +47,14 @@ public static class TileContentResolver
         var displayRule = project is null ? null : DepartureDisplayService.GetRule(project, departure);
         if (contentSource == TileContentSource.DepartureTime &&
             ((departure.IsPassing && project?.ShowPassingTrainTimes != true) || displayRule?.HideTime == true)) return "";
-        if (contentSource == TileContentSource.TrainType && displayRule?.HideType == true) return "";
+        if (contentSource == TileContentSource.TrainType &&
+            (displayRule?.HideType == true || (departure.IsPassing && project?.HidePassingTrainType == true))) return "";
         var value = contentSource switch
         {
             TileContentSource.DepartureTime => FormatClock(departure.DepartureTime),
             TileContentSource.TrainType => departure.Type,
+            TileContentSource.Destination when departure.IsPassing && project?.ShowPassingTextInDestination == true =>
+                project.PassingDestinationText,
             TileContentSource.Destination when displayRule?.ShowTypeInDestination == true => departure.Type,
             TileContentSource.Destination => departure.Destination,
             TileContentSource.Platform => departure.Platform,
@@ -83,11 +86,14 @@ public static class TileContentResolver
     private static string BuildSummary(BoardProject? project, Departure departure, TrainTypeDisplayRule? rule)
     {
         var hideTime = rule?.HideTime == true || (departure.IsPassing && project?.ShowPassingTrainTimes != true);
-        var destination = rule?.ShowTypeInDestination == true ? departure.Type : departure.Destination;
+        var hideType = rule?.HideType == true || (departure.IsPassing && project?.HidePassingTrainType == true);
+        var destination = departure.IsPassing && project?.ShowPassingTextInDestination == true
+            ? project.PassingDestinationText
+            : rule?.ShowTypeInDestination == true ? departure.Type : departure.Destination;
         return string.Join("  ", new[]
         {
             hideTime ? "" : FormatClock(departure.DepartureTime),
-            rule?.HideType == true ? "" : departure.Type,
+            hideType ? "" : departure.Type,
             destination
         }.Where(value => !string.IsNullOrWhiteSpace(value)));
     }

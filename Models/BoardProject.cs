@@ -16,6 +16,12 @@ public sealed class BoardProject
     public int DepartureRowAdvanceSeconds { get; set; } = 5;
     public bool IncludePassingTrains { get; set; }
     public bool ShowPassingTrainTimes { get; set; }
+    public bool ShowPassingTextInDestination { get; set; } = true;
+    public string PassingDestinationText { get; set; } = "通過";
+    public bool HidePassingTrainType { get; set; } = true;
+    public bool CollapseConsecutivePassingTrains { get; set; }
+    public bool OnlyShowConsecutivePassingTrains { get; set; }
+    public int MinimumConsecutivePassingCount { get; set; } = 2;
     public bool FilterByPlatforms { get; set; }
     public string PlatformFilter1 { get; set; } = "";
     public string PlatformFilter2 { get; set; } = "";
@@ -219,9 +225,10 @@ public sealed class Departure
     public int FormationCars { get; set; }
     public string Remarks { get; set; } = "";
     public bool IsPassing { get; set; }
+    public bool IsPassageTimeEstimated { get; set; }
 
     public override string ToString() =>
-        $"{TileTime(DepartureTime)}  {(IsPassing ? "[通過] " : "")}{TrainNumber} {Type} {Destination} {Platform}".TrimEnd();
+        $"{TileTime(DepartureTime)}{(IsPassageTimeEstimated ? "(推定)" : "")}  {(IsPassing ? "[通過] " : "")}{TrainNumber} {Type} {Destination} {Platform}".TrimEnd();
 
     private static string TileTime(TimeSpan time) => new TimeSpan(time.Ticks % TimeSpan.TicksPerDay).ToString(@"hh\:mm");
 }

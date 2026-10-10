@@ -46,6 +46,24 @@ var noboriAtBranch = small.GetDepartures("平日ダイヤ", branchCoreStationInd
 Assert(allDirections.Count == kudariAtBranch.Count + noboriAtBranch.Count,
     "番線指定用の全方面抽出");
 
+var estimatedTimeDocument = new OudiaDocument("OuDiaSecond.test", "推定試験線",
+    [
+        new OudiaStation("前駅", ["1"], null, null),
+        new OudiaStation("通過駅", ["2"], null, null),
+        new OudiaStation("次駅", ["1"], null, null)
+    ], ["普通"],
+    [new OudiaDiagram("試験ダイヤ",
+        [new OudiaTrain("Kudari", "T1", "", 0,
+            [
+                new OudiaStationTime(1, null, new TimeSpan(10, 0, 0), 0),
+                new OudiaStationTime(2, null, null, 0),
+                new OudiaStationTime(1, new TimeSpan(10, 10, 0), null, 0)
+            ])])]);
+var estimatedPassing = estimatedTimeDocument.GetDepartures("試験ダイヤ", 1, "Kudari", includePassing: true).Single();
+Assert(estimatedPassing.IsPassing && estimatedPassing.IsPassageTimeEstimated &&
+       estimatedPassing.DepartureTime == new TimeSpan(10, 5, 0),
+    "時刻未設定の通過列車を前後駅時刻から補間");
+
 var tileDepartures = departures.OrderBy(item => item.DepartureTime).Take(2).ToList();
 var timeTile = new BoardTile { ContentSource = TileContentSource.DepartureTime };
 var destinationTile = new BoardTile { ContentSource = TileContentSource.Destination, Prefix = "行先 " };
@@ -91,8 +109,13 @@ Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileConten
 passingProject.ShowPassingTrainTimes = true;
 Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.DepartureTime }, passingProject, TimeSpan.Zero) == "10:00", "通過時刻の表示切替");
 Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.DepartureTime }, displayProject, TimeSpan.Zero) == "", "通過列車・種別設定の時刻非表示");
-Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.TrainType }, displayProject, TimeSpan.Zero) == "", "指定種別の種別欄非表示");
-Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Destination }, displayProject, TimeSpan.Zero) == "回送", "行先欄への種別表示");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.TrainType }, passingProject, TimeSpan.Zero) == "", "通過列車の種別を初期状態で非表示");
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Destination }, displayProject, TimeSpan.Zero) == "通過", "通過列車の行先欄に初期文字を表示");
+displayProject.PassingDestinationText = "列車が通過します";
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Destination }, displayProject, TimeSpan.Zero) == "列車が通過します", "通過表示文字のカスタマイズ");
+displayProject.ShowPassingTextInDestination = false;
+Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Destination }, displayProject, TimeSpan.Zero) == "回送", "通過表示無効時の種別表示ルール");
+displayProject.ShowPassingTextInDestination = true;
 Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.FormationCars, Suffix = "両" }, displayProject, TimeSpan.Zero) == "10両", "編成両数表示");
 Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Remarks }, displayProject, TimeSpan.Zero) == "当駅止まり", "列車備考表示");
 Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Platform, Suffix = "番線" }, displayProject, TimeSpan.Zero) == "2", "番線接尾辞の非表示");
@@ -105,12 +128,43 @@ Assert(!TileContentResolver.GetUpcoming(displayProject, TimeSpan.Zero).Any(), "�
 displayProject.PlatformFilter2 = "2番線";
 Assert(TileContentResolver.GetUpcoming(displayProject, TimeSpan.Zero).Single() == detailedDeparture, "2つ目の番線条件と番線表記の正規化");
 displayProject.FilterByPlatforms = false;
+
+var consecutiveProject = new BoardProject
+{
+    IncludePassingTrains = true,
+    Departures =
+    [
+        new Departure { TrainNumber = "P1", DepartureTime = new TimeSpan(10, 0, 0), IsPassing = true },
+        new Departure { TrainNumber = "P2", DepartureTime = new TimeSpan(10, 1, 0), IsPassing = true },
+        new Departure { TrainNumber = "S1", DepartureTime = new TimeSpan(10, 2, 0) },
+        new Departure { TrainNumber = "P3", DepartureTime = new TimeSpan(10, 3, 0), IsPassing = true },
+        new Departure { TrainNumber = "P4", DepartureTime = new TimeSpan(10, 4, 0), IsPassing = true },
+        new Departure { TrainNumber = "P5", DepartureTime = new TimeSpan(10, 5, 0), IsPassing = true }
+    ]
+};
+consecutiveProject.CollapseConsecutivePassingTrains = true;
+Assert(DepartureDisplayService.GetVisibleDepartures(consecutiveProject).Select(item => item.TrainNumber)
+        .SequenceEqual(["P1", "S1", "P3"]),
+    "連続通過列車を各まとまりの1列車分に集約");
+consecutiveProject.CollapseConsecutivePassingTrains = false;
+consecutiveProject.OnlyShowConsecutivePassingTrains = true;
+consecutiveProject.MinimumConsecutivePassingCount = 3;
+Assert(DepartureDisplayService.GetVisibleDepartures(consecutiveProject).Select(item => item.TrainNumber)
+        .SequenceEqual(["S1", "P3", "P4", "P5"]),
+    "指定本数以上連続する通過列車だけ表示");
+consecutiveProject.CollapseConsecutivePassingTrains = true;
+Assert(DepartureDisplayService.GetVisibleDepartures(consecutiveProject).Select(item => item.TrainNumber)
+        .SequenceEqual(["S1", "P3"]),
+    "連続通過のしきい値と1列車分表示の併用");
+
 displayProject.TrainTypeDisplayRules[0].HideTrain = true;
 Assert(!TileContentResolver.GetUpcoming(displayProject, TimeSpan.Zero).Any(), "指定種別を発車標から除外");
 var restoredDisplayProject = ProjectStore.Deserialize(ProjectStore.Serialize(displayProject));
 Assert(restoredDisplayProject.Departures[0].FormationCars == 10 && restoredDisplayProject.Departures[0].Remarks == "当駅止まり" &&
-       restoredDisplayProject.TrainTypeDisplayRules[0].HideTrain && restoredDisplayProject.PlatformFilter2 == "2番線",
-    "列車追加情報・種別ルール・番線設定の保存復元");
+       restoredDisplayProject.TrainTypeDisplayRules[0].HideTrain && restoredDisplayProject.PlatformFilter2 == "2番線" &&
+       restoredDisplayProject.ShowPassingTextInDestination && restoredDisplayProject.HidePassingTrainType &&
+       restoredDisplayProject.PassingDestinationText == "列車が通過します",
+    "列車追加情報・種別ルール・番線・通過表示設定の保存復元");
 
 var styleProject = new BoardProject
 {
@@ -298,7 +352,7 @@ Console.WriteLine($"OK: {small.RouteName} {small.Stations.Count}駅/{small.Diagr
 Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り（分岐側を含む）{departures.Count}本");
 Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
 Console.WriteLine("OK: 駅名/現在時刻/遅延/案内セル");
-Console.WriteLine("OK: 通過列車、編成両数・備考、種別表示制御、全方面番線絞り込み・分岐駅・矢印");
+Console.WriteLine("OK: 通過列車の推定時刻・表示文字・種別非表示・連続表示制御、編成両数・備考、全方面番線絞り込み・分岐駅・矢印");
 Console.WriteLine("OK: 種別・遅延スタイル、シーン複製、スタイル保存");
 Console.WriteLine("OK: 旧形式移行、複数文字・フォント・途中色、任意フレーム、フレーム別結合、セル別LED設定");
 Console.WriteLine("OK: 遅延反映、運行フェーズ、シーン切替、行保持・繰り上げ");

@@ -185,6 +185,7 @@ public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyL
         // 分かれて保存される。接続駅群を一つの実駅として扱い、列車を一行に統合する。
         var isPassing = stationVisits.All(item => item.Time.Handling == 2);
         if (isPassing && !includePassing) return null;
+        var isPassageTimeEstimated = false;
         var departureVisit = OrderInTravelDirection(stationVisits, train.Direction)
             .FirstOrDefault(item => item.Time.Departure is not null);
         var eventTime = departureVisit.Time?.Departure;
@@ -193,6 +194,16 @@ public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyL
             departureVisit = OrderInTravelDirection(stationVisits, train.Direction)
                 .FirstOrDefault(item => item.Time.Arrival is not null);
             eventTime = departureVisit.Time?.Arrival;
+        }
+        if (isPassing && eventTime is null)
+        {
+            var estimate = EstimatePassageTime(train, stationIndices);
+            if (estimate is not null)
+            {
+                departureVisit = stationVisits.First(item => item.Index == estimate.Value.StationIndex);
+                eventTime = estimate.Value.Time;
+                isPassageTimeEstimated = true;
+            }
         }
         if (eventTime is null) return null;
 
@@ -212,7 +223,69 @@ public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyL
             ? tracks[stationTime.TrackIndex] : (stationTime.TrackIndex + 1).ToString(CultureInfo.InvariantCulture);
         return new Departure { DepartureTime = eventTime.Value, ArrivalTime = arrivalTime,
             TrainNumber = train.Number, TrainName = train.Name, Destination = Stations[destinationIndex].Name,
-            Platform = platform, Type = type, IsPassing = isPassing };
+            Platform = platform, Type = type, IsPassing = isPassing,
+            IsPassageTimeEstimated = isPassageTimeEstimated };
+    }
+
+    private static (int StationIndex, TimeSpan Time)? EstimatePassageTime(
+        OudiaTrain train, IReadOnlyList<int> stationIndices)
+    {
+        var estimates = stationIndices
+            .Where(index => index >= 0 && index < train.StationTimes.Count &&
+                            train.StationTimes[index].Handling == 2)
+            .Select(index => EstimatePassageTimeAt(train, index))
+            .Where(estimate => estimate is not null)
+            .Select(estimate => estimate!.Value)
+            .OrderBy(estimate => estimate.AnchorDistance)
+            .ToList();
+        return estimates.Count == 0 ? null : (estimates[0].StationIndex, estimates[0].Time);
+    }
+
+    private static (int StationIndex, TimeSpan Time, int AnchorDistance)? EstimatePassageTimeAt(
+        OudiaTrain train, int stationIndex)
+    {
+        var isNobori = train.Direction == "Nobori";
+        var previous = train.StationTimes.Select((time, index) => (Time: time, Index: index))
+            .Where(item => item.Time.Handling is 1 or 2 &&
+                           (isNobori ? item.Index > stationIndex : item.Index < stationIndex))
+            .Select(item => (item.Index, Value: item.Time.Departure ?? item.Time.Arrival))
+            .Where(item => item.Value is not null)
+            .OrderBy(item => Math.Abs(item.Index - stationIndex))
+            .FirstOrDefault();
+        var next = train.StationTimes.Select((time, index) => (Time: time, Index: index))
+            .Where(item => item.Time.Handling is 1 or 2 &&
+                           (isNobori ? item.Index < stationIndex : item.Index > stationIndex))
+            .Select(item => (item.Index, Value: item.Time.Arrival ?? item.Time.Departure))
+            .Where(item => item.Value is not null)
+            .OrderBy(item => Math.Abs(item.Index - stationIndex))
+            .FirstOrDefault();
+
+        var previousDistance = previous.Value is null ? 0 : Math.Abs(previous.Index - stationIndex);
+        var nextDistance = next.Value is null ? 0 : Math.Abs(next.Index - stationIndex);
+        TimeSpan estimate;
+        if (previous.Value is not null && next.Value is not null)
+        {
+            var start = previous.Value.Value;
+            var end = next.Value.Value;
+            while (end < start) end += TimeSpan.FromDays(1);
+            var ratio = previousDistance / (double)(previousDistance + nextDistance);
+            estimate = start + TimeSpan.FromTicks((long)((end - start).Ticks * ratio));
+        }
+        else if (previous.Value is not null)
+        {
+            estimate = previous.Value.Value + TimeSpan.FromMinutes(Math.Max(1, previousDistance));
+        }
+        else if (next.Value is not null)
+        {
+            estimate = next.Value.Value - TimeSpan.FromMinutes(Math.Max(1, nextDistance));
+            while (estimate < TimeSpan.Zero) estimate += TimeSpan.FromDays(1);
+        }
+        else
+        {
+            return null;
+        }
+
+        return (stationIndex, estimate, previousDistance + nextDistance);
     }
 
     private static IEnumerable<(int Index, OudiaStationTime Time)> OrderInTravelDirection(

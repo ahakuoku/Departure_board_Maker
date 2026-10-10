@@ -153,6 +153,12 @@ public partial class MainWindow : Window
         NoticeTextBox.Text = _project.NoticeText;
         IncludePassingTrainsCheck.IsChecked = _project.IncludePassingTrains;
         ShowPassingTrainTimesCheck.IsChecked = _project.ShowPassingTrainTimes;
+        ShowPassingTextInDestinationCheck.IsChecked = _project.ShowPassingTextInDestination;
+        PassingDestinationTextBox.Text = _project.PassingDestinationText;
+        HidePassingTrainTypeCheck.IsChecked = _project.HidePassingTrainType;
+        CollapseConsecutivePassingTrainsCheck.IsChecked = _project.CollapseConsecutivePassingTrains;
+        OnlyShowConsecutivePassingTrainsCheck.IsChecked = _project.OnlyShowConsecutivePassingTrains;
+        MinimumConsecutivePassingCountBox.Text = _project.MinimumConsecutivePassingCount.ToString(CultureInfo.InvariantCulture);
         FilterByPlatformsCheck.IsChecked = _project.FilterByPlatforms;
         PlatformFilter1Box.Text = _project.PlatformFilter1;
         PlatformFilter2Box.Text = _project.PlatformFilter2;
@@ -1147,6 +1153,14 @@ public partial class MainWindow : Window
         CaptureHistory();
         _project.IncludePassingTrains = IncludePassingTrainsCheck.IsChecked == true;
         _project.ShowPassingTrainTimes = ShowPassingTrainTimesCheck.IsChecked == true;
+        _project.ShowPassingTextInDestination = ShowPassingTextInDestinationCheck.IsChecked == true;
+        _project.PassingDestinationText = PassingDestinationTextBox.Text;
+        _project.HidePassingTrainType = HidePassingTrainTypeCheck.IsChecked == true;
+        _project.CollapseConsecutivePassingTrains = CollapseConsecutivePassingTrainsCheck.IsChecked == true;
+        _project.OnlyShowConsecutivePassingTrains = OnlyShowConsecutivePassingTrainsCheck.IsChecked == true;
+        _project.MinimumConsecutivePassingCount = int.TryParse(MinimumConsecutivePassingCountBox.Text, out var minimumPassingCount)
+            ? Math.Clamp(minimumPassingCount, 2, 99) : 2;
+        MinimumConsecutivePassingCountBox.Text = _project.MinimumConsecutivePassingCount.ToString(CultureInfo.InvariantCulture);
         _project.FilterByPlatforms = FilterByPlatformsCheck.IsChecked == true;
         _project.PlatformFilter1 = PlatformFilter1Box.Text.Trim();
         _project.PlatformFilter2 = PlatformFilter2Box.Text.Trim();

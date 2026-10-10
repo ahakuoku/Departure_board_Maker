@@ -224,6 +224,15 @@
           <ComboBox x:Name="DirectionCombo" Margin="0,2" SelectionChanged="OudiaSelection_Changed"/>
           <CheckBox x:Name="IncludePassingTrainsCheck" Content="通過列車も読み込む" Foreground="White" Margin="0,6,0,0"/>
           <CheckBox x:Name="ShowPassingTrainTimesCheck" Content="通過列車の時刻を表示する" Foreground="White"/>
+          <CheckBox x:Name="ShowPassingTextInDestinationCheck" Content="通過列車の行先欄を指定文字にする" Foreground="White" IsChecked="True"/>
+          <TextBox x:Name="PassingDestinationTextBox" Text="通過" Margin="18,3,0,3" ToolTip="行先欄に表示する文字"/>
+          <CheckBox x:Name="HidePassingTrainTypeCheck" Content="通過列車の種別を表示しない" Foreground="White" IsChecked="True"/>
+          <CheckBox x:Name="CollapseConsecutivePassingTrainsCheck" Content="連続する通過列車を1列車分にまとめる" Foreground="White"/>
+          <CheckBox x:Name="OnlyShowConsecutivePassingTrainsCheck" Content="指定本数以上連続するときだけ通過列車を表示" Foreground="White"/>
+          <StackPanel Orientation="Horizontal" Margin="18,3,0,3">
+            <TextBlock Text="連続本数" Foreground="White" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox x:Name="MinimumConsecutivePassingCountBox" Text="2" Width="52"/>
+          </StackPanel>
           <CheckBox x:Name="FilterByPlatformsCheck" Content="指定番線の列車だけ表示する" Foreground="White" Margin="0,5,0,0"/>
           <Grid Margin="0,3,0,4">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
