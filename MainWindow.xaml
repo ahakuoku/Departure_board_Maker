@@ -161,6 +161,7 @@
               <TextBox x:Name="DepartureOffsetBox" Text="0" Margin="0,3,0,7"/>
 
               <TextBlock Text="固定文字／表示テンプレート" Foreground="White"/>
+              <TextBlock x:Name="TemplateValueText" Foreground="#80D8FF" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"/>
               <WrapPanel Margin="0,2,0,1">
                 <TextBlock Text="選択文字の書式:" Foreground="#BBBBBB" VerticalAlignment="Center" Margin="0,0,5,3"/>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>

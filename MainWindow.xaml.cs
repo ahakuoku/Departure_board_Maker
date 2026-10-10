@@ -694,10 +694,24 @@ public partial class MainWindow : Window
         }
         ProjectStore.Normalize(tile);
         var run = TextRunList.SelectedItem as BoardTextRun ?? tile.TextRuns.First();
+        var previousContentSource = run.ContentSource;
         run.ContentSource = (ContentSourceCombo.SelectedItem as BindingOption)?.Source ?? TileContentSource.StaticText;
+        if (run.ContentSource != previousContentSource) run.ValueTemplates.Clear();
         run.DepartureOffset = int.TryParse(DepartureOffsetBox.Text, out var offset) ? Math.Max(0, offset) : 0;
+        run.ValueTemplates ??= [];
+        var templateKey = TileContentResolver.GetTemplateKey(run, _project, _clock.Current.TimeOfDay);
+        var useCustomText = UseCustomTextCheck.IsChecked == true;
         run.Text = StaticTextBox.Text;
-        run.UseCustomText = UseCustomTextCheck.IsChecked == true;
+        if (run.ContentSource != TileContentSource.StaticText && !string.IsNullOrEmpty(templateKey))
+        {
+            if (useCustomText) run.ValueTemplates[templateKey] = StaticTextBox.Text;
+            else run.ValueTemplates.Remove(templateKey);
+            run.UseCustomText = run.ValueTemplates.Count > 0;
+        }
+        else
+        {
+            run.UseCustomText = useCustomText;
+        }
         run.BreakBefore = BreakBeforeCheck.IsChecked == true;
         run.Prefix = PrefixBox.Text;
         run.Suffix = SuffixBox.Text;
@@ -736,6 +750,7 @@ public partial class MainWindow : Window
         if (double.TryParse(ColumnWidthBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var columnWidth))
             for (var column = bounds.Column1; column <= bounds.Column2; column++) _project.ColumnWidths[column] = Math.Max(1, Math.Round(columnWidth));
         TextRunList.Items.Refresh();
+        LoadTextRunEditor(run);
         RenderCurrentScene();
     }
 
@@ -743,9 +758,21 @@ public partial class MainWindow : Window
     {
         ContentSourceCombo.SelectedItem = _bindingOptions.First(option => option.Source == (run?.ContentSource ?? TileContentSource.StaticText));
         DepartureOffsetBox.Text = (run?.DepartureOffset ?? 0).ToString(CultureInfo.InvariantCulture);
+        var templateKey = run is null ? "" : TileContentResolver.GetTemplateKey(run, _project, _clock.Current.TimeOfDay);
+        var valueTemplate = "";
+        var hasValueTemplate = run?.ValueTemplates?.TryGetValue(templateKey, out valueTemplate) == true;
+        var hasTemplateMap = run?.ValueTemplates is { Count: > 0 };
         StaticTextBox.Text = run is { UseCustomText: false, ContentSource: TileContentSource.Notice }
-            ? _project.NoticeText : run?.Text ?? "";
-        UseCustomTextCheck.IsChecked = run?.UseCustomText ?? false;
+            ? _project.NoticeText
+            : hasValueTemplate ? valueTemplate ?? ""
+            : hasTemplateMap && run?.ContentSource != TileContentSource.StaticText ? "{value}"
+            : run?.Text ?? "";
+        UseCustomTextCheck.IsChecked = hasTemplateMap ? hasValueTemplate : run?.UseCustomText ?? false;
+        TemplateValueText.Text = run is null || run.ContentSource == TileContentSource.StaticText
+            ? "固定文字"
+            : string.IsNullOrEmpty(templateKey)
+                ? "現在参照できるOuDia値がありません"
+                : $"現在のOuDia値: {templateKey}（この値専用のテンプレート）";
         BreakBeforeCheck.IsChecked = run?.BreakBefore ?? false;
         PrefixBox.Text = run?.Prefix ?? "";
         SuffixBox.Text = run?.Suffix ?? "";

@@ -6,27 +6,29 @@ public static class TileContentResolver
 {
     public static string Resolve(BoardTextRun run, IReadOnlyList<Departure> departures, TimeSpan currentTime)
         => ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, run.Prefix, run.Suffix,
-            departures, currentTime, "", "", null, run.UseCustomText);
+            departures, currentTime, "", "", null, run.UseCustomText, run.ValueTemplates);
 
     public static string Resolve(BoardTextRun run, BoardProject project, TimeSpan currentTime)
         => ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, run.Prefix, run.Suffix,
-            project.Departures, currentTime, project.StationName, project.NoticeText, project, run.UseCustomText);
+            project.Departures, currentTime, project.StationName, project.NoticeText, project, run.UseCustomText,
+            run.ValueTemplates);
 
     public static string Resolve(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime)
         => ResolveCore(tile, departures, currentTime, "", "");
 
     public static string Resolve(BoardTile tile, BoardProject project, TimeSpan currentTime) =>
         ResolveCore(tile.ContentSource, tile.Text, tile.DepartureOffset, tile.Prefix, tile.Suffix,
-            project.Departures, currentTime, project.StationName, project.NoticeText, project, false);
+            project.Departures, currentTime, project.StationName, project.NoticeText, project, false, null);
 
     private static string ResolveCore(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime,
         string stationName, string noticeText)
         => ResolveCore(tile.ContentSource, tile.Text, tile.DepartureOffset, tile.Prefix, tile.Suffix,
-            departures, currentTime, stationName, noticeText, null, false);
+            departures, currentTime, stationName, noticeText, null, false, null);
 
     private static string ResolveCore(TileContentSource contentSource, string? text, int departureOffset,
         string prefix, string suffix, IReadOnlyList<Departure> departures, TimeSpan currentTime,
-        string stationName, string noticeText, BoardProject? project, bool useCustomText)
+        string stationName, string noticeText, BoardProject? project, bool useCustomText,
+        IReadOnlyDictionary<string, string>? valueTemplates)
     {
         var projectValue = contentSource switch
         {
@@ -37,7 +39,7 @@ public static class TileContentResolver
             _ => null
         };
         if (projectValue is not null)
-            return prefix + Customize(projectValue, contentSource, text, useCustomText) + suffix;
+            return prefix + Customize(projectValue, projectValue, contentSource, text, useCustomText, valueTemplates) + suffix;
 
         var departure = (project is null ? GetUpcoming(departures, currentTime) : GetUpcoming(project, currentTime))
             .ElementAtOrDefault(Math.Max(0, departureOffset));
@@ -53,10 +55,8 @@ public static class TileContentResolver
         {
             TileContentSource.DepartureTime => FormatClock(departure.DepartureTime),
             TileContentSource.TrainType => departure.Type,
-            TileContentSource.Destination when departure.IsPassing && project?.ShowPassingTextInDestination == true =>
-                project.PassingDestinationText,
-            TileContentSource.Destination when displayRule?.ShowTypeInDestination == true => departure.Type,
-            TileContentSource.Destination => departure.Destination,
+            TileContentSource.Destination => project is null
+                ? departure.Destination : GetDisplayedDestination(project, departure),
             TileContentSource.Platform => departure.Platform,
             TileContentSource.PlatformLeftArrow when project is not null && DepartureDisplayService.MatchesPlatformList(departure.Platform, project.LeftArrowPlatforms) => "←",
             TileContentSource.PlatformRightArrow when project is not null && DepartureDisplayService.MatchesPlatformList(departure.Platform, project.RightArrowPlatforms) => "→",
@@ -71,17 +71,68 @@ public static class TileContentResolver
             _ => text ?? ""
         };
         if (value.Length == 0 && !useCustomText) return "";
+        var templateKey = GetDepartureTemplateKey(contentSource, departure, project, currentTime, value);
         var effectiveSuffix = contentSource == TileContentSource.Platform && project?.ShowPlatformSuffix == false ? "" : suffix;
-        return prefix + Customize(value, contentSource, text, useCustomText) + effectiveSuffix;
+        return prefix + Customize(value, templateKey, contentSource, text, useCustomText, valueTemplates) + effectiveSuffix;
     }
 
-    private static string Customize(string value, TileContentSource source, string? text, bool useCustomText)
+    private static string Customize(string value, string templateKey, TileContentSource source, string? text,
+        bool useCustomText, IReadOnlyDictionary<string, string>? valueTemplates)
     {
-        if (source == TileContentSource.StaticText || !useCustomText) return value;
-        var template = text ?? "";
+        if (source == TileContentSource.StaticText) return value;
+        string? template = null;
+        if (valueTemplates is { Count: > 0 })
+            valueTemplates.TryGetValue(templateKey, out template);
+        else if (useCustomText)
+            template = text ?? "";
+        if (template is null) return value;
         return template.Contains("{value}", StringComparison.Ordinal)
             ? template.Replace("{value}", value, StringComparison.Ordinal)
             : template;
+    }
+
+    public static string GetTemplateKey(BoardTextRun run, BoardProject project, TimeSpan currentTime)
+    {
+        if (run.ContentSource == TileContentSource.StaticText) return "";
+        var projectValue = run.ContentSource switch
+        {
+            TileContentSource.CurrentTime => currentTime.ToString(@"hh\:mm\:ss"),
+            TileContentSource.StationName => project.StationName,
+            TileContentSource.Notice => project.NoticeText,
+            _ => null
+        };
+        if (projectValue is not null) return projectValue;
+        var departure = GetUpcoming(project, currentTime).ElementAtOrDefault(Math.Max(0, run.DepartureOffset));
+        return departure is null ? "" : GetDepartureTemplateKey(run.ContentSource, departure, project, currentTime, "");
+    }
+
+    private static string GetDepartureTemplateKey(TileContentSource source, Departure departure,
+        BoardProject? project, TimeSpan currentTime, string resolvedValue) => source switch
+    {
+        TileContentSource.DepartureTime => FormatClock(departure.DepartureTime),
+        TileContentSource.TrainType => departure.Type,
+        TileContentSource.Destination => project is null
+            ? departure.Destination : GetDisplayedDestination(project, departure),
+        TileContentSource.Platform or TileContentSource.PlatformLeftArrow or TileContentSource.PlatformRightArrow => departure.Platform,
+        TileContentSource.TrainNumber => departure.TrainNumber,
+        TileContentSource.TrainName => departure.TrainName,
+        TileContentSource.TrainNameNumber => departure.TrainNameNumber,
+        TileContentSource.FormationCars => departure.FormationCars > 0 ? departure.FormationCars.ToString() : "",
+        TileContentSource.Remarks => departure.Remarks,
+        TileContentSource.DelayStatus => departure.DelayMinutes > 0 ? $"約{departure.DelayMinutes}分遅れ" : "定刻",
+        TileContentSource.DeparturePhase when project is not null => DeparturePhaseEngine.GetStatusText(project, departure, currentTime),
+        TileContentSource.Summary => BuildSummary(project, departure,
+            project is null ? null : DepartureDisplayService.GetRule(project, departure)),
+        _ => resolvedValue
+    };
+
+    public static string GetDisplayedDestination(BoardProject project, Departure departure)
+    {
+        if (departure.IsPassing && project.ShowPassingTextInDestination)
+            return project.PassingDestinationText;
+        return DepartureDisplayService.GetRule(project, departure)?.ShowTypeInDestination == true
+            ? departure.Type
+            : departure.Destination;
     }
 
     private static string BuildSummary(BoardProject? project, Departure departure, TrainTypeDisplayRule? rule)

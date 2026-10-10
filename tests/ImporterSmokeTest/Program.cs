@@ -246,10 +246,75 @@ var templateProject = new BoardProject
     ] }] }]
 };
 var appliedTemplateCount = ProjectStore.ApplyTextTemplateToAllMatchingCells(templateProject, templateSource);
-Assert(appliedTemplateCount == 2 && templateTarget.Text == templateSource.Text && templateTarget.UseCustomText &&
-       sameDestinationOtherTrain.Text == templateSource.Text && differentDestination.Text == "{value}" &&
-       differentSource.Text == "{value}",
+Assert(appliedTemplateCount == 2 && templateTarget.ValueTemplates["東京"] == templateSource.Text && templateTarget.UseCustomText &&
+       sameDestinationOtherTrain.ValueTemplates["東京"] == templateSource.Text &&
+       !differentDestination.ValueTemplates.ContainsKey("大阪") && differentSource.Text == "{value}" &&
+       TileContentResolver.Resolve(templateTarget, templateProject, TimeSpan.Zero).Contains("東京") &&
+       TileContentResolver.Resolve(differentDestination, templateProject, TimeSpan.Zero) == "大阪",
     "表示テンプレートの全セル一括適用（列車順に関係なく同じ表示項目・同じ行先のみ）");
+var typeByValueRun = new BoardTextRun
+{
+    ContentSource = TileContentSource.TrainType, UseCustomText = true,
+    ValueTemplates = new Dictionary<string, string> { ["特急"] = "[color=#FFFF0000]{value}[/color]" }
+};
+var typeByValueProject = new BoardProject
+{
+    Departures =
+    [
+        new Departure { DepartureTime = TimeSpan.FromHours(1), Type = "特急", Destination = "東京" },
+        new Departure { DepartureTime = TimeSpan.FromHours(2), Type = "普通", Destination = "東京" }
+    ]
+};
+var otherTypeRun = new BoardTextRun
+{
+    ContentSource = TileContentSource.TrainType, DepartureOffset = 1, UseCustomText = true,
+    ValueTemplates = typeByValueRun.ValueTemplates
+};
+Assert(TileContentResolver.Resolve(typeByValueRun, typeByValueProject, TimeSpan.Zero).Contains("特急") &&
+       TileContentResolver.Resolve(otherTypeRun, typeByValueProject, TimeSpan.Zero) == "普通",
+    "列車種別の値ごとに独立した表示テンプレート");
+var valueTemplateRestored = ProjectStore.Deserialize(ProjectStore.Serialize(new BoardProject
+{
+    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles = [new BoardTile { TextRuns = [typeByValueRun] }] }] }]
+}));
+Assert(valueTemplateRestored.Scenes[0].Frames[0].Tiles[0].TextRuns[0].ValueTemplates["特急"].Contains("#FFFF0000"),
+    "値ごとの表示テンプレートの保存復元");
+var passingDestinationSource = new BoardTextRun
+{
+    ContentSource = TileContentSource.Destination, Text = "[color=#FFFFFF00]{value}[/color]", UseCustomText = true
+};
+var passingDestinationTarget = new BoardTextRun { ContentSource = TileContentSource.Destination, DepartureOffset = 1 };
+var passingDestinationProject = new BoardProject
+{
+    IncludePassingTrains = true, ShowPassingTextInDestination = true, PassingDestinationText = "通過",
+    Departures =
+    [
+        new Departure { DepartureTime = TimeSpan.FromHours(1), Destination = "車庫A", IsPassing = true },
+        new Departure { DepartureTime = TimeSpan.FromHours(2), Destination = "車庫B", IsPassing = true }
+    ],
+    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles =
+    [
+        new BoardTile { TextRuns = [passingDestinationSource] },
+        new BoardTile { TextRuns = [passingDestinationTarget] }
+    ] }] }]
+};
+Assert(TileContentResolver.GetTemplateKey(passingDestinationSource, passingDestinationProject, TimeSpan.Zero) == "通過" &&
+       ProjectStore.ApplyTextTemplateToAllMatchingCells(passingDestinationProject, passingDestinationSource) == 1 &&
+       passingDestinationTarget.ValueTemplates.ContainsKey("通過"),
+    "通過表示を行先欄の値別テンプレートとして保存・一括適用");
+var typeInDestinationRun = new BoardTextRun
+{
+    ContentSource = TileContentSource.Destination, UseCustomText = true,
+    ValueTemplates = new Dictionary<string, string> { ["回送"] = "[color=#FFFF0000]{value}[/color]" }
+};
+var typeInDestinationProject = new BoardProject
+{
+    Departures = [new Departure { DepartureTime = TimeSpan.FromHours(1), Type = "回送", Destination = "車庫" }],
+    TrainTypeDisplayRules = [new TrainTypeDisplayRule { TrainType = "回送", ShowTypeInDestination = true }]
+};
+Assert(TileContentResolver.GetTemplateKey(typeInDestinationRun, typeInDestinationProject, TimeSpan.Zero) == "回送" &&
+       TileContentResolver.Resolve(typeInDestinationRun, typeInDestinationProject, TimeSpan.Zero).Contains("回送"),
+    "種別を行先欄へ表示する場合の値別テンプレート");
 
 var frameScene = new BoardScene
 {

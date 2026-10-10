@@ -83,6 +83,7 @@ public static class ProjectStore
         }
         foreach (var run in tile.TextRuns)
         {
+            run.ValueTemplates ??= [];
             run.FontSize = Math.Max(6, run.FontSize);
             if (string.IsNullOrWhiteSpace(run.FontFamily)) run.FontFamily = "Yu Gothic UI";
             run.CharacterSpacing = Math.Clamp(run.CharacterSpacing, -100, 100);
@@ -107,19 +108,36 @@ public static class ProjectStore
         TimeSpan? currentTime = null)
     {
         var changed = 0;
-        var upcoming = UsesDeparture(source.ContentSource)
-            ? TileContentResolver.GetUpcoming(project, currentTime ?? TimeSpan.Zero).ToList()
+        source.ValueTemplates ??= [];
+        var effectiveTime = currentTime ?? TimeSpan.Zero;
+        var isDepartureSource = UsesDeparture(source.ContentSource);
+        var upcoming = isDepartureSource
+            ? TileContentResolver.GetUpcoming(project, effectiveTime).ToList()
             : [];
         var sourceDeparture = upcoming.ElementAtOrDefault(Math.Max(0, source.DepartureOffset));
+        var sourceKey = TileContentResolver.GetTemplateKey(source, project, effectiveTime);
+        var sourceHasMappedTemplate = source.ValueTemplates.TryGetValue(sourceKey, out var mappedTemplate);
+        var sourceUsesTemplate = source.ValueTemplates.Count > 0 ? sourceHasMappedTemplate : source.UseCustomText;
+        var sourceTemplate = sourceHasMappedTemplate ? mappedTemplate ?? "" : source.Text ?? "";
         foreach (var tile in project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).SelectMany(frame => frame.Tiles))
         {
             Normalize(tile);
             foreach (var target in tile.TextRuns.Where(target =>
                          !ReferenceEquals(target, source) && target.ContentSource == source.ContentSource &&
-                         MatchesTemplateDestination(source, target, upcoming, sourceDeparture)))
+                         MatchesTemplateDestination(project, source, target, upcoming, sourceDeparture)))
             {
-                target.Text = source.Text;
-                target.UseCustomText = source.UseCustomText;
+                var targetKey = TileContentResolver.GetTemplateKey(target, project, effectiveTime);
+                if (isDepartureSource && !string.IsNullOrEmpty(targetKey))
+                {
+                    if (sourceUsesTemplate) target.ValueTemplates[targetKey] = sourceTemplate;
+                    else target.ValueTemplates.Remove(targetKey);
+                    target.UseCustomText = target.ValueTemplates.Count > 0;
+                }
+                else
+                {
+                    target.Text = source.Text;
+                    target.UseCustomText = source.UseCustomText;
+                }
                 target.Name = source.Name;
                 changed++;
             }
@@ -128,14 +146,15 @@ public static class ProjectStore
         return changed;
     }
 
-    private static bool MatchesTemplateDestination(BoardTextRun source, BoardTextRun target,
+    private static bool MatchesTemplateDestination(BoardProject project, BoardTextRun source, BoardTextRun target,
         IReadOnlyList<Departure> upcoming, Departure? sourceDeparture)
     {
         if (!UsesDeparture(source.ContentSource)) return true;
         if (sourceDeparture is null) return target.DepartureOffset == source.DepartureOffset;
         var targetDeparture = upcoming.ElementAtOrDefault(Math.Max(0, target.DepartureOffset));
-        return targetDeparture is not null && string.Equals(targetDeparture.Destination,
-            sourceDeparture.Destination, StringComparison.Ordinal);
+        return targetDeparture is not null && string.Equals(
+            TileContentResolver.GetDisplayedDestination(project, targetDeparture),
+            TileContentResolver.GetDisplayedDestination(project, sourceDeparture), StringComparison.Ordinal);
     }
 
     private static bool UsesDeparture(TileContentSource source) => source is

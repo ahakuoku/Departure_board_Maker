@@ -175,6 +175,8 @@ public sealed class BoardTextRun
     public string Name { get; set; } = "文字 1";
     public string? Text { get; set; }
     public bool UseCustomText { get; set; }
+    /// <summary>OuDiaの元の値ごとに保存する表示テンプレート。Textは旧形式の共通テンプレート兼既定値。</summary>
+    public Dictionary<string, string> ValueTemplates { get; set; } = [];
     public bool BreakBefore { get; set; }
     public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
     public int DepartureOffset { get; set; }
