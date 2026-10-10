@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Documents;
 using DepartureBoardSimulator.Models;
 using DepartureBoardSimulator.Services;
 
@@ -15,17 +16,21 @@ public partial class BoardPreviewControl : UserControl
     private readonly Dictionary<BoardTile, TileVisual> _tileVisuals = [];
     private BoardProject? _project;
     private BoardScene? _scene;
+    private BoardFrame? _frame;
     private int _layoutSignature;
 
     public BoardPreviewControl() => InitializeComponent();
 
     public void ShowBoard(BoardProject project, BoardScene? scene, TimeSpan currentTime)
     {
-        var signature = GetLayoutSignature(project, scene);
-        if (!ReferenceEquals(_project, project) || !ReferenceEquals(_scene, scene) || signature != _layoutSignature)
+        ProjectStore.Normalize(project);
+        var frame = FrameSequenceEngine.GetActiveFrame(scene, currentTime);
+        var signature = GetLayoutSignature(project, scene, frame);
+        if (!ReferenceEquals(_project, project) || !ReferenceEquals(_scene, scene) || !ReferenceEquals(_frame, frame) || signature != _layoutSignature)
         {
             _project = project;
             _scene = scene;
+            _frame = frame;
             _layoutSignature = signature;
             Render(currentTime);
             return;
@@ -39,7 +44,7 @@ public partial class BoardPreviewControl : UserControl
         PreviewGrid.RowDefinitions.Clear();
         PreviewGrid.ColumnDefinitions.Clear();
         _tileVisuals.Clear();
-        if (_project is null || _scene is null) return;
+        if (_project is null || _scene is null || _frame is null) return;
 
         PreviewGrid.Width = _project.ColumnWidths.Take(_project.Columns).Sum();
         PreviewGrid.Height = _project.RowHeights.Take(_project.Rows).Sum();
@@ -48,7 +53,7 @@ public partial class BoardPreviewControl : UserControl
         for (var column = 0; column < _project.Columns; column++)
             PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths.ElementAtOrDefault(column) is > 0 and var width ? width : 180) });
 
-        foreach (var tile in _scene.Tiles.Where(tile => tile.Row >= 0 && tile.Row < _project.Rows && tile.Column >= 0 && tile.Column < _project.Columns).OrderBy(tile => tile.Layer))
+        foreach (var tile in _frame.Tiles.Where(tile => tile.Row >= 0 && tile.Row < _project.Rows && tile.Column >= 0 && tile.Column < _project.Columns).OrderBy(tile => tile.Layer))
         {
             var visual = CreateTile(tile, currentTime);
             Grid.SetRow(visual, tile.Row);
@@ -69,7 +74,7 @@ public partial class BoardPreviewControl : UserControl
             ClipToBounds = true
         };
         var layers = new Grid();
-        var primary = CreateContentLayer(tile, TileContentResolver.Resolve(tile, _project!, currentTime), tile.ImagePath, style, true);
+        var primary = CreateContentLayer(tile, currentTime, tile.ImagePath, tile.ForegroundImagePath, style, true);
         layers.Children.Add(primary.Root);
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var animationInterval = style.AnimationOverride is not null
@@ -87,38 +92,77 @@ public partial class BoardPreviewControl : UserControl
                 StartBlink(primary.Root, animationInterval, true);
                 break;
             case TileAnimationType.Alternate:
-                var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style, false);
+                var alternate = CreateLegacyContentLayer(tile.AlternateText, tile.AlternateImagePath, style);
                 layers.Children.Add(alternate.Root);
                 StartAlternating(primary.Root, alternate.Root, animationInterval);
                 break;
+        }
+        if (LedMaskService.CreateCellOverlay(_project!, tile) is { } ledMask)
+        {
+            Panel.SetZIndex(ledMask, int.MaxValue);
+            layers.Children.Add(ledMask);
         }
         border.Child = layers;
         if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, primary.Root, primary.Text, animationType, animationInterval);
         return border;
     }
 
-    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style, bool ensureText)
+    private ContentLayer CreateContentLayer(BoardTile tile, TimeSpan currentTime, string? imagePath, string? foregroundImagePath, EffectiveTileStyle style, bool ensureText)
     {
         var root = new Grid();
         if (CreateImage(imagePath) is { } image) root.Children.Add(image);
         TextBlock? block = null;
-        if (ensureText || !string.IsNullOrEmpty(text))
+        if (ensureText || tile.TextRuns.Count > 0)
         {
             block = new TextBlock
             {
-                Text = text ?? "",
                 Foreground = ToBrush(style.TextColor, Brushes.Orange),
-                FontSize = style.FontSize,
-                FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(4)
             };
+            PopulateRuns(block, tile, currentTime, style);
             root.Children.Add(block);
         }
+        if (CreateImage(foregroundImagePath) is { } foreground) root.Children.Add(foreground);
         return new ContentLayer(root, block);
+    }
+
+    private ContentLayer CreateLegacyContentLayer(string? text, string? imagePath, EffectiveTileStyle style)
+    {
+        var root = new Grid();
+        if (CreateImage(imagePath) is { } image) root.Children.Add(image);
+        var block = new TextBlock
+        {
+            Text = text ?? "", Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
+            FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(4)
+        };
+        root.Children.Add(block);
+        return new ContentLayer(root, block);
+    }
+
+    private void PopulateRuns(TextBlock block, BoardTile tile, TimeSpan currentTime, EffectiveTileStyle style)
+    {
+        ProjectStore.Normalize(tile);
+        var values = new List<string>();
+        block.Inlines.Clear();
+        foreach (var (run, index) in tile.TextRuns.Select((run, index) => (run, index)))
+        {
+            var value = TileContentResolver.Resolve(run, _project!, currentTime);
+            values.Add(value);
+            block.Inlines.Add(new Run(value)
+            {
+                Foreground = ToBrush(index == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
+                FontFamily = new FontFamily(run.FontFamily),
+                FontSize = index == 0 ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize)) : run.FontSize,
+                FontWeight = run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal
+            });
+        }
+        block.Tag = string.Concat(values);
     }
 
     private Image? CreateImage(string? path)
@@ -145,13 +189,12 @@ public partial class BoardPreviewControl : UserControl
 
     private void UpdateTexts(TimeSpan currentTime)
     {
-        if (_project is null || _scene is null) return;
-        foreach (var tile in _scene.Tiles)
+        if (_project is null || _scene is null || _frame is null) return;
+        foreach (var tile in _frame.Tiles)
         {
             if (!_tileVisuals.TryGetValue(tile, out var visual)) continue;
-            var value = TileContentResolver.Resolve(tile, _project, currentTime);
-            var textChanged = visual.Text.Text != value;
-            if (textChanged) visual.Text.Text = value;
+            var value = string.Concat(tile.TextRuns.Select(run => TileContentResolver.Resolve(run, _project, currentTime)));
+            var textChanged = !Equals(visual.Text.Tag, value);
             var style = TileStyleResolver.Resolve(tile, _project, currentTime);
             var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
@@ -164,6 +207,7 @@ public partial class BoardPreviewControl : UserControl
             visual.Text.FontSize = style.FontSize;
             visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
             visual.Viewport.Background = ToBrush(style.BackgroundColor, Brushes.Black);
+            if (textChanged) PopulateRuns(visual.Text, tile, currentTime, style);
             if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, TileAnimationEngine.GetScrollSpeed(tile));
         }
@@ -251,21 +295,28 @@ public partial class BoardPreviewControl : UserControl
         catch { return fallback; }
     }
 
-    private static int GetLayoutSignature(BoardProject project, BoardScene? scene)
+    private static int GetLayoutSignature(BoardProject project, BoardScene? scene, BoardFrame? frame)
     {
         var hash = new HashCode();
         hash.Add(scene?.Id);
+        hash.Add(frame?.Id);
         hash.Add(project.Rows);
         hash.Add(project.Columns);
         foreach (var value in project.RowHeights) hash.Add(value);
         foreach (var value in project.ColumnWidths) hash.Add(value);
-        foreach (var tile in scene?.Tiles ?? [])
+        hash.Add(project.LedModeEnabled); hash.Add(project.LedScale); hash.Add(project.LedDotDiameter);
+        foreach (var tile in frame?.Tiles ?? [])
         {
-            hash.Add(tile.Row); hash.Add(tile.Column); hash.Add(tile.RowSpan); hash.Add(tile.ColumnSpan); hash.Add(tile.Layer);
-            hash.Add(tile.ImagePath); hash.Add(tile.Text); hash.Add(tile.ContentSource); hash.Add(tile.DepartureOffset);
+            hash.Add(tile.Row); hash.Add(tile.Column); hash.Add(tile.RowSpan); hash.Add(tile.ColumnSpan); hash.Add(tile.Layer); hash.Add(tile.UseLedEffect);
+            hash.Add(tile.ImagePath); hash.Add(tile.ForegroundImagePath); hash.Add(tile.Text); hash.Add(tile.ContentSource); hash.Add(tile.DepartureOffset);
             hash.Add(tile.Prefix); hash.Add(tile.Suffix); hash.Add(tile.FontSize); hash.Add(tile.TextColor); hash.Add(tile.BackgroundColor);
             hash.Add(tile.AnimationType); hash.Add(tile.AnimationIntervalSeconds); hash.Add(tile.ScrollSpeed);
             hash.Add(tile.AlternateText); hash.Add(tile.AlternateImagePath);
+            foreach (var run in tile.TextRuns)
+            {
+                hash.Add(run.Id); hash.Add(run.Name); hash.Add(run.Text); hash.Add(run.ContentSource); hash.Add(run.DepartureOffset);
+                hash.Add(run.Prefix); hash.Add(run.Suffix); hash.Add(run.FontFamily); hash.Add(run.FontSize); hash.Add(run.TextColor); hash.Add(run.Bold);
+            }
         }
         return hash.ToHashCode();
     }

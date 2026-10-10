@@ -4,6 +4,14 @@ namespace DepartureBoardSimulator.Services;
 
 public static class TileContentResolver
 {
+    public static string Resolve(BoardTextRun run, IReadOnlyList<Departure> departures, TimeSpan currentTime)
+        => ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, run.Prefix, run.Suffix,
+            departures, currentTime, "", "", null);
+
+    public static string Resolve(BoardTextRun run, BoardProject project, TimeSpan currentTime)
+        => ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, run.Prefix, run.Suffix,
+            project.Departures, currentTime, project.StationName, project.NoticeText, project);
+
     public static string Resolve(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime)
         => ResolveCore(tile, departures, currentTime, "", "");
 
@@ -39,20 +47,27 @@ public static class TileContentResolver
 
     private static string ResolveCore(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime,
         string stationName, string noticeText)
+        => ResolveCore(tile.ContentSource, tile.Text, tile.DepartureOffset, tile.Prefix, tile.Suffix,
+            departures, currentTime, stationName, noticeText, null);
+
+    private static string ResolveCore(TileContentSource contentSource, string? text, int departureOffset,
+        string prefix, string suffix, IReadOnlyList<Departure> departures, TimeSpan currentTime,
+        string stationName, string noticeText, BoardProject? project)
     {
-        var projectValue = tile.ContentSource switch
+        var projectValue = contentSource switch
         {
-            TileContentSource.StaticText => tile.Text ?? "",
+            TileContentSource.StaticText => text ?? "",
             TileContentSource.CurrentTime => currentTime.ToString(@"hh\:mm\:ss"),
             TileContentSource.StationName => stationName,
             TileContentSource.Notice => noticeText,
             _ => null
         };
-        if (projectValue is not null) return tile.Prefix + projectValue + tile.Suffix;
+        if (projectValue is not null) return prefix + projectValue + suffix;
 
-        var departure = GetUpcoming(departures, currentTime).ElementAtOrDefault(Math.Max(0, tile.DepartureOffset));
+        var departure = (project is null ? GetUpcoming(departures, currentTime) : GetUpcoming(project, currentTime))
+            .ElementAtOrDefault(Math.Max(0, departureOffset));
         if (departure is null) return "";
-        var value = tile.ContentSource switch
+        var value = contentSource switch
         {
             TileContentSource.DepartureTime => FormatClock(departure.DepartureTime),
             TileContentSource.TrainType => departure.Type,
@@ -61,10 +76,11 @@ public static class TileContentResolver
             TileContentSource.TrainNumber => departure.TrainNumber,
             TileContentSource.TrainName => departure.TrainName,
             TileContentSource.DelayStatus => departure.DelayMinutes > 0 ? $"約{departure.DelayMinutes}分遅れ" : "定刻",
+            TileContentSource.DeparturePhase when project is not null => DeparturePhaseEngine.GetStatusText(project, departure, currentTime),
             TileContentSource.Summary => $"{FormatClock(departure.DepartureTime)}  {departure.Type}  {departure.Destination}",
-            _ => tile.Text ?? ""
+            _ => text ?? ""
         };
-        return tile.Prefix + value + tile.Suffix;
+        return prefix + value + suffix;
     }
 
     public static IEnumerable<Departure> GetUpcoming(IEnumerable<Departure> departures, TimeSpan currentTime) =>

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DepartureBoardSimulator.Models;
 
 public sealed class BoardProject
@@ -14,6 +16,9 @@ public sealed class BoardProject
     public int DepartureRowAdvanceSeconds { get; set; } = 5;
     public string StationName { get; set; } = "駅名未設定";
     public string NoticeText { get; set; } = "お知らせは編集画面から設定できます。";
+    public bool LedModeEnabled { get; set; }
+    public int LedScale { get; set; } = 4;
+    public double LedDotDiameter { get; set; } = 0.72;
 }
 
 public sealed class DeparturePhaseRule
@@ -50,9 +55,40 @@ public sealed class TrainStyleRule
 
 public sealed class BoardScene
 {
+    private List<BoardTile> _legacyTiles = [];
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "新しいシーン";
     public bool IsDepartureBoard { get; set; }
+    public List<BoardFrame> Frames { get; set; } = [];
+
+    // ソース互換用のプロキシ。新形式では先頭フレームを返し、旧JSONのTilesは
+    // LegacyTilesを経由してProjectStore.Normalizeで先頭フレームへ移行する。
+    [JsonIgnore]
+    public List<BoardTile> Tiles
+    {
+        get => Frames.Count > 0 ? Frames[0].Tiles : _legacyTiles;
+        set
+        {
+            _legacyTiles = value ?? [];
+            if (Frames.Count > 0) Frames[0].Tiles = _legacyTiles;
+        }
+    }
+
+    [JsonPropertyName("Tiles")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<BoardTile>? LegacyTiles
+    {
+        get => Frames.Count == 0 ? _legacyTiles : null;
+        set => _legacyTiles = value ?? [];
+    }
+}
+
+public sealed class BoardFrame
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "表示 1";
+    public double DurationSeconds { get; set; } = 2;
     public List<BoardTile> Tiles { get; set; } = [];
 }
 
@@ -63,7 +99,9 @@ public sealed class BoardTile
     public int RowSpan { get; set; } = 1;
     public int ColumnSpan { get; set; } = 1;
     public int Layer { get; set; }
+    public bool UseLedEffect { get; set; } = true;
     public string? ImagePath { get; set; }
+    public string? ForegroundImagePath { get; set; }
     public string? Text { get; set; }
     public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
     public int DepartureOffset { get; set; }
@@ -77,6 +115,22 @@ public sealed class BoardTile
     public double ScrollSpeed { get; set; } = 60;
     public string AlternateText { get; set; } = "";
     public string? AlternateImagePath { get; set; }
+    public List<BoardTextRun> TextRuns { get; set; } = [];
+}
+
+public sealed class BoardTextRun
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "文字 1";
+    public string? Text { get; set; }
+    public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
+    public int DepartureOffset { get; set; }
+    public string Prefix { get; set; } = "";
+    public string Suffix { get; set; } = "";
+    public string FontFamily { get; set; } = "Yu Gothic UI";
+    public double FontSize { get; set; } = 28;
+    public string TextColor { get; set; } = "#FFFFA000";
+    public bool Bold { get; set; }
 }
 
 public enum TileAnimationType

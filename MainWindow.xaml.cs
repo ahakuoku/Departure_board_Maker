@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Documents;
 using System.Windows.Threading;
 using DepartureBoardSimulator.Models;
 using DepartureBoardSimulator.Services;
@@ -68,6 +69,7 @@ public partial class MainWindow : Window
     private readonly Stack<HistoryEntry> _redoHistory = [];
     private bool _isEditing = true;
     private string? _lastPreviewSceneId;
+    private string? _lastPreviewFrameId;
     private double _zoom = 1;
     private Point? _pendingZoomAnchor;
     private bool _isPanning;
@@ -82,6 +84,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         ContentSourceCombo.ItemsSource = _bindingOptions;
         ContentSourceCombo.SelectedIndex = 0;
+        FontFamilyBox.ItemsSource = Fonts.SystemFontFamilies.Select(font => font.Source).OrderBy(name => name).ToList();
         AnimationTypeCombo.ItemsSource = _animationOptions;
         AnimationTypeCombo.SelectedIndex = 0;
         PhaseAnimationCombo.ItemsSource = _phaseAnimationOptions;
@@ -102,10 +105,11 @@ public partial class MainWindow : Window
             var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
             if (!_isEditing)
             {
-                if (activeScene?.Id != _lastPreviewSceneId)
+                var activeFrame = FrameSequenceEngine.GetActiveFrame(activeScene, _clock.Current.TimeOfDay);
+                if (activeScene?.Id != _lastPreviewSceneId || activeFrame?.Id != _lastPreviewFrameId)
                     RenderCurrentScene();
                 else
-                    UpdatePreviewTileTexts(activeScene);
+                    UpdatePreviewTileTexts(activeFrame);
             }
             _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
         };
@@ -115,6 +119,7 @@ public partial class MainWindow : Window
 
     private void RefreshAll(BoardScene? selectedScene = null)
     {
+        ProjectStore.Normalize(_project);
         EnsureDimensions();
         UpdateClockDisplay();
         SceneList.ItemsSource = null;
@@ -130,12 +135,16 @@ public partial class MainWindow : Window
         PhaseRuleList.ItemsSource = null;
         PhaseRuleList.ItemsSource = _project.DeparturePhaseRules;
         SceneList.SelectedItem = selectedScene ?? _project.Scenes.FirstOrDefault();
+        RefreshFrameList();
         RuleList.SelectedItem = _project.Rules.FirstOrDefault();
         StyleRuleList.SelectedItem = _project.TrainStyleRules.FirstOrDefault();
         PhaseRuleList.SelectedItem = _project.DeparturePhaseRules.FirstOrDefault();
         DepartureRowAdvanceSecondsBox.Text = _project.DepartureRowAdvanceSeconds.ToString(CultureInfo.InvariantCulture);
         StationNameBox.Text = _project.StationName;
         NoticeTextBox.Text = _project.NoticeText;
+        LedModeCheck.IsChecked = _project.LedModeEnabled;
+        LedScaleBox.Text = _project.LedScale.ToString(CultureInfo.InvariantCulture);
+        LedDotDiameterBox.Text = (_project.LedDotDiameter * 100).ToString("0", CultureInfo.InvariantCulture);
         RenderCurrentScene();
         UpdateCellEditor();
         UpdateRuleEditor();
@@ -147,26 +156,45 @@ public partial class MainWindow : Window
         ? SceneList.SelectedItem as BoardScene ?? _project.Scenes.FirstOrDefault()
         : _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
 
+    private BoardFrame? CurrentFrame
+    {
+        get
+        {
+            var scene = CurrentScene;
+            if (scene is null) return null;
+            ProjectStore.Normalize(scene);
+            return _isEditing
+                ? FrameList.SelectedItem as BoardFrame ?? scene.Frames.FirstOrDefault()
+                : FrameSequenceEngine.GetActiveFrame(scene, _clock.Current.TimeOfDay);
+        }
+    }
+
     private void RenderCurrentScene()
     {
         var scene = CurrentScene;
-        ActiveSceneText.Text = scene is null ? "" : $"表示: {scene.Name}";
+        var frame = CurrentFrame;
+        ActiveSceneText.Text = scene is null ? "" : $"表示: {scene.Name}" + (frame is null ? "" : $" / {frame.Name}");
         Render(scene);
     }
 
     private void Render(BoardScene? scene)
     {
         _previewTileVisuals.Clear();
-        if (!_isEditing) _lastPreviewSceneId = scene?.Id;
+        var frame = CurrentFrame;
+        if (!_isEditing)
+        {
+            _lastPreviewSceneId = scene?.Id;
+            _lastPreviewFrameId = frame?.Id;
+        }
         BoardGrid.Children.Clear();
         BoardGrid.RowDefinitions.Clear();
         BoardGrid.ColumnDefinitions.Clear();
         EnsureDimensions();
 
         for (var row = 0; row < _project.Rows; row++)
-            BoardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(_project.RowHeights[row]), MinHeight = 24 });
+            BoardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(_project.RowHeights[row]), MinHeight = 1 });
         for (var column = 0; column < _project.Columns; column++)
-            BoardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths[column]), MinWidth = 32 });
+            BoardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths[column]), MinWidth = 1 });
 
         if (_isEditing)
         {
@@ -188,7 +216,7 @@ public partial class MainWindow : Window
             }
         }
 
-        foreach (var tile in scene?.Tiles.Where(IsTileInBounds).OrderBy(tile => tile.Layer) ?? Enumerable.Empty<BoardTile>())
+        foreach (var tile in frame?.Tiles.Where(IsTileInBounds).OrderBy(tile => tile.Layer) ?? Enumerable.Empty<BoardTile>())
         {
             var visual = CreateTileVisual(tile);
             Grid.SetRow(visual, tile.Row);
@@ -216,8 +244,7 @@ public partial class MainWindow : Window
         };
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
-        var text = TileContentResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
-        var primary = CreateContentLayer(tile, text, tile.ImagePath, style, ensureTextBlock: !_isEditing);
+        var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, tile.ImagePath, tile.ForegroundImagePath, style, ensureTextBlock: !_isEditing);
         layers.Children.Add(primary.Root);
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var animationInterval = style.AnimationOverride is not null
@@ -238,11 +265,17 @@ public partial class MainWindow : Window
                     StartDiscreteBlink(primary.Root, animationInterval);
                     break;
                 case TileAnimationType.Alternate:
-                    var alternate = CreateContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
+                    var alternate = CreateLegacyContentLayer(tile.AlternateText, tile.AlternateImagePath, style);
                     layers.Children.Add(alternate.Root);
                     StartAlternating(primary.Root, alternate.Root, animationInterval);
-                    break;
+                break;
             }
+        }
+
+        if (LedMaskService.CreateCellOverlay(_project, tile) is { } ledMask)
+        {
+            Panel.SetZIndex(ledMask, int.MaxValue);
+            layers.Children.Add(ledMask);
         }
 
         border.Child = layers;
@@ -251,29 +284,64 @@ public partial class MainWindow : Window
         return border;
     }
 
-    private ContentLayer CreateContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style, bool ensureTextBlock = false)
+    private ContentLayer CreateContentLayer(BoardTile tile, TimeSpan currentTime, string? imagePath, string? foregroundImagePath,
+        EffectiveTileStyle style, bool ensureTextBlock = false)
     {
         var root = new Grid();
         if (CreateTileImage(imagePath) is { } image) root.Children.Add(image);
 
         TextBlock? textBlock = null;
-        if (ensureTextBlock || !string.IsNullOrEmpty(text))
+        if (ensureTextBlock || tile.TextRuns.Count > 0)
         {
             textBlock = new TextBlock
             {
-                Text = text ?? "",
                 Foreground = ToBrush(style.TextColor, Brushes.Orange),
-                FontSize = style.FontSize,
-                FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(4)
             };
+            PopulateRuns(textBlock, tile, currentTime, style);
             root.Children.Add(textBlock);
         }
+        if (CreateTileImage(foregroundImagePath) is { } foreground) root.Children.Add(foreground);
         return new ContentLayer(root, textBlock);
+    }
+
+    private ContentLayer CreateLegacyContentLayer(string? text, string? imagePath, EffectiveTileStyle style)
+    {
+        var root = new Grid();
+        if (CreateTileImage(imagePath) is { } image) root.Children.Add(image);
+        var block = new TextBlock
+        {
+            Text = text ?? "", Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
+            FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(4)
+        };
+        root.Children.Add(block);
+        return new ContentLayer(root, block);
+    }
+
+    private void PopulateRuns(TextBlock block, BoardTile tile, TimeSpan currentTime, EffectiveTileStyle style)
+    {
+        ProjectStore.Normalize(tile);
+        var values = new List<string>();
+        block.Inlines.Clear();
+        foreach (var (run, index) in tile.TextRuns.Select((run, index) => (run, index)))
+        {
+            var value = TileContentResolver.Resolve(run, _project, currentTime);
+            values.Add(value);
+            block.Inlines.Add(new Run(value)
+            {
+                Foreground = ToBrush(index == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
+                FontFamily = new FontFamily(run.FontFamily),
+                FontSize = index == 0 ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize)) : run.FontSize,
+                FontWeight = run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal
+            });
+        }
+        block.Tag = string.Concat(values);
     }
 
     private Image? CreateTileImage(string? imagePath)
@@ -385,16 +453,15 @@ public partial class MainWindow : Window
         content.BeginAnimation(OpacityProperty, animation);
     }
 
-    private void UpdatePreviewTileTexts(BoardScene? scene)
+    private void UpdatePreviewTileTexts(BoardFrame? frame)
     {
-        if (scene is null) return;
+        if (frame is null) return;
         var now = _clock.Current.TimeOfDay;
-        foreach (var tile in scene.Tiles)
+        foreach (var tile in frame.Tiles)
         {
             if (!_previewTileVisuals.TryGetValue(tile, out var visual)) continue;
-            var text = TileContentResolver.Resolve(tile, _project, now);
-            var textChanged = visual.Text.Text != text;
-            if (textChanged) visual.Text.Text = text;
+            var text = string.Concat(tile.TextRuns.Select(run => TileContentResolver.Resolve(run, _project, now)));
+            var textChanged = !Equals(visual.Text.Tag, text);
             var style = TileStyleResolver.Resolve(tile, _project, now);
             var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
@@ -407,6 +474,7 @@ public partial class MainWindow : Window
             visual.Text.FontSize = style.FontSize;
             visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
             visual.Viewport.Background = ToBrush(style.BackgroundColor, Brushes.Black);
+            if (textChanged) PopulateRuns(visual.Text, tile, now, style);
             if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, TileAnimationEngine.GetScrollSpeed(tile));
         }
@@ -484,9 +552,9 @@ public partial class MainWindow : Window
     private void GridSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
     {
         for (var row = 0; row < _project.Rows; row++)
-            _project.RowHeights[row] = Math.Max(24, BoardGrid.RowDefinitions[row].ActualHeight);
+            _project.RowHeights[row] = Math.Max(1, BoardGrid.RowDefinitions[row].ActualHeight);
         for (var column = 0; column < _project.Columns; column++)
-            _project.ColumnWidths[column] = Math.Max(32, BoardGrid.ColumnDefinitions[column].ActualWidth);
+            _project.ColumnWidths[column] = Math.Max(1, BoardGrid.ColumnDefinitions[column].ActualWidth);
     }
 
     private void GridSplitter_DragStarted(object sender, DragStartedEventArgs e) => CaptureHistory();
@@ -515,17 +583,19 @@ public partial class MainWindow : Window
         SelectionText.Text = bounds.Row1 == bounds.Row2 && bounds.Column1 == bounds.Column2
             ? $"{bounds.Row1 + 1}行 {bounds.Column1 + 1}列"
             : $"{bounds.Row1 + 1}行{bounds.Column1 + 1}列 ～ {bounds.Row2 + 1}行{bounds.Column2 + 1}列";
-        var tile = FindTileContaining(CurrentScene, _selectionStart.Value);
-        ContentSourceCombo.SelectedItem = _bindingOptions.First(option => option.Source == (tile?.ContentSource ?? TileContentSource.StaticText));
-        DepartureOffsetBox.Text = (tile?.DepartureOffset ?? 0).ToString();
-        StaticTextBox.Text = tile?.Text ?? "";
-        PrefixBox.Text = tile?.Prefix ?? "";
-        SuffixBox.Text = tile?.Suffix ?? "";
-        FontSizeBox.Text = (tile?.FontSize ?? 28).ToString("0.##");
+        var tile = FindTileContaining(CurrentFrame, _selectionStart.Value);
+        if (tile is not null) ProjectStore.Normalize(tile);
+        TextRunList.ItemsSource = null;
+        TextRunList.ItemsSource = tile?.TextRuns;
+        TextRunList.SelectedItem = tile?.TextRuns.FirstOrDefault();
+        LoadTextRunEditor(tile?.TextRuns.FirstOrDefault());
         LayerBox.Text = (tile?.Layer ?? 0).ToString();
-        TextColorBox.Text = tile?.TextColor ?? "#FFFFA000";
         BackgroundColorBox.Text = tile?.BackgroundColor ?? "#FF000000";
         ImagePathBox.Text = tile?.ImagePath ?? "";
+        ForegroundImagePathBox.Text = tile?.ForegroundImagePath ?? "";
+        CellLedEffectCheck.IsChecked = tile?.UseLedEffect ?? true;
+        RowHeightBox.Text = _project.RowHeights[bounds.Row1].ToString("0.##", CultureInfo.InvariantCulture);
+        ColumnWidthBox.Text = _project.ColumnWidths[bounds.Column1].ToString("0.##", CultureInfo.InvariantCulture);
         AnimationTypeCombo.SelectedItem = _animationOptions.First(option => option.AnimationType == (tile?.AnimationType ?? TileAnimationType.None));
         AnimationIntervalBox.Text = (tile?.AnimationIntervalSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
         ScrollSpeedBox.Text = (tile?.ScrollSpeed ?? 60).ToString("0.##", CultureInfo.InvariantCulture);
@@ -535,26 +605,35 @@ public partial class MainWindow : Window
 
     private void ApplyCellProperties_Click(object sender, RoutedEventArgs e)
     {
-        var scene = CurrentScene;
-        if (scene is null || SelectedBounds is not { } bounds) return;
+        var frame = CurrentFrame;
+        if (frame is null || SelectedBounds is not { } bounds) return;
         CaptureHistory();
         var address = new CellAddress(bounds.Row1, bounds.Column1);
-        var tile = FindTileContaining(scene, address);
+        var tile = FindTileContaining(frame, address);
         if (tile is null)
         {
             tile = new BoardTile { Row = address.Row, Column = address.Column };
-            scene.Tiles.Add(tile);
+            frame.Tiles.Add(tile);
+            ProjectStore.Normalize(tile);
         }
-        tile.ContentSource = (ContentSourceCombo.SelectedItem as BindingOption)?.Source ?? TileContentSource.StaticText;
-        tile.DepartureOffset = int.TryParse(DepartureOffsetBox.Text, out var offset) ? Math.Max(0, offset) : 0;
-        tile.Text = StaticTextBox.Text;
-        tile.Prefix = PrefixBox.Text;
-        tile.Suffix = SuffixBox.Text;
-        tile.FontSize = double.TryParse(FontSizeBox.Text, out var fontSize) ? Math.Max(6, fontSize) : 28;
+        ProjectStore.Normalize(tile);
+        var run = TextRunList.SelectedItem as BoardTextRun ?? tile.TextRuns.First();
+        run.ContentSource = (ContentSourceCombo.SelectedItem as BindingOption)?.Source ?? TileContentSource.StaticText;
+        run.DepartureOffset = int.TryParse(DepartureOffsetBox.Text, out var offset) ? Math.Max(0, offset) : 0;
+        run.Text = StaticTextBox.Text;
+        run.Prefix = PrefixBox.Text;
+        run.Suffix = SuffixBox.Text;
+        run.FontFamily = string.IsNullOrWhiteSpace(FontFamilyBox.Text) ? "Yu Gothic UI" : FontFamilyBox.Text.Trim();
+        run.FontSize = double.TryParse(FontSizeBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var fontSize) ? Math.Max(6, fontSize) : 28;
+        run.TextColor = NormalizeColor(TextColorBox.Text, "#FFFFA000");
+        run.Bold = TextRunBoldCheck.IsChecked == true;
+        run.Name = string.IsNullOrWhiteSpace(run.Text) ? _bindingOptions.First(option => option.Source == run.ContentSource).Label : run.Text;
+        ProjectStore.SyncLegacyText(tile);
         tile.Layer = int.TryParse(LayerBox.Text, out var layer) ? layer : 0;
-        tile.TextColor = NormalizeColor(TextColorBox.Text, "#FFFFA000");
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
         tile.ImagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
+        tile.ForegroundImagePath = string.IsNullOrWhiteSpace(ForegroundImagePathBox.Text) ? null : ForegroundImagePathBox.Text;
+        tile.UseLedEffect = CellLedEffectCheck.IsChecked == true;
         tile.AnimationType = (AnimationTypeCombo.SelectedItem as AnimationOption)?.AnimationType ?? TileAnimationType.None;
         tile.AnimationIntervalSeconds = double.TryParse(AnimationIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval) ? interval : 2;
         tile.ScrollSpeed = double.TryParse(ScrollSpeedBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var scrollSpeed) ? scrollSpeed : 60;
@@ -562,6 +641,60 @@ public partial class MainWindow : Window
         tile.ScrollSpeed = TileAnimationEngine.GetScrollSpeed(tile);
         tile.AlternateText = AlternateTextBox.Text;
         tile.AlternateImagePath = string.IsNullOrWhiteSpace(AlternateImagePathBox.Text) ? null : AlternateImagePathBox.Text;
+        if (double.TryParse(RowHeightBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var rowHeight))
+            for (var row = bounds.Row1; row <= bounds.Row2; row++) _project.RowHeights[row] = Math.Max(1, rowHeight);
+        if (double.TryParse(ColumnWidthBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var columnWidth))
+            for (var column = bounds.Column1; column <= bounds.Column2; column++) _project.ColumnWidths[column] = Math.Max(1, columnWidth);
+        TextRunList.Items.Refresh();
+        RenderCurrentScene();
+    }
+
+    private void LoadTextRunEditor(BoardTextRun? run)
+    {
+        ContentSourceCombo.SelectedItem = _bindingOptions.First(option => option.Source == (run?.ContentSource ?? TileContentSource.StaticText));
+        DepartureOffsetBox.Text = (run?.DepartureOffset ?? 0).ToString(CultureInfo.InvariantCulture);
+        StaticTextBox.Text = run?.Text ?? "";
+        PrefixBox.Text = run?.Prefix ?? "";
+        SuffixBox.Text = run?.Suffix ?? "";
+        FontFamilyBox.Text = run?.FontFamily ?? "Yu Gothic UI";
+        FontSizeBox.Text = (run?.FontSize ?? 28).ToString("0.##", CultureInfo.InvariantCulture);
+        TextColorBox.Text = run?.TextColor ?? "#FFFFA000";
+        TextRunBoldCheck.IsChecked = run?.Bold ?? false;
+    }
+
+    private void TextRunList_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        LoadTextRunEditor(TextRunList.SelectedItem as BoardTextRun);
+
+    private void AddTextRun_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentFrame is not { } frame || SelectedBounds is not { } bounds) return;
+        CaptureHistory();
+        var tile = FindTileContaining(frame, new CellAddress(bounds.Row1, bounds.Column1));
+        if (tile is null)
+        {
+            tile = new BoardTile { Row = bounds.Row1, Column = bounds.Column1 };
+            frame.Tiles.Add(tile);
+        }
+        var run = new BoardTextRun { Name = $"文字 {tile.TextRuns.Count + 1}" };
+        tile.TextRuns.Add(run);
+        TextRunList.ItemsSource = null;
+        TextRunList.ItemsSource = tile.TextRuns;
+        TextRunList.SelectedItem = run;
+        RenderCurrentScene();
+    }
+
+    private void DeleteTextRun_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentFrame is not { } frame || _selectionStart is null || TextRunList.SelectedItem is not BoardTextRun run) return;
+        var tile = FindTileContaining(frame, _selectionStart.Value);
+        if (tile is null) return;
+        if (tile.TextRuns.Count <= 1) return;
+        CaptureHistory();
+        tile.TextRuns.Remove(run);
+        if (tile.TextRuns.Count > 0) ProjectStore.SyncLegacyText(tile);
+        TextRunList.ItemsSource = null;
+        TextRunList.ItemsSource = tile.TextRuns;
+        TextRunList.SelectedItem = tile.TextRuns.FirstOrDefault();
         RenderCurrentScene();
     }
 
@@ -573,6 +706,14 @@ public partial class MainWindow : Window
 
     private void ClearImage_Click(object sender, RoutedEventArgs e) => ImagePathBox.Text = "";
 
+    private void BrowseForegroundImage_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|すべてのファイル (*.*)|*.*" };
+        if (dialog.ShowDialog() == true) ForegroundImagePathBox.Text = dialog.FileName;
+    }
+
+    private void ClearForegroundImage_Click(object sender, RoutedEventArgs e) => ForegroundImagePathBox.Text = "";
+
     private void BrowseAlternateImage_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|すべてのファイル (*.*)|*.*" };
@@ -583,10 +724,10 @@ public partial class MainWindow : Window
 
     private void MergeCells_Click(object sender, RoutedEventArgs e)
     {
-        var scene = CurrentScene;
-        if (scene is null || SelectedBounds is not { } bounds) return;
+        var frame = CurrentFrame;
+        if (frame is null || SelectedBounds is not { } bounds) return;
         CaptureHistory();
-        var anchor = BoardLayoutService.Merge(scene, bounds.Row1, bounds.Column1, bounds.Row2, bounds.Column2, out var error);
+        var anchor = BoardLayoutService.Merge(frame, bounds.Row1, bounds.Column1, bounds.Row2, bounds.Column2, out var error);
         if (anchor is null)
         {
             if (error.Length > 0) MessageBox.Show(error, "セル結合", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -600,11 +741,11 @@ public partial class MainWindow : Window
 
     private void UnmergeCell_Click(object sender, RoutedEventArgs e)
     {
-        if (CurrentScene is not { } scene || _selectionStart is null) return;
-        var tile = FindTileContaining(scene, _selectionStart.Value);
+        if (CurrentFrame is not { } frame || _selectionStart is null) return;
+        var tile = FindTileContaining(frame, _selectionStart.Value);
         if (tile is null) return;
         CaptureHistory();
-        BoardLayoutService.Unmerge(scene, _selectionStart.Value.Row, _selectionStart.Value.Column);
+        BoardLayoutService.Unmerge(frame, _selectionStart.Value.Row, _selectionStart.Value.Column);
         _selectionStart = _selectionEnd = new CellAddress(tile.Row, tile.Column);
         UpdateCellEditor();
         RenderCurrentScene();
@@ -644,6 +785,7 @@ public partial class MainWindow : Window
     {
         _isEditing = !_isEditing;
         _lastPreviewSceneId = null;
+        _lastPreviewFrameId = null;
         EditModeButton.Content = _isEditing ? "プレビューへ" : "編集へ戻る";
         CellEditorPanel.IsEnabled = _isEditing && _selectionStart is not null;
         RenderCurrentScene();
@@ -702,17 +844,19 @@ public partial class MainWindow : Window
     private void ApplyZoom(double newZoom, Point viewportAnchor)
     {
         newZoom = Math.Clamp(newZoom, 0.25, 4);
-        var logicalX = (BoardScrollViewer.HorizontalOffset + viewportAnchor.X) / _zoom;
-        var logicalY = (BoardScrollViewer.VerticalOffset + viewportAnchor.Y) / _zoom;
+        var oldEffectiveZoom = _zoom * GetLedEditorMultiplier();
+        var logicalX = (BoardScrollViewer.HorizontalOffset + viewportAnchor.X) / oldEffectiveZoom;
+        var logicalY = (BoardScrollViewer.VerticalOffset + viewportAnchor.Y) / oldEffectiveZoom;
         _zoom = newZoom;
-        BoardScaleTransform.ScaleX = newZoom;
-        BoardScaleTransform.ScaleY = newZoom;
+        var effectiveZoom = newZoom * GetLedEditorMultiplier();
+        BoardScaleTransform.ScaleX = effectiveZoom;
+        BoardScaleTransform.ScaleY = effectiveZoom;
         ZoomText.Text = $"{newZoom * 100:0}%";
         BoardGrid.UpdateLayout();
         Dispatcher.BeginInvoke(() =>
         {
-            BoardScrollViewer.ScrollToHorizontalOffset(logicalX * newZoom - viewportAnchor.X);
-            BoardScrollViewer.ScrollToVerticalOffset(logicalY * newZoom - viewportAnchor.Y);
+            BoardScrollViewer.ScrollToHorizontalOffset(logicalX * effectiveZoom - viewportAnchor.X);
+            BoardScrollViewer.ScrollToVerticalOffset(logicalY * effectiveZoom - viewportAnchor.Y);
         }, DispatcherPriority.Loaded);
     }
 
@@ -761,12 +905,38 @@ public partial class MainWindow : Window
     {
         BoardGrid.UpdateLayout();
         if (BoardGrid.ActualWidth <= 0 || BoardGrid.ActualHeight <= 0) return;
-        var horizontal = Math.Max(0.25, (BoardScrollViewer.ViewportWidth - 24) / (BoardGrid.ActualWidth + 48));
-        var vertical = Math.Max(0.25, (BoardScrollViewer.ViewportHeight - 24) / (BoardGrid.ActualHeight + 48));
+        var led = GetLedEditorMultiplier();
+        var horizontal = Math.Max(0.25, (BoardScrollViewer.ViewportWidth - 24) / (BoardGrid.ActualWidth * led + 48));
+        var vertical = Math.Max(0.25, (BoardScrollViewer.ViewportHeight - 24) / (BoardGrid.ActualHeight * led + 48));
         var fit = Math.Clamp(Math.Min(horizontal, vertical), 0.25, 4);
         _pendingZoomAnchor = new Point(BoardScrollViewer.ViewportWidth / 2, BoardScrollViewer.ViewportHeight / 2);
         ZoomSlider.Value = fit * 100;
         BoardScrollViewer.ScrollToHome();
+    }
+
+    private double GetLedEditorMultiplier() => _project.LedModeEnabled ? _project.LedScale : 1;
+
+    private void LedSetting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        _project.LedModeEnabled = LedModeCheck.IsChecked == true;
+        ApplyZoom(_zoom, new Point(BoardScrollViewer.ViewportWidth / 2, BoardScrollViewer.ViewportHeight / 2));
+        RenderCurrentScene();
+    }
+
+    private void ApplyLedSettings_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        _project.LedModeEnabled = LedModeCheck.IsChecked == true;
+        _project.LedScale = int.TryParse(LedScaleBox.Text, out var scale) ? Math.Clamp(scale, 2, 16) : 4;
+        _project.LedDotDiameter = double.TryParse(LedDotDiameterBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var diameter)
+            ? Math.Clamp(diameter / 100, 0.1, 1) : 0.72;
+        LedScaleBox.Text = _project.LedScale.ToString(CultureInfo.InvariantCulture);
+        LedDotDiameterBox.Text = (_project.LedDotDiameter * 100).ToString("0", CultureInfo.InvariantCulture);
+        ApplyZoom(_zoom, new Point(BoardScrollViewer.ViewportWidth / 2, BoardScrollViewer.ViewportHeight / 2));
+        RenderCurrentScene();
+        var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
     }
 
     private void NewProject_Click(object sender, RoutedEventArgs e)
@@ -866,6 +1036,7 @@ public partial class MainWindow : Window
     {
         CaptureHistory();
         var scene = new BoardScene { Name = $"シーン {_project.Scenes.Count + 1}" };
+        ProjectStore.Normalize(scene);
         _project.Scenes.Add(scene);
         _selectionStart = _selectionEnd = null;
         RefreshAll(scene);
@@ -933,8 +1104,92 @@ public partial class MainWindow : Window
     private void SceneList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         SceneNameBox.Text = (SceneList.SelectedItem as BoardScene)?.Name ?? "";
+        RefreshFrameList();
         _selectionStart = _selectionEnd = null;
         UpdateCellEditor();
+        RenderCurrentScene();
+    }
+
+    private void RefreshFrameList(BoardFrame? selected = null)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene)
+        {
+            FrameList.ItemsSource = null;
+            FrameNameBox.Text = "";
+            return;
+        }
+        ProjectStore.Normalize(scene);
+        FrameList.ItemsSource = null;
+        FrameList.ItemsSource = scene.Frames;
+        FrameList.SelectedItem = selected ?? scene.Frames.FirstOrDefault();
+    }
+
+    private void FrameList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var frame = FrameList.SelectedItem as BoardFrame;
+        FrameNameBox.Text = frame?.Name ?? "";
+        FrameDurationBox.Text = (frame?.DurationSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
+        _selectionStart = _selectionEnd = null;
+        UpdateCellEditor();
+        RenderCurrentScene();
+    }
+
+    private void AddFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene) return;
+        CaptureHistory();
+        var frame = new BoardFrame { Name = $"表示 {scene.Frames.Count + 1}" };
+        scene.Frames.Add(frame);
+        RefreshFrameList(frame);
+    }
+
+    private void DuplicateFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene || FrameList.SelectedItem is not BoardFrame source) return;
+        CaptureHistory();
+        var clone = ProjectStore.CloneFrame(source);
+        var index = scene.Frames.IndexOf(source);
+        scene.Frames.Insert(index + 1, clone);
+        RefreshFrameList(clone);
+    }
+
+    private void DeleteFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene || FrameList.SelectedItem is not BoardFrame frame) return;
+        if (scene.Frames.Count <= 1)
+        {
+            MessageBox.Show("最後のフレームは削除できません。", "フレーム削除", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        CaptureHistory();
+        var index = scene.Frames.IndexOf(frame);
+        scene.Frames.Remove(frame);
+        RefreshFrameList(scene.Frames[Math.Min(index, scene.Frames.Count - 1)]);
+    }
+
+    private void MoveFrameUp_Click(object sender, RoutedEventArgs e) => MoveSelectedFrame(-1);
+    private void MoveFrameDown_Click(object sender, RoutedEventArgs e) => MoveSelectedFrame(1);
+
+    private void MoveSelectedFrame(int direction)
+    {
+        if (SceneList.SelectedItem is not BoardScene scene || FrameList.SelectedItem is not BoardFrame frame) return;
+        var index = scene.Frames.IndexOf(frame);
+        var target = index + direction;
+        if (target < 0 || target >= scene.Frames.Count) return;
+        CaptureHistory();
+        scene.Frames.RemoveAt(index);
+        scene.Frames.Insert(target, frame);
+        RefreshFrameList(frame);
+    }
+
+    private void ApplyFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (FrameList.SelectedItem is not BoardFrame frame) return;
+        CaptureHistory();
+        frame.Name = string.IsNullOrWhiteSpace(FrameNameBox.Text) ? frame.Name : FrameNameBox.Text.Trim();
+        frame.DurationSeconds = double.TryParse(FrameDurationBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+            ? Math.Clamp(seconds, 0.2, 3600) : 2;
+        FrameList.Items.Refresh();
         RenderCurrentScene();
     }
 
@@ -1383,7 +1638,7 @@ public partial class MainWindow : Window
         ImportSummary.Text = "";
     }
 
-    private BoardTile? FindTileContaining(BoardScene? scene, CellAddress address) => scene?.Tiles
+    private BoardTile? FindTileContaining(BoardFrame? frame, CellAddress address) => frame?.Tiles
         .Where(tile => address.Row >= tile.Row && address.Row < tile.Row + tile.RowSpan &&
                        address.Column >= tile.Column && address.Column < tile.Column + tile.ColumnSpan)
         .OrderByDescending(tile => tile.Layer).FirstOrDefault();

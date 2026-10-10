@@ -40,6 +40,14 @@
       <Button Click="CreateStandardTemplate_Click">標準発車標テンプレートを追加</Button>
       <Button Click="OpenTimeline_Click">タイムライン編集</Button>
       <Separator/>
+      <CheckBox x:Name="LedModeCheck" Content="LEDモード" VerticalAlignment="Center" Checked="LedSetting_Changed" Unchecked="LedSetting_Changed"/>
+      <TextBlock Text="拡大" VerticalAlignment="Center" Margin="6,0,2,0"/>
+      <TextBox x:Name="LedScaleBox" Width="34" Text="4" VerticalContentAlignment="Center"/>
+      <TextBlock Text="倍  ドット径" VerticalAlignment="Center" Margin="2,0"/>
+      <TextBox x:Name="LedDotDiameterBox" Width="42" Text="72" VerticalContentAlignment="Center"/>
+      <TextBlock Text="%" VerticalAlignment="Center"/>
+      <Button Click="ApplyLedSettings_Click">LED設定</Button>
+      <Separator/>
       <TextBlock Text="編集倍率" VerticalAlignment="Center" Margin="4,0"/>
       <Slider x:Name="ZoomSlider" Width="130" Minimum="25" Maximum="400" Value="100"
               TickFrequency="25" IsSnapToTickEnabled="False" ValueChanged="ZoomSlider_ValueChanged"/>
@@ -71,10 +79,33 @@
             <Button Click="RenameScene_Click" Margin="5,0,0,0" Padding="6,3">名前変更</Button>
           </StackPanel>
 
+          <TextBlock Text="表示フレーム（順番にループ）" Foreground="White" FontWeight="Bold" Margin="0,12,0,3"/>
+          <ListBox x:Name="FrameList" DisplayMemberPath="Name" Height="82" SelectionChanged="FrameList_SelectionChanged"/>
+          <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+            <Button Click="AddFrame_Click" Padding="6,3">追加</Button>
+            <Button Click="DuplicateFrame_Click" Padding="6,3" Margin="4,0,0,0">複製</Button>
+            <Button Click="DeleteFrame_Click" Padding="6,3" Margin="4,0,0,0">削除</Button>
+            <Button Click="MoveFrameUp_Click" Padding="7,3" Margin="4,0,0,0">↑</Button>
+            <Button Click="MoveFrameDown_Click" Padding="7,3" Margin="4,0,0,0">↓</Button>
+          </StackPanel>
+          <Grid Margin="0,5,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="82"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="FrameNameBox" Grid.Column="0"/>
+            <TextBox x:Name="FrameDurationBox" Grid.Column="2" Text="2" ToolTip="表示秒数"/>
+          </Grid>
+          <Button Click="ApplyFrame_Click" Padding="6,3" Margin="0,5,0,0">フレーム名・表示秒数を適用</Button>
+
           <Border x:Name="CellEditorPanel" BorderBrush="#555" BorderThickness="1" Padding="10" Margin="0,14,0,0">
             <StackPanel>
               <TextBlock Text="セル内容" Foreground="White" FontWeight="Bold"/>
               <TextBlock x:Name="SelectionText" Text="セルを選択してください" Foreground="#CCCCCC" Margin="0,3,0,8"/>
+
+              <TextBlock Text="セル内の文字・情報（上から連結）" Foreground="White"/>
+              <ListBox x:Name="TextRunList" DisplayMemberPath="Name" Height="72" Margin="0,3,0,4" SelectionChanged="TextRunList_SelectionChanged"/>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                <Button Click="AddTextRun_Click" Padding="7,3">文字を追加</Button>
+                <Button Click="DeleteTextRun_Click" Padding="7,3" Margin="5,0,0,0">選択文字を削除</Button>
+              </StackPanel>
 
               <TextBlock Text="表示項目" Foreground="White"/>
               <ComboBox x:Name="ContentSourceCombo" DisplayMemberPath="Label" Margin="0,3,0,7"/>
@@ -94,6 +125,30 @@
                 <StackPanel Grid.Column="2">
                   <TextBlock Text="後置文字" Foreground="White"/>
                   <TextBox x:Name="SuffixBox" Margin="0,3,0,7"/>
+                </StackPanel>
+              </Grid>
+
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="フォント名" Foreground="White"/>
+                  <ComboBox x:Name="FontFamilyBox" IsEditable="True" Margin="0,3,0,7"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="文字スタイル" Foreground="White"/>
+                  <CheckBox x:Name="TextRunBoldCheck" Content="太字" Foreground="White" Margin="0,6,0,7"/>
+                </StackPanel>
+              </Grid>
+
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="選択行の高さ (px)" Foreground="White"/>
+                  <TextBox x:Name="RowHeightBox" Margin="0,3,0,7"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="選択列の幅 (px)" Foreground="White"/>
+                  <TextBox x:Name="ColumnWidthBox" Margin="0,3,0,7"/>
                 </StackPanel>
               </Grid>
 
@@ -121,11 +176,20 @@
                 </StackPanel>
               </Grid>
 
+              <CheckBox x:Name="CellLedEffectCheck" Content="LEDモード時、このセルをLED風に表示する" Foreground="White" IsChecked="True" Margin="0,0,0,7"/>
+
               <TextBlock Text="背景画像" Foreground="White"/>
               <TextBox x:Name="ImagePathBox" Margin="0,3,0,4" IsReadOnly="True" TextWrapping="Wrap"/>
               <StackPanel Orientation="Horizontal">
                 <Button Click="BrowseImage_Click" Padding="8,3">画像を選択</Button>
                 <Button Click="ClearImage_Click" Padding="8,3" Margin="6,0,0,0">画像を解除</Button>
+              </StackPanel>
+
+              <TextBlock Text="前面画像" Foreground="White" Margin="0,8,0,0"/>
+              <TextBox x:Name="ForegroundImagePathBox" Margin="0,3,0,4" IsReadOnly="True" TextWrapping="Wrap"/>
+              <StackPanel Orientation="Horizontal">
+                <Button Click="BrowseForegroundImage_Click" Padding="8,3">画像を選択</Button>
+                <Button Click="ClearForegroundImage_Click" Padding="8,3" Margin="6,0,0,0">画像を解除</Button>
               </StackPanel>
 
               <TextBlock Text="表示演出" Foreground="White" FontWeight="Bold" Margin="0,12,0,0"/>

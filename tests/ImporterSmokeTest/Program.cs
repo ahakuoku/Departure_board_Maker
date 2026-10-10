@@ -60,6 +60,54 @@ Assert(clonedScene.Id != cloneSource.Id && clonedScene.Tiles[0] != cloneSource.T
 var restoredStyleProject = ProjectStore.Deserialize(ProjectStore.Serialize(styleProject));
 Assert(restoredStyleProject.TrainStyleRules.Count == 2, "表示スタイルの保存・復元");
 
+var legacyJson = """
+{
+  "Rows": 1, "Columns": 1, "RowHeights": [40], "ColumnWidths": [120],
+  "Scenes": [{ "Name": "旧形式", "Tiles": [{ "Text": "旧データ", "FontSize": 18 }] }]
+}
+""";
+var migrated = ProjectStore.Deserialize(legacyJson);
+Assert(migrated.Scenes[0].Frames.Count == 1 && migrated.Scenes[0].Frames[0].Tiles[0].TextRuns[0].Text == "旧データ",
+    "旧Tiles形式からフレーム・文字要素への移行");
+var newJson = ProjectStore.Serialize(migrated);
+Assert(newJson.Contains("\"Frames\"") && !newJson.Contains("\"Tiles\": null"), "新フレーム形式での保存");
+
+var multiRunTile = new BoardTile
+{
+    TextRuns =
+    [
+        new BoardTextRun { Name = "接頭", Text = "急行 ", TextColor = "#FFFF0000", FontFamily = "Meiryo" },
+        new BoardTextRun { Name = "行先", ContentSource = TileContentSource.Destination, TextColor = "#FFFFFFFF" }
+    ]
+};
+var multiRunProject = new BoardProject { Departures = [new Departure { DepartureTime = new TimeSpan(10, 0, 0), Destination = "東京" }] };
+Assert(string.Concat(multiRunTile.TextRuns.Select(run => TileContentResolver.Resolve(run, multiRunProject, TimeSpan.Zero))) == "急行 東京",
+    "複数情報・途中色・フォント用文字要素の解決");
+
+var frameScene = new BoardScene
+{
+    Frames =
+    [
+        new BoardFrame { Name = "A", DurationSeconds = 1, Tiles = [new BoardTile { RowSpan = 1, ColumnSpan = 1 }] },
+        new BoardFrame { Name = "B", DurationSeconds = 2, Tiles = [new BoardTile { RowSpan = 2, ColumnSpan = 2 }] },
+        new BoardFrame { Name = "C", DurationSeconds = 3 }
+    ]
+};
+Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(0.5))?.Name == "A", "任意フレーム1の表示");
+Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(1.5))?.Name == "B", "任意フレーム2の表示");
+Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(3.5))?.Name == "C", "任意フレーム3の表示");
+Assert(frameScene.Frames[0].Tiles[0].ColumnSpan != frameScene.Frames[1].Tiles[0].ColumnSpan, "フレームごとのセル結合状態");
+
+var ledProject = new BoardProject
+{
+    LedModeEnabled = true, LedScale = 6, LedDotDiameter = 0.65,
+    Scenes = [new BoardScene { Tiles = [new BoardTile { UseLedEffect = false }] }]
+};
+var ledRestored = ProjectStore.Deserialize(ProjectStore.Serialize(ledProject));
+Assert(ledRestored.LedModeEnabled && ledRestored.LedScale == 6 && Math.Abs(ledRestored.LedDotDiameter - 0.65) < 0.001,
+    "LEDモード設定の保存・復元");
+Assert(!ledRestored.Scenes[0].Frames[0].Tiles[0].UseLedEffect, "セル単位のLED表現除外設定");
+
 var phaseScene = new BoardScene { Name = "発車直前" };
 var phaseProject = new BoardProject
 {
@@ -159,6 +207,7 @@ Console.WriteLine($"OK: 団扇町 平日ダイヤ 下り {departures.Count}本�
 Console.WriteLine("OK: セル割当 発時刻/行先/列車番号");
 Console.WriteLine("OK: 駅名/現在時刻/遅延/案内セル");
 Console.WriteLine("OK: 種別・遅延スタイル、シーン複製、スタイル保存");
+Console.WriteLine("OK: 旧形式移行、複数文字・フォント・途中色、任意フレーム、フレーム別結合、セル別LED設定");
 Console.WriteLine("OK: 遅延反映、運行フェーズ、シーン切替、行保持・繰り上げ");
 Console.WriteLine("OK: セル結合/解除、行列削除");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
