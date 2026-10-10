@@ -12,13 +12,25 @@ internal static class Program
         var scene = new BoardScene
         {
             Name = "UI確認",
-            Tiles = [new BoardTile { Text = "表示確認", Row = 0, Column = 0 }]
+            Tiles =
+            [
+                new BoardTile
+                {
+                    Row = 0, Column = 0,
+                    TextRuns =
+                    [
+                        new BoardTextRun { Text = "表示", TextColor = "#FFFF0000", FontFamily = "Meiryo" },
+                        new BoardTextRun { Text = "確認", BreakBefore = true, TextColor = "#FFFFFFFF", FontFamily = "Yu Gothic UI" }
+                    ]
+                },
+                new BoardTile { Text = "高さに収まるスクロール表示", Row = 1, Column = 0, AnimationType = TileAnimationType.Marquee }
+            ]
         };
         var project = new BoardProject
         {
-            Rows = 1,
+            Rows = 2,
             Columns = 1,
-            RowHeights = [96],
+            RowHeights = [38, 24],
             ColumnWidths = [420],
             LedModeEnabled = true,
             LedScale = 4,

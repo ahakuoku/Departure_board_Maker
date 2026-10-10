@@ -123,6 +123,8 @@ public sealed class BoardTextRun
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "文字 1";
     public string? Text { get; set; }
+    public bool UseCustomText { get; set; }
+    public bool BreakBefore { get; set; }
     public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
     public int DepartureOffset { get; set; }
     public string Prefix { get; set; } = "";

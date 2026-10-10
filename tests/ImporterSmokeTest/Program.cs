@@ -77,19 +77,26 @@ var multiRunTile = new BoardTile
     TextRuns =
     [
         new BoardTextRun { Name = "接頭", Text = "急行 ", TextColor = "#FFFF0000", FontFamily = "Meiryo" },
-        new BoardTextRun { Name = "行先", ContentSource = TileContentSource.Destination, TextColor = "#FFFFFFFF" }
+        new BoardTextRun
+        {
+            Name = "行先", ContentSource = TileContentSource.Destination, Text = "行先: {value}", UseCustomText = true,
+            BreakBefore = true, TextColor = "#FFFFFFFF", FontFamily = "Yu Gothic UI"
+        }
     ]
 };
 var multiRunProject = new BoardProject { Departures = [new Departure { DepartureTime = new TimeSpan(10, 0, 0), Destination = "東京" }] };
-Assert(string.Concat(multiRunTile.TextRuns.Select(run => TileContentResolver.Resolve(run, multiRunProject, TimeSpan.Zero))) == "急行 東京",
-    "複数情報・途中色・フォント用文字要素の解決");
+Assert(TileContentResolver.Resolve(multiRunTile.TextRuns[1], multiRunProject, TimeSpan.Zero) == "行先: 東京",
+    "OuDia値の表示テンプレート");
+Assert(multiRunTile.TextRuns[1].BreakBefore && multiRunTile.TextRuns.Select(run => run.TextColor).Distinct().Count() == 2 &&
+       multiRunTile.TextRuns.Select(run => run.FontFamily).Distinct().Count() == 2,
+    "途中改行・途中色・途中フォント用文字要素");
 
 var frameScene = new BoardScene
 {
     Frames =
     [
-        new BoardFrame { Name = "A", DurationSeconds = 1, Tiles = [new BoardTile { RowSpan = 1, ColumnSpan = 1 }] },
-        new BoardFrame { Name = "B", DurationSeconds = 2, Tiles = [new BoardTile { RowSpan = 2, ColumnSpan = 2 }] },
+        new BoardFrame { Name = "A", DurationSeconds = 1, Tiles = [new BoardTile { RowSpan = 1, ColumnSpan = 1, TextRuns = [new BoardTextRun { ContentSource = TileContentSource.TrainType, Text = "特急", UseCustomText = true }] }] },
+        new BoardFrame { Name = "B", DurationSeconds = 2, Tiles = [new BoardTile { RowSpan = 2, ColumnSpan = 2, TextRuns = [new BoardTextRun { ContentSource = TileContentSource.TrainType, Text = "快速", UseCustomText = true }] }] },
         new BoardFrame { Name = "C", DurationSeconds = 3 }
     ]
 };
@@ -97,6 +104,8 @@ Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(0.5))
 Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(1.5))?.Name == "B", "任意フレーム2の表示");
 Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(3.5))?.Name == "C", "任意フレーム3の表示");
 Assert(frameScene.Frames[0].Tiles[0].ColumnSpan != frameScene.Frames[1].Tiles[0].ColumnSpan, "フレームごとのセル結合状態");
+Assert(frameScene.Frames[0].Tiles[0].TextRuns[0].Text != frameScene.Frames[1].Tiles[0].TextRuns[0].Text,
+    "フレームごとの列車種別表示カスタマイズ");
 
 var ledProject = new BoardProject
 {

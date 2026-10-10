@@ -6,11 +6,11 @@ public static class TileContentResolver
 {
     public static string Resolve(BoardTextRun run, IReadOnlyList<Departure> departures, TimeSpan currentTime)
         => ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, run.Prefix, run.Suffix,
-            departures, currentTime, "", "", null);
+            departures, currentTime, "", "", null, run.UseCustomText);
 
     public static string Resolve(BoardTextRun run, BoardProject project, TimeSpan currentTime)
         => ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, run.Prefix, run.Suffix,
-            project.Departures, currentTime, project.StationName, project.NoticeText, project);
+            project.Departures, currentTime, project.StationName, project.NoticeText, project, run.UseCustomText);
 
     public static string Resolve(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime)
         => ResolveCore(tile, departures, currentTime, "", "");
@@ -48,11 +48,11 @@ public static class TileContentResolver
     private static string ResolveCore(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime,
         string stationName, string noticeText)
         => ResolveCore(tile.ContentSource, tile.Text, tile.DepartureOffset, tile.Prefix, tile.Suffix,
-            departures, currentTime, stationName, noticeText, null);
+            departures, currentTime, stationName, noticeText, null, false);
 
     private static string ResolveCore(TileContentSource contentSource, string? text, int departureOffset,
         string prefix, string suffix, IReadOnlyList<Departure> departures, TimeSpan currentTime,
-        string stationName, string noticeText, BoardProject? project)
+        string stationName, string noticeText, BoardProject? project, bool useCustomText)
     {
         var projectValue = contentSource switch
         {
@@ -62,7 +62,8 @@ public static class TileContentResolver
             TileContentSource.Notice => noticeText,
             _ => null
         };
-        if (projectValue is not null) return prefix + projectValue + suffix;
+        if (projectValue is not null)
+            return prefix + Customize(projectValue, contentSource, text, useCustomText) + suffix;
 
         var departure = (project is null ? GetUpcoming(departures, currentTime) : GetUpcoming(project, currentTime))
             .ElementAtOrDefault(Math.Max(0, departureOffset));
@@ -80,7 +81,16 @@ public static class TileContentResolver
             TileContentSource.Summary => $"{FormatClock(departure.DepartureTime)}  {departure.Type}  {departure.Destination}",
             _ => text ?? ""
         };
-        return prefix + value + suffix;
+        return prefix + Customize(value, contentSource, text, useCustomText) + suffix;
+    }
+
+    private static string Customize(string value, TileContentSource source, string? text, bool useCustomText)
+    {
+        if (source == TileContentSource.StaticText || !useCustomText) return value;
+        var template = text ?? "";
+        return template.Contains("{value}", StringComparison.Ordinal)
+            ? template.Replace("{value}", value, StringComparison.Ordinal)
+            : template;
     }
 
     public static IEnumerable<Departure> GetUpcoming(IEnumerable<Departure> departures, TimeSpan currentTime) =>

@@ -50,8 +50,7 @@ public partial class MainWindow : Window
         new(TileAnimationType.None, "なし"),
         new(TileAnimationType.Marquee, "横スクロール"),
         new(TileAnimationType.Blink, "点滅（フェード）"),
-        new(TileAnimationType.BlinkDiscrete, "点滅（表示／非表示）"),
-        new(TileAnimationType.Alternate, "文字・画像の交互表示")
+        new(TileAnimationType.BlinkDiscrete, "点滅（表示／非表示）")
     ];
     private readonly List<AnimationOption> _phaseAnimationOptions =
     [
@@ -303,7 +302,14 @@ public partial class MainWindow : Window
                 Margin = new Thickness(4)
             };
             PopulateRuns(textBlock, tile, currentTime, style);
-            root.Children.Add(textBlock);
+            if (_isEditing || tile.AnimationType != TileAnimationType.Marquee)
+                root.Children.Add(new Viewbox
+                {
+                    Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                    Margin = new Thickness(2), Child = textBlock
+                });
+            else
+                root.Children.Add(textBlock);
         }
         if (CreateTileImage(foregroundImagePath) is { } foreground) root.Children.Add(foreground);
         return new ContentLayer(root, textBlock);
@@ -332,14 +338,24 @@ public partial class MainWindow : Window
         foreach (var (run, index) in tile.TextRuns.Select((run, index) => (run, index)))
         {
             var value = TileContentResolver.Resolve(run, _project, currentTime);
-            values.Add(value);
-            block.Inlines.Add(new Run(value)
+            if (run.BreakBefore && block.Inlines.Count > 0)
             {
-                Foreground = ToBrush(index == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
-                FontFamily = new FontFamily(run.FontFamily),
-                FontSize = index == 0 ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize)) : run.FontSize,
-                FontWeight = run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal
-            });
+                block.Inlines.Add(new LineBreak());
+                values.Add("\n");
+            }
+            values.Add(value);
+            var lines = value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+            for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+            {
+                if (lineIndex > 0) block.Inlines.Add(new LineBreak());
+                block.Inlines.Add(new Run(lines[lineIndex])
+                {
+                    Foreground = ToBrush(index == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
+                    FontFamily = new FontFamily(run.FontFamily),
+                    FontSize = index == 0 ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize)) : run.FontSize,
+                    FontWeight = run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal
+                });
+            }
         }
         block.Tag = string.Concat(values);
     }
@@ -378,20 +394,24 @@ public partial class MainWindow : Window
         text.Margin = new Thickness(0);
 
         Canvas canvas;
-        if (text.Parent is Canvas existingCanvas)
+        Viewbox textHost;
+        if (text.Parent is Viewbox existingHost && existingHost.Parent is Canvas existingCanvas)
         {
+            textHost = existingHost;
             canvas = existingCanvas;
         }
         else
         {
             if (text.Parent is Panel parent) parent.Children.Remove(text);
+            if (text.Parent is Decorator decorator) decorator.Child = null;
+            textHost = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = text };
             canvas = new Canvas();
-            canvas.Children.Add(text);
+            canvas.Children.Add(textHost);
             root.Children.Add(canvas);
         }
 
-        var transform = text.RenderTransform as TranslateTransform ?? new TranslateTransform();
-        text.RenderTransform = transform;
+        var transform = textHost.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        textHost.RenderTransform = transform;
 
         void Configure()
         {
@@ -400,19 +420,22 @@ public partial class MainWindow : Window
             text.Width = double.NaN;
             text.Height = double.NaN;
             text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            var textWidth = Math.Ceiling(text.DesiredSize.Width) + 4;
-            var textHeight = Math.Ceiling(text.DesiredSize.Height) + 2;
-            text.Width = textWidth;
-            text.Height = textHeight;
-            Canvas.SetTop(text, Math.Max(0, (viewport.ActualHeight - textHeight) / 2));
+            var rawWidth = Math.Max(1, Math.Ceiling(text.DesiredSize.Width) + 4);
+            var rawHeight = Math.Max(1, Math.Ceiling(text.DesiredSize.Height) + 2);
+            var scale = Math.Min(1, Math.Max(1, viewport.ActualHeight - 2) / rawHeight);
+            var textWidth = rawWidth * scale;
+            var textHeight = rawHeight * scale;
+            textHost.Width = textWidth;
+            textHost.Height = textHeight;
+            Canvas.SetTop(textHost, Math.Max(0, (viewport.ActualHeight - textHeight) / 2));
 
             if (textWidth <= viewport.ActualWidth)
             {
-                Canvas.SetLeft(text, Math.Max(0, (viewport.ActualWidth - textWidth) / 2));
+                Canvas.SetLeft(textHost, Math.Max(0, (viewport.ActualWidth - textWidth) / 2));
                 return;
             }
 
-            Canvas.SetLeft(text, 0);
+            Canvas.SetLeft(textHost, 0);
             var distance = viewport.ActualWidth + textWidth + 4;
             var animation = new DoubleAnimation(
                 viewport.ActualWidth,
@@ -596,11 +619,9 @@ public partial class MainWindow : Window
         CellLedEffectCheck.IsChecked = tile?.UseLedEffect ?? true;
         RowHeightBox.Text = _project.RowHeights[bounds.Row1].ToString("0.##", CultureInfo.InvariantCulture);
         ColumnWidthBox.Text = _project.ColumnWidths[bounds.Column1].ToString("0.##", CultureInfo.InvariantCulture);
-        AnimationTypeCombo.SelectedItem = _animationOptions.First(option => option.AnimationType == (tile?.AnimationType ?? TileAnimationType.None));
+        AnimationTypeCombo.SelectedItem = _animationOptions.FirstOrDefault(option => option.AnimationType == (tile?.AnimationType ?? TileAnimationType.None)) ?? _animationOptions[0];
         AnimationIntervalBox.Text = (tile?.AnimationIntervalSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
         ScrollSpeedBox.Text = (tile?.ScrollSpeed ?? 60).ToString("0.##", CultureInfo.InvariantCulture);
-        AlternateTextBox.Text = tile?.AlternateText ?? "";
-        AlternateImagePathBox.Text = tile?.AlternateImagePath ?? "";
     }
 
     private void ApplyCellProperties_Click(object sender, RoutedEventArgs e)
@@ -621,6 +642,8 @@ public partial class MainWindow : Window
         run.ContentSource = (ContentSourceCombo.SelectedItem as BindingOption)?.Source ?? TileContentSource.StaticText;
         run.DepartureOffset = int.TryParse(DepartureOffsetBox.Text, out var offset) ? Math.Max(0, offset) : 0;
         run.Text = StaticTextBox.Text;
+        run.UseCustomText = UseCustomTextCheck.IsChecked == true;
+        run.BreakBefore = BreakBeforeCheck.IsChecked == true;
         run.Prefix = PrefixBox.Text;
         run.Suffix = SuffixBox.Text;
         run.FontFamily = string.IsNullOrWhiteSpace(FontFamilyBox.Text) ? "Yu Gothic UI" : FontFamilyBox.Text.Trim();
@@ -639,8 +662,6 @@ public partial class MainWindow : Window
         tile.ScrollSpeed = double.TryParse(ScrollSpeedBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var scrollSpeed) ? scrollSpeed : 60;
         tile.AnimationIntervalSeconds = TileAnimationEngine.GetIntervalSeconds(tile);
         tile.ScrollSpeed = TileAnimationEngine.GetScrollSpeed(tile);
-        tile.AlternateText = AlternateTextBox.Text;
-        tile.AlternateImagePath = string.IsNullOrWhiteSpace(AlternateImagePathBox.Text) ? null : AlternateImagePathBox.Text;
         if (double.TryParse(RowHeightBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var rowHeight))
             for (var row = bounds.Row1; row <= bounds.Row2; row++) _project.RowHeights[row] = Math.Max(1, rowHeight);
         if (double.TryParse(ColumnWidthBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var columnWidth))
@@ -654,6 +675,8 @@ public partial class MainWindow : Window
         ContentSourceCombo.SelectedItem = _bindingOptions.First(option => option.Source == (run?.ContentSource ?? TileContentSource.StaticText));
         DepartureOffsetBox.Text = (run?.DepartureOffset ?? 0).ToString(CultureInfo.InvariantCulture);
         StaticTextBox.Text = run?.Text ?? "";
+        UseCustomTextCheck.IsChecked = run?.UseCustomText ?? false;
+        BreakBeforeCheck.IsChecked = run?.BreakBefore ?? false;
         PrefixBox.Text = run?.Prefix ?? "";
         SuffixBox.Text = run?.Suffix ?? "";
         FontFamilyBox.Text = run?.FontFamily ?? "Yu Gothic UI";
@@ -698,6 +721,26 @@ public partial class MainWindow : Window
         RenderCurrentScene();
     }
 
+    private void MoveTextRunUp_Click(object sender, RoutedEventArgs e) => MoveSelectedTextRun(-1);
+    private void MoveTextRunDown_Click(object sender, RoutedEventArgs e) => MoveSelectedTextRun(1);
+
+    private void MoveSelectedTextRun(int direction)
+    {
+        if (CurrentFrame is not { } frame || _selectionStart is null || TextRunList.SelectedItem is not BoardTextRun run) return;
+        var tile = FindTileContaining(frame, _selectionStart.Value);
+        if (tile is null) return;
+        var index = tile.TextRuns.IndexOf(run);
+        var target = index + direction;
+        if (target < 0 || target >= tile.TextRuns.Count) return;
+        CaptureHistory();
+        tile.TextRuns.RemoveAt(index);
+        tile.TextRuns.Insert(target, run);
+        ProjectStore.SyncLegacyText(tile);
+        TextRunList.Items.Refresh();
+        TextRunList.SelectedItem = run;
+        RenderCurrentScene();
+    }
+
     private void BrowseImage_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|すべてのファイル (*.*)|*.*" };
@@ -713,14 +756,6 @@ public partial class MainWindow : Window
     }
 
     private void ClearForegroundImage_Click(object sender, RoutedEventArgs e) => ForegroundImagePathBox.Text = "";
-
-    private void BrowseAlternateImage_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|すべてのファイル (*.*)|*.*" };
-        if (dialog.ShowDialog() == true) AlternateImagePathBox.Text = dialog.FileName;
-    }
-
-    private void ClearAlternateImage_Click(object sender, RoutedEventArgs e) => AlternateImagePathBox.Text = "";
 
     private void MergeCells_Click(object sender, RoutedEventArgs e)
     {

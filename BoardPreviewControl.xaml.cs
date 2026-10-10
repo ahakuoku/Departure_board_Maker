@@ -124,7 +124,14 @@ public partial class BoardPreviewControl : UserControl
                 Margin = new Thickness(4)
             };
             PopulateRuns(block, tile, currentTime, style);
-            root.Children.Add(block);
+            if (tile.AnimationType != TileAnimationType.Marquee)
+                root.Children.Add(new Viewbox
+                {
+                    Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+                    Margin = new Thickness(2), Child = block
+                });
+            else
+                root.Children.Add(block);
         }
         if (CreateImage(foregroundImagePath) is { } foreground) root.Children.Add(foreground);
         return new ContentLayer(root, block);
@@ -153,14 +160,24 @@ public partial class BoardPreviewControl : UserControl
         foreach (var (run, index) in tile.TextRuns.Select((run, index) => (run, index)))
         {
             var value = TileContentResolver.Resolve(run, _project!, currentTime);
-            values.Add(value);
-            block.Inlines.Add(new Run(value)
+            if (run.BreakBefore && block.Inlines.Count > 0)
             {
-                Foreground = ToBrush(index == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
-                FontFamily = new FontFamily(run.FontFamily),
-                FontSize = index == 0 ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize)) : run.FontSize,
-                FontWeight = run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal
-            });
+                block.Inlines.Add(new LineBreak());
+                values.Add("\n");
+            }
+            values.Add(value);
+            var lines = value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+            for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+            {
+                if (lineIndex > 0) block.Inlines.Add(new LineBreak());
+                block.Inlines.Add(new Run(lines[lineIndex])
+                {
+                    Foreground = ToBrush(index == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
+                    FontFamily = new FontFamily(run.FontFamily),
+                    FontSize = index == 0 ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize)) : run.FontSize,
+                    FontWeight = run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal
+                });
+            }
         }
         block.Tag = string.Concat(values);
     }
@@ -221,16 +238,23 @@ public partial class BoardPreviewControl : UserControl
         text.TextWrapping = TextWrapping.NoWrap;
         text.Margin = new Thickness(0);
         Canvas canvas;
-        if (text.Parent is Canvas existing) canvas = existing;
+        Viewbox textHost;
+        if (text.Parent is Viewbox existingHost && existingHost.Parent is Canvas existingCanvas)
+        {
+            textHost = existingHost;
+            canvas = existingCanvas;
+        }
         else
         {
             if (text.Parent is Panel parent) parent.Children.Remove(text);
+            if (text.Parent is Decorator decorator) decorator.Child = null;
+            textHost = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = text };
             canvas = new Canvas();
-            canvas.Children.Add(text);
+            canvas.Children.Add(textHost);
             root.Children.Add(canvas);
         }
-        var transform = text.RenderTransform as TranslateTransform ?? new TranslateTransform();
-        text.RenderTransform = transform;
+        var transform = textHost.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        textHost.RenderTransform = transform;
         void Configure()
         {
             transform.BeginAnimation(TranslateTransform.XProperty, null);
@@ -238,17 +262,20 @@ public partial class BoardPreviewControl : UserControl
             text.Width = double.NaN;
             text.Height = double.NaN;
             text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            var width = Math.Ceiling(text.DesiredSize.Width) + 4;
-            var height = Math.Ceiling(text.DesiredSize.Height) + 2;
-            text.Width = width;
-            text.Height = height;
-            Canvas.SetTop(text, Math.Max(0, (viewport.ActualHeight - height) / 2));
+            var rawWidth = Math.Max(1, Math.Ceiling(text.DesiredSize.Width) + 4);
+            var rawHeight = Math.Max(1, Math.Ceiling(text.DesiredSize.Height) + 2);
+            var scale = Math.Min(1, Math.Max(1, viewport.ActualHeight - 2) / rawHeight);
+            var width = rawWidth * scale;
+            var height = rawHeight * scale;
+            textHost.Width = width;
+            textHost.Height = height;
+            Canvas.SetTop(textHost, Math.Max(0, (viewport.ActualHeight - height) / 2));
             if (width <= viewport.ActualWidth)
             {
-                Canvas.SetLeft(text, Math.Max(0, (viewport.ActualWidth - width) / 2));
+                Canvas.SetLeft(textHost, Math.Max(0, (viewport.ActualWidth - width) / 2));
                 return;
             }
-            Canvas.SetLeft(text, 0);
+            Canvas.SetLeft(textHost, 0);
             var distance = viewport.ActualWidth + width + 4;
             transform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(viewport.ActualWidth, -width - 4,
                 TimeSpan.FromSeconds(distance / speed)) { RepeatBehavior = RepeatBehavior.Forever });
@@ -314,7 +341,8 @@ public partial class BoardPreviewControl : UserControl
             hash.Add(tile.AlternateText); hash.Add(tile.AlternateImagePath);
             foreach (var run in tile.TextRuns)
             {
-                hash.Add(run.Id); hash.Add(run.Name); hash.Add(run.Text); hash.Add(run.ContentSource); hash.Add(run.DepartureOffset);
+                hash.Add(run.Id); hash.Add(run.Name); hash.Add(run.Text); hash.Add(run.UseCustomText); hash.Add(run.BreakBefore);
+                hash.Add(run.ContentSource); hash.Add(run.DepartureOffset);
                 hash.Add(run.Prefix); hash.Add(run.Suffix); hash.Add(run.FontFamily); hash.Add(run.FontSize); hash.Add(run.TextColor); hash.Add(run.Bold);
             }
         }
