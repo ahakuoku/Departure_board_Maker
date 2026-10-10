@@ -261,6 +261,34 @@ var phaseProject = new BoardProject
         new DeparturePhaseRule { Name = "発車済", RelativeStartSeconds = 1, RelativeEndSeconds = 5, StatusText = "発車しました", Priority = 30 }
     ]
 };
+var phaseTargetProject = new BoardProject
+{
+    Departures =
+    [
+        new Departure { TrainNumber = "S", DepartureTime = new TimeSpan(12, 0, 0) },
+        new Departure { TrainNumber = "P", DepartureTime = new TimeSpan(12, 0, 0), IsPassing = true }
+    ],
+    DeparturePhaseRules =
+    [
+        new DeparturePhaseRule
+        {
+            Name = "停車用", Target = DeparturePhaseTarget.StoppingTrains,
+            RelativeStartSeconds = -60, RelativeEndSeconds = 0, StatusText = "まもなく発車", Priority = 10
+        },
+        new DeparturePhaseRule
+        {
+            Name = "通過用", Target = DeparturePhaseTarget.PassingTrains,
+            RelativeStartSeconds = -60, RelativeEndSeconds = 0, StatusText = "列車が通過します", Priority = 10
+        }
+    ]
+};
+Assert(DeparturePhaseEngine.GetStatusText(phaseTargetProject, phaseTargetProject.Departures[0], new TimeSpan(11, 59, 30)) == "まもなく発車" &&
+       DeparturePhaseEngine.GetStatusText(phaseTargetProject, phaseTargetProject.Departures[1], new TimeSpan(11, 59, 30)) == "列車が通過します",
+    "停車列車・通過列車ごとの運行フェーズ分離");
+var restoredPhaseTargetProject = ProjectStore.Deserialize(ProjectStore.Serialize(phaseTargetProject));
+Assert(restoredPhaseTargetProject.DeparturePhaseRules[0].Target == DeparturePhaseTarget.StoppingTrains &&
+       restoredPhaseTargetProject.DeparturePhaseRules[1].Target == DeparturePhaseTarget.PassingTrains,
+    "運行フェーズ対象列車の保存復元");
 var delayedDeparture = phaseProject.Departures[0];
 Assert(DeparturePhaseEngine.GetEffectiveDepartureTime(delayedDeparture) == new TimeSpan(10, 5, 0), "遅延を反映した実発車時刻");
 Assert(DeparturePhaseEngine.GetStatusText(phaseProject, delayedDeparture, new TimeSpan(10, 3, 0)) == "発車まで2分", "発車案内フェーズ");
@@ -355,7 +383,7 @@ Console.WriteLine("OK: 駅名/現在時刻/遅延/案内セル");
 Console.WriteLine("OK: 通過列車の推定時刻・表示文字・種別非表示・連続表示制御、編成両数・備考、全方面番線絞り込み・分岐駅・矢印");
 Console.WriteLine("OK: 種別・遅延スタイル、シーン複製、スタイル保存");
 Console.WriteLine("OK: 旧形式移行、複数文字・フォント・途中色、任意フレーム、フレーム別結合、セル別LED設定");
-Console.WriteLine("OK: 遅延反映、運行フェーズ、シーン切替、行保持・繰り上げ");
+Console.WriteLine("OK: 遅延反映、停車／通過別の運行フェーズ、シーン切替、行保持・繰り上げ");
 Console.WriteLine("OK: セル結合/解除、行列削除");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");

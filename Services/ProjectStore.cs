@@ -25,6 +25,9 @@ public static class ProjectStore
     {
         project.Departures ??= [];
         project.TrainTypeDisplayRules ??= [];
+        project.DeparturePhaseRules ??= [];
+        foreach (var rule in project.DeparturePhaseRules)
+            if (!Enum.IsDefined(rule.Target)) rule.Target = DeparturePhaseTarget.All;
         project.PassingDestinationText ??= "通過";
         project.MinimumConsecutivePassingCount = Math.Clamp(project.MinimumConsecutivePassingCount, 2, 99);
         project.LedScale = Math.Clamp(project.LedScale, 2, 16);

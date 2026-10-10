@@ -20,13 +20,21 @@ public static class DeparturePhaseEngine
         var relative = GetRelativeSeconds(departure, currentTime);
         return project.DeparturePhaseRules
             .Select((rule, index) => (rule, index))
-            .Where(pair => pair.rule.Enabled && relative >= Math.Min(pair.rule.RelativeStartSeconds, pair.rule.RelativeEndSeconds) &&
+            .Where(pair => pair.rule.Enabled && MatchesTarget(pair.rule, departure) &&
+                           relative >= Math.Min(pair.rule.RelativeStartSeconds, pair.rule.RelativeEndSeconds) &&
                            relative <= Math.Max(pair.rule.RelativeStartSeconds, pair.rule.RelativeEndSeconds))
             .OrderByDescending(pair => pair.rule.Priority)
             .ThenBy(pair => pair.index)
             .Select(pair => pair.rule)
             .FirstOrDefault();
     }
+
+    public static bool MatchesTarget(DeparturePhaseRule rule, Departure departure) => rule.Target switch
+    {
+        DeparturePhaseTarget.StoppingTrains => !departure.IsPassing,
+        DeparturePhaseTarget.PassingTrains => departure.IsPassing,
+        _ => true
+    };
 
     public static string GetStatusText(BoardProject project, Departure departure, TimeSpan currentTime)
     {

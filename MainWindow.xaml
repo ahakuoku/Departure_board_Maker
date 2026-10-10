@@ -304,6 +304,8 @@
               <CheckBox x:Name="PhaseEnabledCheck" Content="このフェーズを有効にする" Foreground="White" IsChecked="True"/>
               <TextBlock Text="フェーズ名" Foreground="White" Margin="0,6,0,0"/>
               <TextBox x:Name="PhaseNameBox" Margin="0,3,0,5"/>
+              <TextBlock Text="対象列車" Foreground="White"/>
+              <ComboBox x:Name="PhaseTargetCombo" DisplayMemberPath="Label" Margin="0,3,0,5"/>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0"><TextBlock Text="開始秒" Foreground="White"/><TextBox x:Name="PhaseStartBox" Text="-30" Margin="0,3,0,5"/></StackPanel>

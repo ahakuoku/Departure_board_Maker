@@ -62,6 +62,12 @@ public partial class MainWindow : Window
         new(TileAnimationType.Blink, "点滅（フェード）"),
         new(TileAnimationType.BlinkDiscrete, "点滅（表示／非表示）")
     ];
+    private readonly List<PhaseTargetOption> _phaseTargetOptions =
+    [
+        new(DeparturePhaseTarget.All, "停車・通過の両方"),
+        new(DeparturePhaseTarget.StoppingTrains, "停車列車のみ"),
+        new(DeparturePhaseTarget.PassingTrains, "通過列車のみ")
+    ];
     private readonly Dictionary<string, BitmapImage> _imageCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<BoardTile, PreviewTileVisual> _previewTileVisuals = [];
     private OudiaDocument? _oudia;
@@ -92,6 +98,8 @@ public partial class MainWindow : Window
         AnimationTypeCombo.SelectedIndex = 0;
         PhaseAnimationCombo.ItemsSource = _phaseAnimationOptions;
         PhaseAnimationCombo.SelectedIndex = 0;
+        PhaseTargetCombo.ItemsSource = _phaseTargetOptions;
+        PhaseTargetCombo.SelectedIndex = 0;
         RuleTriggerCombo.ItemsSource = _triggerOptions;
         RuleTriggerCombo.SelectedIndex = 0;
         SpeedCombo.ItemsSource = _speedOptions;
@@ -1458,6 +1466,7 @@ public partial class MainWindow : Window
         if (rule is null) return;
         PhaseEnabledCheck.IsChecked = rule.Enabled;
         PhaseNameBox.Text = rule.Name;
+        PhaseTargetCombo.SelectedItem = _phaseTargetOptions.First(option => option.Target == rule.Target);
         PhaseStartBox.Text = rule.RelativeStartSeconds.ToString(CultureInfo.InvariantCulture);
         PhaseEndBox.Text = rule.RelativeEndSeconds.ToString(CultureInfo.InvariantCulture);
         PhaseStatusTextBox.Text = rule.StatusText;
@@ -1518,6 +1527,7 @@ public partial class MainWindow : Window
         CaptureHistory();
         rule.Enabled = PhaseEnabledCheck.IsChecked == true;
         rule.Name = string.IsNullOrWhiteSpace(PhaseNameBox.Text) ? "運行フェーズ" : PhaseNameBox.Text.Trim();
+        rule.Target = (PhaseTargetCombo.SelectedItem as PhaseTargetOption)?.Target ?? DeparturePhaseTarget.All;
         rule.RelativeStartSeconds = int.TryParse(PhaseStartBox.Text, out var start) ? start : -30;
         rule.RelativeEndSeconds = int.TryParse(PhaseEndBox.Text, out var end) ? end : 0;
         if (rule.RelativeStartSeconds > rule.RelativeEndSeconds)
@@ -1970,6 +1980,7 @@ public partial class MainWindow : Window
     private sealed record TriggerOption(SceneTriggerType TriggerType, string Label);
     private sealed record SpeedOption(double Multiplier, string Label);
     private sealed record AnimationOption(TileAnimationType AnimationType, string Label);
+    private sealed record PhaseTargetOption(DeparturePhaseTarget Target, string Label);
     private sealed record HistoryEntry(string ProjectJson, string? SelectedSceneId);
 
     protected override void OnClosed(EventArgs e)

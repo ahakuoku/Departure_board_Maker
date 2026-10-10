@@ -41,6 +41,7 @@ public sealed class DeparturePhaseRule
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "運行フェーズ";
     public bool Enabled { get; set; } = true;
+    public DeparturePhaseTarget Target { get; set; }
     public int RelativeStartSeconds { get; set; } = -30;
     public int RelativeEndSeconds { get; set; }
     public string StatusText { get; set; } = "まもなく発車";
@@ -53,6 +54,13 @@ public sealed class DeparturePhaseRule
     public bool HideDeparture { get; set; }
     public string SceneId { get; set; } = "";
     public int Priority { get; set; }
+}
+
+public enum DeparturePhaseTarget
+{
+    All,
+    StoppingTrains,
+    PassingTrains
 }
 
 public sealed class TrainStyleRule
