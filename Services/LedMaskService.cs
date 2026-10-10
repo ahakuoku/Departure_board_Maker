@@ -9,6 +9,30 @@ namespace DepartureBoardSimulator.Services;
 
 public static class LedMaskService
 {
+    public static void ApplySourcePixelRasterization(BoardProject project, BoardTile tile, FrameworkElement visual)
+    {
+        if (!project.LedModeEnabled || !tile.UseLedEffect)
+        {
+            visual.CacheMode = null;
+            return;
+        }
+
+        // 拡大前のWPF描画を等倍で確定し、ボード全体のLED倍率で拡大する。
+        visual.CacheMode = new BitmapCache
+        {
+            RenderAtScale = 1,
+            EnableClearType = false,
+            SnapsToDevicePixels = true
+        };
+        visual.SnapsToDevicePixels = true;
+        visual.UseLayoutRounding = true;
+        // LED化する前の1pxに中間色を作らず、添付例のように文字輪郭を画素単位で確定する。
+        TextOptions.SetTextRenderingMode(visual, TextRenderingMode.Aliased);
+        TextOptions.SetTextFormattingMode(visual, TextFormattingMode.Display);
+        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
+        RenderOptions.SetEdgeMode(visual, EdgeMode.Aliased);
+    }
+
     public static Rectangle? CreateCellOverlay(BoardProject project, BoardTile tile)
     {
         if (!project.LedModeEnabled || !tile.UseLedEffect) return null;
@@ -31,15 +55,21 @@ public static class LedMaskService
         {
             TileMode = TileMode.Tile,
             ViewportUnits = BrushMappingMode.Absolute,
+            // ボード全体がLED倍率で拡大されるため、拡大前の1pxごとに1ドットを置く。
             Viewport = new Rect(0, 0, 1, 1),
             Stretch = Stretch.Fill
         };
         brush.Freeze();
-        return new Rectangle
+        var overlay = new Rectangle
         {
             Fill = brush,
             IsHitTestVisible = false,
-            SnapsToDevicePixels = true
+            SnapsToDevicePixels = true,
+            UseLayoutRounding = true
         };
+        // ボード拡大後もドット境界を補間しない。
+        RenderOptions.SetBitmapScalingMode(overlay, BitmapScalingMode.NearestNeighbor);
+        RenderOptions.SetEdgeMode(overlay, EdgeMode.Aliased);
+        return overlay;
     }
 }

@@ -29,6 +29,7 @@ public partial class MainWindow : Window
         new(TileContentSource.Platform, "番線"),
         new(TileContentSource.TrainNumber, "列車番号"),
         new(TileContentSource.TrainName, "列車名"),
+        new(TileContentSource.TrainNameNumber, "号数（「号」なし）"),
         new(TileContentSource.Summary, "発時刻・種別・行先"),
         new(TileContentSource.CurrentTime, "現在時刻"),
         new(TileContentSource.StationName, "駅名"),
@@ -87,6 +88,7 @@ public partial class MainWindow : Window
     private double _panStartVertical;
     private CellAddress? _selectionStart;
     private CellAddress? _selectionEnd;
+    private TextBox? _markupTargetTextBox;
 
     public MainWindow()
     {
@@ -116,11 +118,11 @@ public partial class MainWindow : Window
             var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
             if (!_isEditing)
             {
-                var activeFrame = FrameSequenceEngine.GetActiveFrame(activeScene, _clock.Current.TimeOfDay);
-                if (activeScene?.Id != _lastPreviewSceneId || activeFrame?.Id != _lastPreviewFrameId)
+                var frameSignature = FrameSequenceEngine.GetSelectionSignature(activeScene, _project, _clock.Current.TimeOfDay);
+                if (activeScene?.Id != _lastPreviewSceneId || frameSignature != _lastPreviewFrameId)
                     RenderCurrentScene();
                 else
-                    UpdatePreviewTileTexts(activeFrame);
+                    UpdatePreviewTileTexts();
             }
             _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
         };
@@ -217,7 +219,7 @@ public partial class MainWindow : Window
         if (!_isEditing)
         {
             _lastPreviewSceneId = scene?.Id;
-            _lastPreviewFrameId = frame?.Id;
+            _lastPreviewFrameId = FrameSequenceEngine.GetSelectionSignature(scene, _project, _clock.Current.TimeOfDay);
         }
         BoardGrid.Children.Clear();
         BoardGrid.RowDefinitions.Clear();
@@ -249,48 +251,79 @@ public partial class MainWindow : Window
             }
         }
 
-        foreach (var tile in frame?.Tiles.Where(IsTileInBounds).OrderBy(tile => tile.Layer) ?? Enumerable.Empty<BoardTile>())
+        var tiles = (_isEditing
+                ? frame?.Tiles.Select(tile => new ActiveFrameTile(frame, tile)) ?? []
+                : FrameSequenceEngine.GetActiveTiles(scene, _project, _clock.Current.TimeOfDay))
+            .Where(item => IsTileInBounds(item.Tile)).OrderBy(item => item.Tile.Layer).ToList();
+
+        // 背景を全セル分先に描き、その後に文字・前面画像を描く。隣セルへはみ出す文字を背景で隠さない。
+        var backgrounds = new Dictionary<BoardTile, Border>();
+        foreach (var item in tiles)
         {
-            var visual = CreateTileVisual(tile);
-            Grid.SetRow(visual, tile.Row);
-            Grid.SetColumn(visual, tile.Column);
-            Grid.SetRowSpan(visual, Math.Min(tile.RowSpan, _project.Rows - tile.Row));
-            Grid.SetColumnSpan(visual, Math.Min(tile.ColumnSpan, _project.Columns - tile.Column));
-            Panel.SetZIndex(visual, 10 + tile.Layer);
+            var tile = item.Tile;
+            var background = CreateTileBackground(tile);
+            backgrounds[tile] = background;
+            PlaceTile(background, tile);
+            Panel.SetZIndex(background, 10 + tile.Layer);
+            BoardGrid.Children.Add(background);
+        }
+        foreach (var item in tiles)
+        {
+            var tile = item.Tile;
+            var visual = CreateTileVisual(tile, backgrounds[tile], item.Frame.WaitForMarqueeCompletion);
+            PlaceTile(visual, tile);
+            Panel.SetZIndex(visual, 10000 + tile.Layer);
             BoardGrid.Children.Add(visual);
         }
 
         if (_isEditing) AddGridSplitters();
     }
 
-    private Border CreateTileVisual(BoardTile tile)
+    private void PlaceTile(UIElement visual, BoardTile tile)
+    {
+        Grid.SetRow(visual, tile.Row);
+        Grid.SetColumn(visual, tile.Column);
+        Grid.SetRowSpan(visual, Math.Min(tile.RowSpan, _project.Rows - tile.Row));
+        Grid.SetColumnSpan(visual, Math.Min(tile.ColumnSpan, _project.Columns - tile.Column));
+    }
+
+    private Border CreateTileBackground(BoardTile tile)
+    {
+        var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
+        var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
+        if (CreateTileImage(tile.ImagePath) is { } image) border.Child = image;
+        return border;
+    }
+
+    private Border CreateTileVisual(BoardTile tile, Border background, bool waitForMarqueeCompletion)
     {
         var selected = SelectedBounds is { } bounds && Intersects(tile, bounds);
         var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
         var border = new Border
         {
             Tag = new CellAddress(tile.Row, tile.Column),
-            Background = ToBrush(style.BackgroundColor, Brushes.Black),
+            Background = Brushes.Transparent,
             BorderBrush = selected ? Brushes.DeepSkyBlue : (_isEditing ? Brushes.DimGray : Brushes.Black),
             BorderThickness = new Thickness(selected ? 3 : 1),
             ClipToBounds = _isEditing
         };
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
-        var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, tile.ImagePath, tile.ForegroundImagePath, style, ensureTextBlock: !_isEditing);
+        var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, null, tile.ForegroundImagePath, style, ensureTextBlock: !_isEditing);
         layers.Children.Add(primary.Root);
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
-        border.ClipToBounds = _isEditing || animationType == TileAnimationType.Marquee;
+        border.ClipToBounds = _isEditing;
 
         if (!_isEditing)
         {
             switch (animationType)
             {
                 case TileAnimationType.Marquee when primary.Text is not null:
-                    StartMarquee(border, primary.Root, primary.Text, TileAnimationEngine.GetScrollSpeed(tile));
+                    StartMarquee(border, primary.Root, primary.Text,
+                        TileAnimationEngine.GetScrollSpeed(tile), !waitForMarqueeCompletion);
                     break;
                 case TileAnimationType.Blink:
                     StartBlink(primary.Root, animationInterval);
@@ -299,7 +332,7 @@ public partial class MainWindow : Window
                     StartDiscreteBlink(primary.Root, animationInterval);
                     break;
                 case TileAnimationType.Alternate:
-                    var alternate = CreateLegacyContentLayer(tile.AlternateText, tile.AlternateImagePath, style);
+                    var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
                     layers.Children.Add(alternate.Root);
                     StartAlternating(primary.Root, alternate.Root, animationInterval);
                 break;
@@ -314,7 +347,8 @@ public partial class MainWindow : Window
 
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)
-            _previewTileVisuals[tile] = new PreviewTileVisual(border, primary.Root, primary.Text, animationType, animationInterval);
+            _previewTileVisuals[tile] = new PreviewTileVisual(border, background, primary.Root, primary.Text,
+                animationType, animationInterval, waitForMarqueeCompletion);
         return border;
     }
 
@@ -334,9 +368,11 @@ public partial class MainWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = _isEditing ? TextWrapping.Wrap : TextWrapping.NoWrap,
-                Margin = new Thickness(4)
+                Margin = new Thickness(0),
+                Padding = new Thickness(8, 6, 8, 8)
             };
             PopulateRuns(textBlock, tile, currentTime, style);
+            LedMaskService.ApplySourcePixelRasterization(_project, tile, textBlock);
             if (_isEditing)
                 root.Children.Add(new Viewbox
                 {
@@ -350,49 +386,28 @@ public partial class MainWindow : Window
         return new ContentLayer(root, textBlock);
     }
 
-    private ContentLayer CreateLegacyContentLayer(string? text, string? imagePath, EffectiveTileStyle style)
+    private ContentLayer CreateLegacyContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style)
     {
         var root = new Grid();
         if (CreateTileImage(imagePath) is { } image) root.Children.Add(image);
         var block = new TextBlock
         {
-            Text = text ?? "", Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
+            Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
             FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(4)
+            Margin = new Thickness(0), Padding = new Thickness(8, 6, 8, 8)
         };
+        var defaultRun = tile.TextRuns.FirstOrDefault();
+        TextInlineService.PopulateLiteral(block, text, defaultRun?.FontFamily ?? "Yu Gothic UI", style.FontSize,
+            block.Foreground, block.FontWeight, defaultRun?.CharacterSpacing ?? 0);
+        LedMaskService.ApplySourcePixelRasterization(_project, tile, block);
         root.Children.Add(block);
         return new ContentLayer(root, block);
     }
 
     private void PopulateRuns(TextBlock block, BoardTile tile, TimeSpan currentTime, EffectiveTileStyle style)
     {
-        ProjectStore.Normalize(tile);
-        var values = new List<string>();
-        block.Inlines.Clear();
-        foreach (var (run, index) in tile.TextRuns.Select((run, index) => (run, index)))
-        {
-            var value = TileContentResolver.Resolve(run, _project, currentTime);
-            if (run.BreakBefore && block.Inlines.Count > 0)
-            {
-                block.Inlines.Add(new LineBreak());
-                values.Add("\n");
-            }
-            values.Add(value);
-            var lines = value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
-            for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
-            {
-                if (lineIndex > 0) block.Inlines.Add(new LineBreak());
-                block.Inlines.Add(new Run(lines[lineIndex])
-                {
-                    Foreground = ToBrush(index == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
-                    FontFamily = new FontFamily(run.FontFamily),
-                    FontSize = index == 0 ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize)) : run.FontSize,
-                    FontWeight = run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal
-                });
-            }
-        }
-        block.Tag = string.Concat(values);
+        TextInlineService.Populate(block, tile, _project, currentTime, style);
     }
 
     private Image? CreateTileImage(string? imagePath)
@@ -420,7 +435,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void StartMarquee(Border viewport, Grid root, TextBlock text, double pixelsPerSecond)
+    private static void StartMarquee(Border viewport, Grid root, TextBlock text,
+        double pixelsPerSecond, bool repeat = true)
     {
         text.HorizontalAlignment = HorizontalAlignment.Left;
         text.VerticalAlignment = VerticalAlignment.Top;
@@ -429,24 +445,19 @@ public partial class MainWindow : Window
         text.Margin = new Thickness(0);
 
         Canvas canvas;
-        Viewbox textHost;
-        if (text.Parent is Viewbox existingHost && existingHost.Parent is Canvas existingCanvas)
-        {
-            textHost = existingHost;
+        if (text.Parent is Canvas existingCanvas)
             canvas = existingCanvas;
-        }
         else
         {
             if (text.Parent is Panel parent) parent.Children.Remove(text);
             if (text.Parent is Decorator decorator) decorator.Child = null;
-            textHost = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = text };
-            canvas = new Canvas();
-            canvas.Children.Add(textHost);
+            canvas = new Canvas { ClipToBounds = false };
+            canvas.Children.Add(text);
             root.Children.Add(canvas);
         }
 
-        var transform = textHost.RenderTransform as TranslateTransform ?? new TranslateTransform();
-        textHost.RenderTransform = transform;
+        var transform = text.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        text.RenderTransform = transform;
 
         void Configure()
         {
@@ -454,30 +465,29 @@ public partial class MainWindow : Window
             transform.X = 0;
             text.Width = double.NaN;
             text.Height = double.NaN;
-            text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            var rawWidth = Math.Max(1, Math.Ceiling(text.DesiredSize.Width) + 4);
-            var rawHeight = Math.Max(1, Math.Ceiling(text.DesiredSize.Height) + 2);
-            var scale = Math.Min(1, Math.Max(1, viewport.ActualHeight - 2) / rawHeight);
-            var textWidth = rawWidth * scale;
-            var textHeight = rawHeight * scale;
-            textHost.Width = textWidth;
-            textHost.Height = textHeight;
-            Canvas.SetTop(textHost, Math.Max(0, (viewport.ActualHeight - textHeight) / 2));
+            var inkBounds = TextInlineService.MeasureInkBounds(text);
+            var textWidth = Math.Max(1, Math.Ceiling(inkBounds.Width));
+            // 横方向だけをセル幅で切り、上下は指定フォントサイズのままはみ出しを許す。
+            root.Clip = new RectangleGeometry(new Rect(0, -100000,
+                Math.Max(1, viewport.ActualWidth), 200000 + Math.Max(1, viewport.ActualHeight)));
+            Canvas.SetTop(text, Math.Round(viewport.ActualHeight / 2 - (inkBounds.Top + inkBounds.Height / 2)));
 
             if (textWidth <= viewport.ActualWidth)
             {
-                Canvas.SetLeft(textHost, Math.Max(0, (viewport.ActualWidth - textWidth) / 2));
+                Canvas.SetLeft(text, Math.Round((viewport.ActualWidth - inkBounds.Width) / 2 - inkBounds.Left));
                 return;
             }
 
-            Canvas.SetLeft(textHost, 0);
-            var distance = viewport.ActualWidth + textWidth + 4;
+            Canvas.SetLeft(text, 0);
+            var from = viewport.ActualWidth - inkBounds.Left;
+            var to = -inkBounds.Right - 4;
+            var distance = from - to;
             var animation = new DoubleAnimation(
-                viewport.ActualWidth,
-                -textWidth - 4,
+                from,
+                to,
                 TimeSpan.FromSeconds(distance / pixelsPerSecond))
             {
-                RepeatBehavior = RepeatBehavior.Forever
+                RepeatBehavior = repeat ? RepeatBehavior.Forever : new RepeatBehavior(1)
             };
             transform.BeginAnimation(TranslateTransform.XProperty, animation);
         }
@@ -511,11 +521,10 @@ public partial class MainWindow : Window
         content.BeginAnimation(OpacityProperty, animation);
     }
 
-    private void UpdatePreviewTileTexts(BoardFrame? frame)
+    private void UpdatePreviewTileTexts()
     {
-        if (frame is null) return;
         var now = _clock.Current.TimeOfDay;
-        foreach (var tile in frame.Tiles)
+        foreach (var tile in _previewTileVisuals.Keys.ToList())
         {
             if (!_previewTileVisuals.TryGetValue(tile, out var visual)) continue;
             var text = string.Concat(tile.TextRuns.Select(run => TileContentResolver.Resolve(run, _project, now)));
@@ -531,10 +540,12 @@ public partial class MainWindow : Window
             visual.Text.Foreground = ToBrush(style.TextColor, Brushes.Orange);
             visual.Text.FontSize = style.FontSize;
             visual.Text.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
-            visual.Viewport.Background = ToBrush(style.BackgroundColor, Brushes.Black);
-            if (textChanged) PopulateRuns(visual.Text, tile, now, style);
+            visual.Background.Background = ToBrush(style.BackgroundColor, Brushes.Black);
+            if (textChanged)
+                PopulateRuns(visual.Text, tile, now, style);
             if (textChanged && tile.AnimationType == TileAnimationType.Marquee)
-                StartMarquee(visual.Viewport, visual.Root, visual.Text, TileAnimationEngine.GetScrollSpeed(tile));
+                StartMarquee(visual.Viewport, visual.Root, visual.Text,
+                    TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion);
         }
     }
 
@@ -685,6 +696,15 @@ public partial class MainWindow : Window
         run.FontSize = double.TryParse(FontSizeBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var fontSize) ? Math.Max(6, fontSize) : 28;
         run.TextColor = NormalizeColor(TextColorBox.Text, "#FFFFA000");
         run.Bold = TextRunBoldCheck.IsChecked == true;
+        run.CharacterSpacing = double.TryParse(CharacterSpacingBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing)
+            ? Math.Clamp(spacing, -100, 100) : 0;
+        // 旧版のカンマ区切り指定は、選択範囲へ挿入する書式構文へ置き換える。
+        run.CharacterSpacingOverrides = "";
+        if (!run.UseCustomText && run.ContentSource == TileContentSource.Notice)
+        {
+            _project.NoticeText = run.Text ?? "";
+            NoticeTextBox.Text = _project.NoticeText;
+        }
         run.Name = string.IsNullOrWhiteSpace(run.Text) ? _bindingOptions.First(option => option.Source == run.ContentSource).Label : run.Text;
         ProjectStore.SyncLegacyText(tile);
         tile.Layer = int.TryParse(LayerBox.Text, out var layer) ? layer : 0;
@@ -709,7 +729,8 @@ public partial class MainWindow : Window
     {
         ContentSourceCombo.SelectedItem = _bindingOptions.First(option => option.Source == (run?.ContentSource ?? TileContentSource.StaticText));
         DepartureOffsetBox.Text = (run?.DepartureOffset ?? 0).ToString(CultureInfo.InvariantCulture);
-        StaticTextBox.Text = run?.Text ?? "";
+        StaticTextBox.Text = run is { UseCustomText: false, ContentSource: TileContentSource.Notice }
+            ? _project.NoticeText : run?.Text ?? "";
         UseCustomTextCheck.IsChecked = run?.UseCustomText ?? false;
         BreakBeforeCheck.IsChecked = run?.BreakBefore ?? false;
         PrefixBox.Text = run?.Prefix ?? "";
@@ -718,6 +739,40 @@ public partial class MainWindow : Window
         FontSizeBox.Text = (run?.FontSize ?? 28).ToString("0.##", CultureInfo.InvariantCulture);
         TextColorBox.Text = run?.TextColor ?? "#FFFFA000";
         TextRunBoldCheck.IsChecked = run?.Bold ?? false;
+        CharacterSpacingBox.Text = (run?.CharacterSpacing ?? 0).ToString("0.##", CultureInfo.InvariantCulture);
+    }
+
+    private void MarkupTextBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is TextBox textBox) _markupTargetTextBox = textBox;
+    }
+
+    private void InsertFontMarkup_Click(object sender, RoutedEventArgs e) =>
+        InsertMarkup("font", string.IsNullOrWhiteSpace(FontFamilyBox.Text) ? "Yu Gothic UI" : FontFamilyBox.Text.Trim());
+
+    private void InsertSizeMarkup_Click(object sender, RoutedEventArgs e) =>
+        InsertMarkup("size", double.TryParse(FontSizeBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var size)
+            ? Math.Clamp(size, 1, 1000).ToString("0.##", CultureInfo.InvariantCulture) : "28");
+
+    private void InsertColorMarkup_Click(object sender, RoutedEventArgs e) =>
+        InsertMarkup("color", NormalizeColor(TextColorBox.Text, "#FFFFA000"));
+
+    private void InsertSpacingMarkup_Click(object sender, RoutedEventArgs e) =>
+        InsertMarkup("spacing", double.TryParse(CharacterSpacingBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing)
+            ? Math.Clamp(spacing, -100, 100).ToString("0.##", CultureInfo.InvariantCulture) : "0");
+
+    private void InsertMarkup(string name, string value)
+    {
+        var target = _markupTargetTextBox ?? StaticTextBox;
+        var safeValue = value.Replace("]", "", StringComparison.Ordinal);
+        var opening = $"[{name}={safeValue}]";
+        var closing = $"[/{name}]";
+        var start = Math.Clamp(target.SelectionStart, 0, target.Text.Length);
+        var length = Math.Clamp(target.SelectionLength, 0, target.Text.Length - start);
+        var selected = target.Text.Substring(start, length);
+        target.Text = target.Text[..start] + opening + selected + closing + target.Text[(start + length)..];
+        target.Focus();
+        target.Select(start + opening.Length, length);
     }
 
     private void TextRunList_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
@@ -1327,6 +1382,14 @@ public partial class MainWindow : Window
         ProjectStore.Normalize(scene);
         FrameList.ItemsSource = null;
         FrameList.ItemsSource = scene.Frames;
+        var rowOptions = Enumerable.Range(0, _project.Rows).Select(row => new FrameRowOption(row, $"{row + 1}行目"))
+            .Prepend(new FrameRowOption(-1, "全行")).ToList();
+        FrameTargetRowCombo.ItemsSource = rowOptions;
+        FrameSyncRowCombo.ItemsSource = rowOptions.Select(option => option.Row < 0
+            ? new FrameRowOption(-1, "同期しない") : option).ToList();
+        FramePhaseCombo.ItemsSource = _project.DeparturePhaseRules
+            .Select(rule => new FramePhaseOption(rule.Id, rule.Name)).Prepend(new FramePhaseOption("", "常時表示")).ToList();
+        FrameSyncTargetCombo.ItemsSource = scene.Frames;
         FrameList.SelectedItem = selected ?? scene.Frames.FirstOrDefault();
     }
 
@@ -1335,6 +1398,14 @@ public partial class MainWindow : Window
         var frame = FrameList.SelectedItem as BoardFrame;
         FrameNameBox.Text = frame?.Name ?? "";
         FrameDurationBox.Text = (frame?.DurationSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
+        FrameTargetRowCombo.SelectedItem = (FrameTargetRowCombo.ItemsSource as IEnumerable<FrameRowOption>)?
+            .FirstOrDefault(option => option.Row == (frame?.TargetRow ?? -1));
+        FrameWaitMarqueeCheck.IsChecked = frame?.WaitForMarqueeCompletion ?? false;
+        FramePhaseCombo.SelectedItem = (FramePhaseCombo.ItemsSource as IEnumerable<FramePhaseOption>)?
+            .FirstOrDefault(option => option.Id == (frame?.RequiredPhaseRuleId ?? ""));
+        FrameSyncRowCombo.SelectedItem = (FrameSyncRowCombo.ItemsSource as IEnumerable<FrameRowOption>)?
+            .FirstOrDefault(option => option.Row == (frame?.SyncTargetRow ?? -1));
+        FrameSyncTargetCombo.SelectedItem = CurrentScene?.Frames.FirstOrDefault(item => item.Id == frame?.SyncTargetFrameId);
         _selectionStart = _selectionEnd = null;
         UpdateCellEditor();
         RenderCurrentScene();
@@ -1395,6 +1466,12 @@ public partial class MainWindow : Window
         frame.Name = string.IsNullOrWhiteSpace(FrameNameBox.Text) ? frame.Name : FrameNameBox.Text.Trim();
         frame.DurationSeconds = double.TryParse(FrameDurationBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
             ? Math.Clamp(seconds, 0.2, 3600) : 2;
+        frame.TargetRow = (FrameTargetRowCombo.SelectedItem as FrameRowOption)?.Row ?? -1;
+        frame.WaitForMarqueeCompletion = FrameWaitMarqueeCheck.IsChecked == true;
+        frame.RequiredPhaseRuleId = (FramePhaseCombo.SelectedItem as FramePhaseOption)?.Id ?? "";
+        frame.SyncTargetRow = (FrameSyncRowCombo.SelectedItem as FrameRowOption)?.Row ?? -1;
+        frame.SyncTargetFrameId = frame.SyncTargetRow >= 0
+            ? (FrameSyncTargetCombo.SelectedItem as BoardFrame)?.Id ?? "" : "";
         FrameList.Items.Refresh();
         RenderCurrentScene();
     }
@@ -1975,7 +2052,10 @@ public partial class MainWindow : Window
     private readonly record struct CellAddress(int Row, int Column);
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
-    private sealed record PreviewTileVisual(Border Viewport, Grid Root, TextBlock Text, TileAnimationType AnimationType, double AnimationIntervalSeconds);
+    private sealed record PreviewTileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
+        TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion);
+    private sealed record FrameRowOption(int Row, string Label);
+    private sealed record FramePhaseOption(string Id, string Label);
     private sealed record BindingOption(TileContentSource Source, string Label);
     private sealed record TriggerOption(SceneTriggerType TriggerType, string Label);
     private sealed record SpeedOption(double Multiplier, string Label);

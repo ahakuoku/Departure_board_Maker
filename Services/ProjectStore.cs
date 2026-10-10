@@ -42,6 +42,10 @@ public static class ProjectStore
         foreach (var frame in scene.Frames)
         {
             frame.DurationSeconds = Math.Clamp(frame.DurationSeconds, 0.2, 3600);
+            frame.TargetRow = Math.Max(-1, frame.TargetRow);
+            frame.SyncTargetRow = Math.Max(-1, frame.SyncTargetRow);
+            frame.RequiredPhaseRuleId ??= "";
+            frame.SyncTargetFrameId ??= "";
             foreach (var tile in frame.Tiles) Normalize(tile);
         }
     }
@@ -61,6 +65,8 @@ public static class ProjectStore
         {
             run.FontSize = Math.Max(6, run.FontSize);
             if (string.IsNullOrWhiteSpace(run.FontFamily)) run.FontFamily = "Yu Gothic UI";
+            run.CharacterSpacing = Math.Clamp(run.CharacterSpacing, -100, 100);
+            run.CharacterSpacingOverrides ??= "";
         }
         SyncLegacyText(tile);
     }

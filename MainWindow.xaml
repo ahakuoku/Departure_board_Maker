@@ -97,7 +97,23 @@
             <TextBox x:Name="FrameNameBox" Grid.Column="0"/>
             <TextBox x:Name="FrameDurationBox" Grid.Column="2" Text="2" ToolTip="表示秒数"/>
           </Grid>
-          <Button Click="ApplyFrame_Click" Padding="6,3" Margin="0,5,0,0">フレーム名・表示秒数を適用</Button>
+          <TextBlock Text="対象行（行ごとに独立してループ）" Foreground="White" Margin="0,6,0,0"/>
+          <ComboBox x:Name="FrameTargetRowCombo" DisplayMemberPath="Label" Margin="0,3,0,0"/>
+          <CheckBox x:Name="FrameWaitMarqueeCheck" Content="スクロールが1周完了するまでフレームを終了しない" Foreground="White" Margin="0,5,0,0"/>
+          <TextBlock Text="表示する運行フェーズ" Foreground="White" Margin="0,6,0,0"/>
+          <ComboBox x:Name="FramePhaseCombo" DisplayMemberPath="Label" Margin="0,3,0,0"/>
+          <Grid Margin="0,6,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+              <TextBlock Text="終了後に同期する行" Foreground="White"/>
+              <ComboBox x:Name="FrameSyncRowCombo" DisplayMemberPath="Label" Margin="0,3,0,0"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock Text="同期先フレーム" Foreground="White"/>
+              <ComboBox x:Name="FrameSyncTargetCombo" DisplayMemberPath="Name" Margin="0,3,0,0"/>
+            </StackPanel>
+          </Grid>
+          <Button Click="ApplyFrame_Click" Padding="6,3" Margin="0,5,0,0">フレーム設定を適用</Button>
 
           <Border x:Name="CellEditorPanel" BorderBrush="#555" BorderThickness="1" Padding="10" Margin="0,14,0,0">
             <StackPanel>
@@ -120,7 +136,7 @@
               <TextBox x:Name="DepartureOffsetBox" Text="0" Margin="0,3,0,7"/>
 
               <TextBlock Text="固定文字／表示テンプレート" Foreground="White"/>
-              <TextBox x:Name="StaticTextBox" Margin="0,3,0,4" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" VerticalScrollBarVisibility="Auto"/>
+              <TextBox x:Name="StaticTextBox" Margin="0,3,0,4" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" VerticalScrollBarVisibility="Auto" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
               <CheckBox x:Name="UseCustomTextCheck" Content="OuDiaの値をこの文字で置換（{value}で元の値を挿入）" Foreground="White" Margin="0,0,0,4"/>
               <CheckBox x:Name="BreakBeforeCheck" Content="この文字・情報の前で改行する" Foreground="White" Margin="0,0,0,7"/>
 
@@ -128,13 +144,16 @@
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
                   <TextBlock Text="前置文字" Foreground="White"/>
-                  <TextBox x:Name="PrefixBox" Margin="0,3,0,7"/>
+                  <TextBox x:Name="PrefixBox" Margin="0,3,0,7" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
                   <TextBlock Text="後置文字" Foreground="White"/>
-                  <TextBox x:Name="SuffixBox" Margin="0,3,0,7"/>
+                  <TextBox x:Name="SuffixBox" Margin="0,3,0,7" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
                 </StackPanel>
               </Grid>
+
+              <TextBlock Text="基本の字間 (px)" Foreground="White"/>
+              <TextBox x:Name="CharacterSpacingBox" Text="0" Margin="0,3,0,7"/>
 
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -147,6 +166,19 @@
                   <CheckBox x:Name="TextRunBoldCheck" Content="太字" Foreground="White" Margin="0,6,0,7"/>
                 </StackPanel>
               </Grid>
+
+              <Border BorderBrush="#555" BorderThickness="1" Padding="7" Margin="0,2,0,9">
+                <StackPanel>
+                  <TextBlock Text="選択文字へ書式を設定" Foreground="White" FontWeight="Bold"/>
+                  <TextBlock Text="文字欄で範囲を選択し、下のボタンを押します。OuDia値は {value} を選択できます。" Foreground="#BBBBBB" TextWrapping="Wrap" Margin="0,2,0,5"/>
+                  <WrapPanel>
+                    <Button Click="InsertFontMarkup_Click" Padding="6,3" Margin="0,0,5,4">フォント</Button>
+                    <Button Click="InsertSizeMarkup_Click" Padding="6,3" Margin="0,0,5,4">大きさ</Button>
+                    <Button Click="InsertColorMarkup_Click" Padding="6,3" Margin="0,0,5,4">文字色</Button>
+                    <Button Click="InsertSpacingMarkup_Click" Padding="6,3" Margin="0,0,5,4">字間</Button>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
 
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -225,7 +257,7 @@
           <CheckBox x:Name="IncludePassingTrainsCheck" Content="通過列車も読み込む" Foreground="White" Margin="0,6,0,0"/>
           <CheckBox x:Name="ShowPassingTrainTimesCheck" Content="通過列車の時刻を表示する" Foreground="White"/>
           <CheckBox x:Name="ShowPassingTextInDestinationCheck" Content="通過列車の行先欄を指定文字にする" Foreground="White" IsChecked="True"/>
-          <TextBox x:Name="PassingDestinationTextBox" Text="通過" Margin="18,3,0,3" ToolTip="行先欄に表示する文字"/>
+          <TextBox x:Name="PassingDestinationTextBox" Text="通過" Margin="18,3,0,3" ToolTip="行先欄に表示する文字" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
           <CheckBox x:Name="HidePassingTrainTypeCheck" Content="通過列車の種別を表示しない" Foreground="White" IsChecked="True"/>
           <CheckBox x:Name="CollapseConsecutivePassingTrainsCheck" Content="連続する通過列車を1列車分にまとめる" Foreground="White"/>
           <CheckBox x:Name="OnlyShowConsecutivePassingTrainsCheck" Content="指定本数以上連続するときだけ通過列車を表示" Foreground="White"/>
@@ -247,9 +279,9 @@
           <Button Click="ApplyDepartureDisplaySettings_Click" Padding="8,4">列車抽出・番線表示設定を適用</Button>
           <TextBlock x:Name="ImportSummary" Foreground="#CCCCCC" Margin="0,4" TextWrapping="Wrap"/>
           <TextBlock Text="駅名" Foreground="White" Margin="0,8,0,0"/>
-          <TextBox x:Name="StationNameBox" Margin="0,3,0,5"/>
+          <TextBox x:Name="StationNameBox" Margin="0,3,0,5" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
           <TextBlock Text="案内・運行情報" Foreground="White"/>
-          <TextBox x:Name="NoticeTextBox" Margin="0,3,0,5" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="48"/>
+          <TextBox x:Name="NoticeTextBox" Margin="0,3,0,5" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="48" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
           <Button Click="ApplyBoardInfo_Click" Padding="8,4">駅名・案内を更新</Button>
           <Grid Margin="0,8,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -269,7 +301,7 @@
           <Grid Margin="0,5,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="82"/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0"><TextBlock Text="編成両数" Foreground="White"/><TextBox x:Name="FormationCarsBox" Margin="0,3,0,0"/></StackPanel>
-            <StackPanel Grid.Column="2"><TextBlock Text="備考" Foreground="White"/><TextBox x:Name="DepartureRemarksBox" Margin="0,3,0,0" TextWrapping="Wrap" AcceptsReturn="True"/></StackPanel>
+            <StackPanel Grid.Column="2"><TextBlock Text="備考" Foreground="White"/><TextBox x:Name="DepartureRemarksBox" Margin="0,3,0,0" TextWrapping="Wrap" AcceptsReturn="True" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/></StackPanel>
           </Grid>
           <Button Click="ApplyDepartureDetails_Click" Padding="8,4" Margin="0,5,0,0">選択列車へ適用</Button>
 
@@ -312,7 +344,7 @@
                 <StackPanel Grid.Column="2"><TextBlock Text="終了秒" Foreground="White"/><TextBox x:Name="PhaseEndBox" Text="0" Margin="0,3,0,5"/></StackPanel>
               </Grid>
               <TextBlock Text="表示文言（{minutes}・{seconds}が使用可能）" Foreground="White"/>
-              <TextBox x:Name="PhaseStatusTextBox" Margin="0,3,0,5"/>
+              <TextBox x:Name="PhaseStatusTextBox" Margin="0,3,0,5" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0"><TextBlock Text="文字色（空欄=変更なし）" Foreground="White"/><TextBox x:Name="PhaseTextColorBox" Margin="0,3,0,5"/></StackPanel>
@@ -440,7 +472,8 @@
                       PreviewMouseDown="BoardScrollViewer_PreviewMouseDown"
                       PreviewMouseMove="BoardScrollViewer_PreviewMouseMove"
                       PreviewMouseUp="BoardScrollViewer_PreviewMouseUp">
-          <Grid x:Name="BoardGrid" Margin="24" HorizontalAlignment="Left" VerticalAlignment="Top">
+          <Grid x:Name="BoardGrid" Margin="24" HorizontalAlignment="Left" VerticalAlignment="Top"
+                UseLayoutRounding="True" SnapsToDevicePixels="True">
             <Grid.LayoutTransform>
               <ScaleTransform x:Name="BoardScaleTransform" ScaleX="1" ScaleY="1"/>
             </Grid.LayoutTransform>

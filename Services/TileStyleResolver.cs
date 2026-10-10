@@ -45,7 +45,7 @@ public static class TileStyleResolver
 
     private static bool UsesDeparture(TileContentSource source) => source is
         TileContentSource.DepartureTime or TileContentSource.TrainType or TileContentSource.Destination or
-        TileContentSource.Platform or TileContentSource.TrainNumber or TileContentSource.TrainName or
+        TileContentSource.Platform or TileContentSource.TrainNumber or TileContentSource.TrainName or TileContentSource.TrainNameNumber or
         TileContentSource.Summary or TileContentSource.DelayStatus or TileContentSource.DeparturePhase or
         TileContentSource.FormationCars or TileContentSource.Remarks or TileContentSource.PlatformLeftArrow or
         TileContentSource.PlatformRightArrow;

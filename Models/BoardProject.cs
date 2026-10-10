@@ -123,6 +123,13 @@ public sealed class BoardFrame
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "表示 1";
     public double DurationSeconds { get; set; } = 2;
+    /// <summary>-1 は全行、0 以上はその行だけをこのフレームで差し替える。</summary>
+    public int TargetRow { get; set; } = -1;
+    public bool WaitForMarqueeCompletion { get; set; }
+    public string RequiredPhaseRuleId { get; set; } = "";
+    /// <summary>このフレーム終了を基準に同期させる行。-1 は同期なし。</summary>
+    public int SyncTargetRow { get; set; } = -1;
+    public string SyncTargetFrameId { get; set; } = "";
     public List<BoardTile> Tiles { get; set; } = [];
 }
 
@@ -167,6 +174,10 @@ public sealed class BoardTextRun
     public double FontSize { get; set; } = 28;
     public string TextColor { get; set; } = "#FFFFA000";
     public bool Bold { get; set; }
+    /// <summary>各文字の後に加える基本字間（px）。</summary>
+    public double CharacterSpacing { get; set; }
+    /// <summary>旧版のカンマ区切り字間データを読み込むための互換項目。新規編集では範囲書式を使う。</summary>
+    public string CharacterSpacingOverrides { get; set; } = "";
 }
 
 public enum TileAnimationType
@@ -196,7 +207,8 @@ public enum TileContentSource
     FormationCars,
     Remarks,
     PlatformLeftArrow,
-    PlatformRightArrow
+    PlatformRightArrow,
+    TrainNameNumber
 }
 
 public sealed class DisplayRule
@@ -226,6 +238,7 @@ public sealed class Departure
     public TimeSpan? ArrivalTime { get; set; }
     public string TrainNumber { get; set; } = "";
     public string TrainName { get; set; } = "";
+    public string TrainNameNumber { get; set; } = "";
     public string Destination { get; set; } = "";
     public string Platform { get; set; } = "";
     public string Type { get; set; } = "";

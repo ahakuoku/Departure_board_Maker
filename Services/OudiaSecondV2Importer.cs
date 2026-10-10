@@ -51,7 +51,7 @@ public sealed class OudiaSecondV2Importer
                 .Select(ParseStationTime).ToList();
             while (cells.Count < stationCount) cells.Add(OudiaStationTime.Empty);
             trains.Add(new OudiaTrain(directionNode.Name, trainNode.Get("Ressyabangou"),
-                trainNode.Get("Ressyamei"), ParseInt(trainNode.Get("Syubetsu")), cells));
+                trainNode.Get("Ressyamei"), trainNode.Get("Gousuu"), ParseInt(trainNode.Get("Syubetsu")), cells));
         }
         return new OudiaDiagram(node.Get("DiaName", "名称なしダイヤ"), trains);
     }
@@ -222,7 +222,8 @@ public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyL
         var platform = stationTime.TrackIndex >= 0 && stationTime.TrackIndex < tracks.Count && tracks[stationTime.TrackIndex].Length > 0
             ? tracks[stationTime.TrackIndex] : (stationTime.TrackIndex + 1).ToString(CultureInfo.InvariantCulture);
         return new Departure { DepartureTime = eventTime.Value, ArrivalTime = arrivalTime,
-            TrainNumber = train.Number, TrainName = train.Name, Destination = Stations[destinationIndex].Name,
+            TrainNumber = train.Number, TrainName = train.Name, TrainNameNumber = train.NameNumber,
+            Destination = Stations[destinationIndex].Name,
             Platform = platform, Type = type, IsPassing = isPassing,
             IsPassageTimeEstimated = isPassageTimeEstimated };
     }
@@ -300,7 +301,7 @@ public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyL
 public sealed record OudiaStation(string Name, IReadOnlyList<string> Tracks,
     int? BranchCoreStationIndex, int? LoopOriginStationIndex);
 public sealed record OudiaDiagram(string Name, IReadOnlyList<OudiaTrain> Trains);
-public sealed record OudiaTrain(string Direction, string Number, string Name, int TypeIndex, IReadOnlyList<OudiaStationTime> StationTimes);
+public sealed record OudiaTrain(string Direction, string Number, string Name, string NameNumber, int TypeIndex, IReadOnlyList<OudiaStationTime> StationTimes);
 public sealed record OudiaStationTime(int Handling, TimeSpan? Arrival, TimeSpan? Departure, int TrackIndex)
 {
     public static OudiaStationTime Empty { get; } = new(0, null, null, 0);

@@ -62,6 +62,7 @@ public static class TileContentResolver
             TileContentSource.PlatformRightArrow when project is not null && DepartureDisplayService.MatchesPlatformList(departure.Platform, project.RightArrowPlatforms) => "→",
             TileContentSource.TrainNumber => departure.TrainNumber,
             TileContentSource.TrainName => departure.TrainName,
+            TileContentSource.TrainNameNumber => departure.TrainNameNumber,
             TileContentSource.FormationCars => departure.FormationCars > 0 ? departure.FormationCars.ToString() : "",
             TileContentSource.Remarks => departure.Remarks,
             TileContentSource.DelayStatus => departure.DelayMinutes > 0 ? $"約{departure.DelayMinutes}分遅れ" : "定刻",

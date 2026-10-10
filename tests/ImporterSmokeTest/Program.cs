@@ -53,7 +53,7 @@ var estimatedTimeDocument = new OudiaDocument("OuDiaSecond.test", "推定試験�
         new OudiaStation("次駅", ["1"], null, null)
     ], ["普通"],
     [new OudiaDiagram("試験ダイヤ",
-        [new OudiaTrain("Kudari", "T1", "", 0,
+        [new OudiaTrain("Kudari", "T1", "", "", 0,
             [
                 new OudiaStationTime(1, null, new TimeSpan(10, 0, 0), 0),
                 new OudiaStationTime(2, null, null, 0),
@@ -230,6 +230,43 @@ var frameScene = new BoardScene
 Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(0.5))?.Name == "A", "任意フレーム1の表示");
 Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(1.5))?.Name == "B", "任意フレーム2の表示");
 Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(3.5))?.Name == "C", "任意フレーム3の表示");
+
+var rowScene = new BoardScene { Name = "行別", Frames =
+[
+    new BoardFrame { Name = "全行", DurationSeconds = 4, Tiles =
+        [new BoardTile { Row = 0 }, new BoardTile { Row = 1 }, new BoardTile { Row = 2 }] },
+    new BoardFrame { Name = "1行専用", TargetRow = 0, DurationSeconds = 2, Tiles = [new BoardTile { Row = 0 }] },
+    new BoardFrame { Name = "2行専用", TargetRow = 1, DurationSeconds = 2, Tiles = [new BoardTile { Row = 1 }] }
+] };
+var rowProject = new BoardProject { Rows = 3, Columns = 1, RowHeights = [40, 40, 40], ColumnWidths = [200] };
+var rowTiles = FrameSequenceEngine.GetActiveTiles(rowScene, rowProject, TimeSpan.FromSeconds(0.5));
+Assert(rowTiles.Count == 3 && rowTiles.Count(item => item.Tile.Row == 0) == 1 &&
+       rowTiles.Count(item => item.Tile.Row == 1) == 1 && rowTiles.Count(item => item.Tile.Row == 2) == 1,
+    "全行フレームを行専用フレームで合成");
+
+var scrollingFrame = new BoardFrame { DurationSeconds = 1, WaitForMarqueeCompletion = true, Tiles =
+[
+    new BoardTile { Column = 0, AnimationType = TileAnimationType.Marquee, ScrollSpeed = 20,
+        TextRuns = [new BoardTextRun { Text = new string('案', 30), ContentSource = TileContentSource.StaticText, FontSize = 24 }] }
+] };
+Assert(FrameSequenceEngine.GetDuration(scrollingFrame, rowProject, TimeSpan.Zero) > scrollingFrame.DurationSeconds,
+    "スクロール完了待ちで実効表示時間を延長");
+
+var phase = new DeparturePhaseRule { Id = "approach", RelativeStartSeconds = -60, RelativeEndSeconds = 0 };
+var framePhaseProject = new BoardProject { DeparturePhaseRules = [phase],
+    Departures = [new Departure { DepartureTime = new TimeSpan(10, 0, 0) }] };
+var phaseOnly = new BoardFrame { Name = "接近", RequiredPhaseRuleId = phase.Id };
+var normal = new BoardFrame { Name = "通常" };
+var phaseFrames = new BoardScene { Frames = [normal, phaseOnly] };
+Assert(FrameSequenceEngine.GetActiveFrameSelections(phaseFrames, framePhaseProject, new TimeSpan(9, 59, 30))
+    .Any(item => item.Frame == phaseOnly), "運行フェーズ限定フレーム");
+
+var syncTarget = new BoardFrame { Name = "同期先", TargetRow = 0, DurationSeconds = 1 };
+var syncOther = new BoardFrame { Name = "同期先の次", TargetRow = 0, DurationSeconds = 1 };
+var syncSource = new BoardFrame { Name = "同期元", DurationSeconds = 1, SyncTargetRow = 0, SyncTargetFrameId = syncTarget.Id };
+var syncScene = new BoardScene { Frames = [syncSource, new BoardFrame { Name = "全行2", DurationSeconds = 1 }, syncTarget, syncOther] };
+Assert(FrameSequenceEngine.GetActiveFrameSelections(syncScene, rowProject, TimeSpan.FromSeconds(1.2))
+    .Any(item => item.TargetRow == 0 && item.Frame == syncTarget), "フレーム終了後の別行同期");
 Assert(frameScene.Frames[0].Tiles[0].ColumnSpan != frameScene.Frames[1].Tiles[0].ColumnSpan, "フレームごとのセル結合状態");
 Assert(frameScene.Frames[0].Tiles[0].TextRuns[0].Text != frameScene.Frames[1].Tiles[0].TextRuns[0].Text,
     "フレームごとの列車種別表示カスタマイズ");

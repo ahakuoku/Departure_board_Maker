@@ -4,7 +4,7 @@
              Background="Black">
   <Border Background="Black" ClipToBounds="False">
     <Viewbox Stretch="Uniform" StretchDirection="Both">
-      <Grid x:Name="PreviewGrid" Background="Black"/>
+      <Grid x:Name="PreviewGrid" Background="Black" UseLayoutRounding="True" SnapsToDevicePixels="True"/>
     </Viewbox>
   </Border>
 </UserControl>

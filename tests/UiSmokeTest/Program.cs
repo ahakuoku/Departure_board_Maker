@@ -1,4 +1,8 @@
+using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DepartureBoardSimulator;
 using DepartureBoardSimulator.Models;
@@ -39,6 +43,7 @@ internal static class Program
         };
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        ValidateInlineMarkup();
         var timeline = new TimelineWindow(project, () => { }, () => { }) { Opacity = 0, ShowInTaskbar = false };
         var display = new DisplayWindow { Opacity = 0, ShowInTaskbar = false };
         var main = new MainWindow { Opacity = 0, ShowInTaskbar = false };
@@ -46,6 +51,16 @@ internal static class Program
         display.UpdateDisplay(project, scene, DateTime.Today.AddHours(10));
         display.Show();
         main.Show();
+
+        var installedFonts = Fonts.SystemFontFamilies.Select(font => font.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var testFonts = new[] { "Yu Gothic UI", "JF Dot jiskan24", "JF Dot jiskan16" };
+        foreach (var font in testFonts.Where(installedFonts.Contains))
+        {
+            var outputPath = Path.Combine(Path.GetTempPath(),
+                $"departure-board-led-font-{font.Replace(' ', '-')}.png");
+            RenderLedFontSample(project, font, outputPath);
+            Console.WriteLine($"OK: LEDフォント描画 {font} -> {outputPath}");
+        }
 
         app.Dispatcher.BeginInvoke(() =>
         {
@@ -59,5 +74,73 @@ internal static class Program
         if (MonitorService.GetMonitors().Count == 0)
             throw new InvalidOperationException("表示先モニターが検出されませんでした。");
         Console.WriteLine("OK: 編集画面、タイムライン画面、LED表示専用画面、モニター検出");
+    }
+
+    private static void ValidateInlineMarkup()
+    {
+        var project = new BoardProject
+        {
+            NoticeText = "[font=JF Dot jiskan24][size=24][color=#FFFF4000][spacing=2]案内[/spacing][/color][/size][/font]"
+        };
+        var tile = new BoardTile
+        {
+            TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Notice }]
+        };
+        var block = new TextBlock();
+        TextInlineService.Populate(block, tile, project, TimeSpan.Zero,
+            new EffectiveTileStyle("#FFFFA000", "#FF000000", 28, false, null, 1));
+        var characters = block.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()
+            .Select(inline => inline.Child).OfType<TextBlock>().ToList();
+        if (characters.Count != 2 || characters.Any(character => character.FontFamily.Source != "JF Dot jiskan24") ||
+            characters.Any(character => Math.Abs(character.FontSize - 24) > 0.001) ||
+            characters.Any(character => Math.Abs(character.Margin.Right - 2) > 0.001) ||
+            characters.Any(character => character.Foreground is not SolidColorBrush brush || brush.Color != Color.FromRgb(255, 64, 0)))
+            throw new InvalidOperationException("選択範囲のフォント・大きさ・色・字間構文を描画できませんでした。");
+        Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・字間）");
+    }
+
+    private static void RenderLedFontSample(BoardProject project, string fontFamily, string outputPath)
+    {
+        var renderProject = new BoardProject
+        {
+            LedModeEnabled = true,
+            LedScale = 8,
+            LedDotDiameter = project.LedDotDiameter
+        };
+        var tile = new BoardTile { UseLedEffect = true };
+        var source = new Grid
+        {
+            Width = 160,
+            Height = 48,
+            Background = Brushes.Black,
+            LayoutTransform = new ScaleTransform(renderProject.LedScale, renderProject.LedScale)
+        };
+        var text = new TextBlock
+        {
+            Text = "通過 18:27",
+            Foreground = Brushes.Orange,
+            FontFamily = new FontFamily(fontFamily),
+            FontSize = 24,
+            FontWeight = FontWeights.Normal,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap
+        };
+        LedMaskService.ApplySourcePixelRasterization(renderProject, tile, text);
+        source.Children.Add(text);
+        source.Children.Add(LedMaskService.CreateCellOverlay(renderProject, tile)!);
+
+        var host = new Border { Width = 1280, Height = 384, Background = Brushes.Black, Child = source };
+        host.Measure(new Size(host.Width, host.Height));
+        host.Arrange(new Rect(0, 0, host.Width, host.Height));
+        host.UpdateLayout();
+
+        var bitmap = new RenderTargetBitmap((int)host.Width, (int)host.Height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(host);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(outputPath);
+        encoder.Save(stream);
     }
 }
