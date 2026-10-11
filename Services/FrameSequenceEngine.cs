@@ -14,6 +14,7 @@ public static class FrameSequenceEngine
 {
     private static readonly ConditionalWeakTable<BoardTile, MarqueeMeasureCache> MarqueeMeasureCaches = new();
     private static readonly ConditionalWeakTable<BoardFrame, PeriodicRuntimeState> PeriodicRuntimeStates = new();
+    private static readonly ConditionalWeakTable<BoardScene, PeriodicSceneRuntimeState> PeriodicSceneRuntimeStates = new();
     private static readonly ConditionalWeakTable<BoardFrame, PhaseRuntimeState> PhaseRuntimeStates = new();
     public static BoardFrame? GetActiveFrame(BoardScene? scene, TimeSpan currentTime)
         => GetActiveFrame(scene, null, currentTime);
@@ -73,6 +74,7 @@ public static class FrameSequenceEngine
         if (phaseFrames.Count > 0)
         {
             // 運行フェーズ専用フレームは通常ループと定期割込みの双方より優先する。
+            CancelPeriodicSelection(scene, now);
             foreach (var group in phaseFrames.GroupBy(frame => frame.TargetRow))
             {
                 if (group.Key < 0) selections.Clear();
@@ -82,33 +84,45 @@ public static class FrameSequenceEngine
         }
         else if (project is null || DeparturePhaseEngine.GetSceneOverride(project, currentTime) is null)
         {
-            var periodicSelections = new List<PeriodicSelection>();
-            foreach (var group in scene.PeriodicFrames
-                         .Select((frame, index) => new IndexedPeriodicFrame(frame, index))
-                         .GroupBy(item => item.Frame.TargetRow))
+            var periodic = GetLockedPeriodicSelection(scene, project, currentTime, now);
+            if (periodic is null)
             {
-                var forced = SelectPeriodicFrame(group.ToList(), project, currentTime, now);
-                if (forced is null) continue;
-                periodicSelections.Add(new PeriodicSelection(forced.Frame, group.Key, forced.Index));
+                var candidates = new List<PeriodicSelection>();
+                foreach (var group in scene.PeriodicFrames
+                             .Select((frame, index) => new IndexedPeriodicFrame(frame, index))
+                             .GroupBy(item => item.Frame.TargetRow))
+                {
+                    var forced = SelectPeriodicFrame(group.ToList(), project, currentTime, now);
+                    if (forced is null) continue;
+                    candidates.Add(new PeriodicSelection(forced.Frame, group.Key, forced.Index));
+                }
+
+                // 同時に開始可能な場合だけ優先度で1件を決める。開始後は別の割込みへ乗り換えない。
+                periodic = candidates
+                    .OrderByDescending(item => item.Frame.PeriodicPriority)
+                    .ThenBy(item => item.Index)
+                    .FirstOrDefault();
+                if (periodic is not null)
+                {
+                    foreach (var other in scene.PeriodicFrames.Where(frame =>
+                                 !ReferenceEquals(frame, periodic.Frame)))
+                        SuppressPeriodicFrame(other, now);
+                    RegisterPeriodicSelection(scene, periodic, project, currentTime, now);
+                }
             }
 
-            // 低優先度から適用し、高優先度の割込みで後から上書きする。
-            // 全行と行指定の優先度が同じ場合は、一覧で後ろの設定を優先する。
-            foreach (var periodic in periodicSelections
-                         .OrderBy(item => item.Frame.PeriodicPriority)
-                         .ThenBy(item => item.Index))
+            if (periodic is not null)
             {
                 if (periodic.TargetRow < 0) selections.Clear();
                 selections[periodic.TargetRow] = periodic.Frame;
             }
 
-            var visiblePeriodicFrames = selections.Values.Intersect(
-                periodicSelections.Select(item => item.Frame)).ToHashSet();
-            foreach (var hidden in periodicSelections.Where(item => !visiblePeriodicFrames.Contains(item.Frame)))
-                SuppressPeriodicFrame(hidden.Frame, now);
-
             // 対象外の行は通常のフレーム周期で進める。この切替で再描画されても、
             // 割込み側のアニメーションは GetFrameAnimationElapsedSeconds で開始からの経過位置へ復帰する。
+        }
+        else
+        {
+            CancelPeriodicSelection(scene, now);
         }
 
         UpdatePhaseAnimationStates(scene, project,
@@ -152,10 +166,6 @@ public static class FrameSequenceEngine
         for (var candidateIndex = 0; candidateIndex < orderedCandidates.Count; candidateIndex++)
         {
             var candidate = orderedCandidates[candidateIndex];
-            // 先ほどまで選ばれていた高優先度フレームが、備考の空欄化などで候補外になった場合、
-            // 同じ周期内で抑止済みだった次優先度を直ちにフォールバック候補へ戻す。
-            // 実際に一度表示を終えたフレームは SuppressedCycle を持たないため再表示しない。
-            if (candidateIndex == 0) ReleasePeriodicSuppression(candidate.Frame, now);
             if (!IsPeriodicActive(candidate.Frame, project, currentTime, now)) continue;
             selected = candidate;
             break;
@@ -165,6 +175,73 @@ public static class FrameSequenceEngine
         foreach (var candidate in scheduled.Where(item => !ReferenceEquals(item.Frame, selected.Frame)))
             SuppressPeriodicFrame(candidate.Frame, now);
         return selected;
+    }
+
+    private static PeriodicSelection? GetLockedPeriodicSelection(BoardScene scene, BoardProject? project,
+        TimeSpan currentTime, double now)
+    {
+        var sceneState = PeriodicSceneRuntimeStates.GetOrCreateValue(scene);
+        lock (sceneState)
+        {
+            var active = sceneState.ActiveFrame;
+            if (active is null) return null;
+
+            var elapsed = PositiveModulo(now - sceneState.StartSeconds, TimeSpan.FromDays(1).TotalSeconds);
+            var duration = GetDuration(active, project, currentTime);
+            var remainsActive = scene.PeriodicFrames.Contains(active) &&
+                                IsPeriodicFrameAvailable(active, project, currentTime) &&
+                                IsPeriodicCurrentlyActive(active, project, currentTime, now);
+            if (remainsActive)
+            {
+                // 表示中に到来した別の割込みは、優先度に関係なくその周期を処理済みにする。
+                foreach (var other in scene.PeriodicFrames.Where(frame => !ReferenceEquals(frame, active)))
+                    SuppressPeriodicFrame(other, now);
+                var index = scene.PeriodicFrames.IndexOf(active);
+                return new PeriodicSelection(active, active.TargetRow, index);
+            }
+
+            // 呼出し間隔が空いて終了をまたいだ場合も、表示中に開始時刻を迎えた割込みを繰り越さない。
+            var activeSpan = Math.Min(elapsed, duration);
+            foreach (var other in scene.PeriodicFrames.Where(frame => !ReferenceEquals(frame, active)))
+                if (WasCurrentTriggerDuringSelection(other, now, elapsed, activeSpan))
+                    SuppressPeriodicFrame(other, now);
+
+            sceneState.ActiveFrame = null;
+            sceneState.StartSeconds = 0;
+            return null;
+        }
+    }
+
+    private static bool WasCurrentTriggerDuringSelection(BoardFrame frame, double now,
+        double elapsedSinceSelection, double activeSpan)
+    {
+        var interval = Math.Max(0.2, frame.PeriodicIntervalSeconds);
+        var triggerAge = PositiveModulo(now, interval);
+        var triggerOffset = elapsedSinceSelection - triggerAge;
+        return triggerOffset >= 0 && triggerOffset < activeSpan;
+    }
+
+    private static void RegisterPeriodicSelection(BoardScene scene, PeriodicSelection selection,
+        BoardProject? project, TimeSpan currentTime, double now)
+    {
+        var sceneState = PeriodicSceneRuntimeStates.GetOrCreateValue(scene);
+        lock (sceneState)
+        {
+            sceneState.ActiveFrame = selection.Frame;
+            sceneState.StartSeconds = now;
+        }
+    }
+
+    private static void CancelPeriodicSelection(BoardScene scene, double now)
+    {
+        foreach (var frame in scene.PeriodicFrames)
+            SuppressPeriodicFrame(frame, now);
+        var sceneState = PeriodicSceneRuntimeStates.GetOrCreateValue(scene);
+        lock (sceneState)
+        {
+            sceneState.ActiveFrame = null;
+            sceneState.StartSeconds = 0;
+        }
     }
 
     private static bool IsPeriodicFrameAvailable(BoardFrame frame, BoardProject? project,
@@ -230,19 +307,6 @@ public static class FrameSequenceEngine
             state.IsActive = false;
             state.LastHandledCycle = cycle;
             state.SuppressedCycle = cycle;
-        }
-    }
-
-    private static void ReleasePeriodicSuppression(BoardFrame frame, double now)
-    {
-        var interval = Math.Max(0.2, frame.PeriodicIntervalSeconds);
-        var cycle = (long)Math.Floor(now / interval);
-        var state = PeriodicRuntimeStates.GetOrCreateValue(frame);
-        lock (state)
-        {
-            if (state.IsActive || state.SuppressedCycle != cycle) return;
-            state.LastHandledCycle = cycle - 1;
-            state.SuppressedCycle = long.MinValue;
         }
     }
 
@@ -476,6 +540,12 @@ public static class FrameSequenceEngine
         public double StartSeconds { get; set; }
         public long LastHandledCycle { get; set; } = long.MinValue;
         public long SuppressedCycle { get; set; } = long.MinValue;
+    }
+
+    private sealed class PeriodicSceneRuntimeState
+    {
+        public BoardFrame? ActiveFrame { get; set; }
+        public double StartSeconds { get; set; }
     }
 
     private sealed class PhaseRuntimeState

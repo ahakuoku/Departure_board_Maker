@@ -42,7 +42,10 @@ public static class TileContentResolver
             _ => null
         };
         if (projectValue is not null)
-            return prefix + Customize(projectValue, projectValue, contentSource, text, useCustomText, valueTemplates) + suffix;
+        {
+            var projectBody = Customize(projectValue, projectValue, contentSource, text, useCustomText, valueTemplates);
+            return projectBody.Length == 0 ? "" : prefix + projectBody + suffix;
+        }
 
         var departure = (project is null ? GetUpcoming(departures, currentTime) : GetUpcoming(project, currentTime))
             .ElementAtOrDefault(Math.Max(0, departureOffset));
@@ -82,7 +85,8 @@ public static class TileContentResolver
         if (value.Length == 0 && !useCustomText) return "";
         var templateKey = GetDepartureTemplateKey(contentSource, departure, project, currentTime, value);
         var effectiveSuffix = contentSource == TileContentSource.Platform && project?.ShowPlatformSuffix == false ? "" : suffix;
-        return prefix + Customize(value, templateKey, contentSource, text, useCustomText, valueTemplates) + effectiveSuffix;
+        var departureBody = Customize(value, templateKey, contentSource, text, useCustomText, valueTemplates);
+        return departureBody.Length == 0 ? "" : prefix + departureBody + effectiveSuffix;
     }
 
     private static string Customize(string value, string templateKey, TileContentSource source, string? text,

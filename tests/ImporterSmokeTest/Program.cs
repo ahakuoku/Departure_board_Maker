@@ -98,6 +98,19 @@ Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSo
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.CurrentTime }, informationProject, new TimeSpan(9, 8, 7)) == "09:08:07", "現在時刻セルの解決");
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "約7分遅れ", "遅延セルの解決");
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.Notice }, informationProject, new TimeSpan(9, 0, 0)).StartsWith("本日も"), "案内セルの解決");
+var emptyDecoratedRun = new BoardTextRun
+{
+    ContentSource = TileContentSource.Remarks, Prefix = "【", Suffix = "】"
+};
+Assert(TileContentResolver.Resolve(emptyDecoratedRun, informationProject, new TimeSpan(9, 0, 0)) == "",
+    "本文が空なら前置文字・後置文字も表示しない");
+Assert(TileContentResolver.Resolve(new BoardTextRun { Text = "", Prefix = "前", Suffix = "後" },
+           informationProject, new TimeSpan(9, 0, 0)) == "",
+    "固定文字の本文が空の場合も前置文字・後置文字を表示しない");
+emptyDecoratedRun.UseCustomText = true;
+emptyDecoratedRun.Text = "運休";
+Assert(TileContentResolver.Resolve(emptyDecoratedRun, informationProject, new TimeSpan(9, 0, 0)) == "【運休】",
+    "カスタム本文がある場合は前置文字・後置文字を表示");
 informationProject.Departures[0].DelaySeconds = 95;
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "1分",
     "遅延時分は既定で分まで表示");
@@ -756,8 +769,28 @@ Assert(FrameSequenceEngine.GetActiveFrame(remarksFallbackScene, remarksFallbackP
     "備考が入力された次周期で高優先度割込みを表示");
 emptyRemarksDeparture.Remarks = "";
 Assert(FrameSequenceEngine.GetActiveFrame(remarksFallbackScene, remarksFallbackProject,
-           TimeSpan.FromSeconds(61.2)) == fallbackPeriodic,
-    "表示中の高優先度備考が空欄になった場合も同じ周期内で次優先度へフォールバック");
+           TimeSpan.FromSeconds(61.2))?.Name == "通常",
+    "表示開始後は内容が空になっても同じ周期の別割込みへ切り替えない");
+var blockingPeriodic = new BoardFrame
+{
+    Name = "先行割込み", DurationSeconds = 3, PeriodicIntervalSeconds = 60, PeriodicPriority = 1,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "先行" }] }]
+};
+var arrivingPeriodic = new BoardFrame
+{
+    Name = "後発高優先度割込み", DurationSeconds = 0.5, PeriodicIntervalSeconds = 3, PeriodicPriority = 100,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "後発" }] }]
+};
+var nonPreemptivePeriodicScene = new BoardScene
+{
+    Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
+    PeriodicFrames = [blockingPeriodic, arrivingPeriodic]
+};
+Assert(FrameSequenceEngine.GetActiveFrame(nonPreemptivePeriodicScene, TimeSpan.FromSeconds(1)) == blockingPeriodic &&
+       FrameSequenceEngine.GetActiveFrame(nonPreemptivePeriodicScene, TimeSpan.FromSeconds(3.2)) == blockingPeriodic &&
+       FrameSequenceEngine.GetActiveFrame(nonPreemptivePeriodicScene, TimeSpan.FromSeconds(4.2))?.Name == "通常" &&
+       FrameSequenceEngine.GetActiveFrame(nonPreemptivePeriodicScene, TimeSpan.FromSeconds(6.2)) == arrivingPeriodic,
+    "表示中に到来した別割込みは高優先度でも割り込ませず終了後にも繰り越さない");
 var emptyOnlyRemarksFrame = new BoardFrame
 {
     Name = "空備考のみ", DurationSeconds = 2, PeriodicIntervalSeconds = 60,
