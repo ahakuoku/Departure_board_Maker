@@ -36,8 +36,6 @@ public static class ProjectStore
             rule.Platform1 ??= "";
             rule.Platform2 ??= "";
         }
-        foreach (var rule in project.TrainTypeDisplayRules)
-            rule.TextColor ??= "";
         foreach (var departure in project.Departures) departure.SourceKey ??= "";
         project.PassingDestinationText ??= "通過";
         project.MinimumConsecutivePassingCount = Math.Clamp(project.MinimumConsecutivePassingCount, 2, 99);
@@ -115,11 +113,8 @@ public static class ProjectStore
         source.ValueTemplates ??= [];
         var effectiveTime = currentTime ?? TimeSpan.Zero;
         var isDepartureSource = UsesDeparture(source.ContentSource);
-        var upcoming = isDepartureSource
-            ? TileContentResolver.GetUpcoming(project, effectiveTime).ToList()
-            : [];
-        var sourceDeparture = upcoming.ElementAtOrDefault(Math.Max(0, source.DepartureOffset));
         var sourceKey = TileContentResolver.GetTemplateKey(source, project, effectiveTime);
+        if (isDepartureSource && string.IsNullOrEmpty(sourceKey)) return 0;
         var sourceHasMappedTemplate = source.ValueTemplates.TryGetValue(sourceKey, out var mappedTemplate);
         var sourceUsesTemplate = source.ValueTemplates.Count > 0 ? sourceHasMappedTemplate : source.UseCustomText;
         var sourceTemplate = sourceHasMappedTemplate ? mappedTemplate ?? "" : source.Text ?? "";
@@ -127,14 +122,14 @@ public static class ProjectStore
         {
             Normalize(tile);
             foreach (var target in tile.TextRuns.Where(target =>
-                         !ReferenceEquals(target, source) && target.ContentSource == source.ContentSource &&
-                         MatchesTemplateDestination(project, source, target, upcoming, sourceDeparture)))
+                         !ReferenceEquals(target, source) && target.ContentSource == source.ContentSource))
             {
-                var targetKey = TileContentResolver.GetTemplateKey(target, project, effectiveTime);
-                if (isDepartureSource && !string.IsNullOrEmpty(targetKey))
+                if (isDepartureSource && !string.IsNullOrEmpty(sourceKey))
                 {
-                    if (sourceUsesTemplate) target.ValueTemplates[targetKey] = sourceTemplate;
-                    else target.ValueTemplates.Remove(targetKey);
+                    // 現在そのセルに出ている列車ではなく、テンプレート元の値をキーに全セルへ登録する。
+                    // 別の行先・種別を表示中のセルにも安全に保持でき、将来その値へ切り替わった時だけ適用される。
+                    if (sourceUsesTemplate) target.ValueTemplates[sourceKey] = sourceTemplate;
+                    else target.ValueTemplates.Remove(sourceKey);
                     target.UseCustomText = target.ValueTemplates.Count > 0;
                 }
                 else
@@ -148,17 +143,6 @@ public static class ProjectStore
             SyncLegacyText(tile);
         }
         return changed;
-    }
-
-    private static bool MatchesTemplateDestination(BoardProject project, BoardTextRun source, BoardTextRun target,
-        IReadOnlyList<Departure> upcoming, Departure? sourceDeparture)
-    {
-        if (!UsesDeparture(source.ContentSource)) return true;
-        if (sourceDeparture is null) return target.DepartureOffset == source.DepartureOffset;
-        var targetDeparture = upcoming.ElementAtOrDefault(Math.Max(0, target.DepartureOffset));
-        return targetDeparture is not null && string.Equals(
-            TileContentResolver.GetDisplayedDestination(project, targetDeparture),
-            TileContentResolver.GetDisplayedDestination(project, sourceDeparture), StringComparison.Ordinal);
     }
 
     private static bool UsesDeparture(TileContentSource source) => source is

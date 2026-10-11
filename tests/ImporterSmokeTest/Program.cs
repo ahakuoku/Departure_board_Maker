@@ -259,12 +259,16 @@ var templateProject = new BoardProject
     ] }] }]
 };
 var appliedTemplateCount = ProjectStore.ApplyTextTemplateToAllMatchingCells(templateProject, templateSource);
-Assert(appliedTemplateCount == 2 && templateTarget.ValueTemplates["東京"] == templateSource.Text && templateTarget.UseCustomText &&
+Assert(appliedTemplateCount == 3 && templateTarget.ValueTemplates["東京"] == templateSource.Text && templateTarget.UseCustomText &&
        sameDestinationOtherTrain.ValueTemplates["東京"] == templateSource.Text &&
+       differentDestination.ValueTemplates["東京"] == templateSource.Text &&
        !differentDestination.ValueTemplates.ContainsKey("大阪") && differentSource.Text == "{value}" &&
        TileContentResolver.Resolve(templateTarget, templateProject, TimeSpan.Zero).Contains("東京") &&
        TileContentResolver.Resolve(differentDestination, templateProject, TimeSpan.Zero) == "大阪",
-    "表示テンプレートの全セル一括適用（列車順に関係なく同じ表示項目・同じ行先のみ）");
+    "行先テンプレートを全行先セルへ登録し、現在の別行先には適用しない");
+templateProject.Departures[2].Destination = "東京";
+Assert(TileContentResolver.Resolve(differentDestination, templateProject, TimeSpan.Zero).Contains("東京"),
+    "列車順が変わって同じ行先になった時にも一括適用済みテンプレートを使用");
 var typeByValueRun = new BoardTextRun
 {
     ContentSource = TileContentSource.TrainType, UseCustomText = true,
@@ -276,16 +280,22 @@ var typeByValueProject = new BoardProject
     [
         new Departure { DepartureTime = TimeSpan.FromHours(1), Type = "特急", Destination = "東京" },
         new Departure { DepartureTime = TimeSpan.FromHours(2), Type = "普通", Destination = "東京" }
-    ]
+    ],
+    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles =
+    [
+        new BoardTile { TextRuns = [typeByValueRun] },
+        new BoardTile { TextRuns = [new BoardTextRun { ContentSource = TileContentSource.TrainType, DepartureOffset = 1 }] }
+    ] }] }]
 };
-var otherTypeRun = new BoardTextRun
-{
-    ContentSource = TileContentSource.TrainType, DepartureOffset = 1, UseCustomText = true,
-    ValueTemplates = typeByValueRun.ValueTemplates
-};
+var otherTypeRun = typeByValueProject.Scenes[0].Frames[0].Tiles[1].TextRuns[0];
 Assert(TileContentResolver.Resolve(typeByValueRun, typeByValueProject, TimeSpan.Zero).Contains("特急") &&
+       ProjectStore.ApplyTextTemplateToAllMatchingCells(typeByValueProject, typeByValueRun) == 1 &&
+       otherTypeRun.ValueTemplates["特急"].Contains("#FFFF0000") &&
        TileContentResolver.Resolve(otherTypeRun, typeByValueProject, TimeSpan.Zero) == "普通",
-    "列車種別の値ごとに独立した表示テンプレート");
+    "列車種別の値ごとの色を表示テンプレートとして全種別セルへ登録");
+typeByValueProject.Departures[1].Type = "特急";
+Assert(TileContentResolver.Resolve(otherTypeRun, typeByValueProject, TimeSpan.Zero).Contains("#FFFF0000"),
+    "別セルが対象種別を表示した時に種別色テンプレートを使用");
 var valueTemplateRestored = ProjectStore.Deserialize(ProjectStore.Serialize(new BoardProject
 {
     Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles = [new BoardTile { TextRuns = [typeByValueRun] }] }] }]
@@ -328,26 +338,6 @@ var typeInDestinationProject = new BoardProject
 Assert(TileContentResolver.GetTemplateKey(typeInDestinationRun, typeInDestinationProject, TimeSpan.Zero) == "回送" &&
        TileContentResolver.Resolve(typeInDestinationRun, typeInDestinationProject, TimeSpan.Zero).Contains("回送"),
     "種別を行先欄へ表示する場合の値別テンプレート");
-var typeColorProject = new BoardProject
-{
-    Departures =
-    [
-        new Departure { DepartureTime = TimeSpan.FromHours(1), Type = "特急" },
-        new Departure { DepartureTime = TimeSpan.FromHours(2), Type = "普通" }
-    ],
-    TrainTypeDisplayRules =
-    [
-        new TrainTypeDisplayRule { TrainType = "特急", TextColor = "#FFFF0000" },
-        new TrainTypeDisplayRule { TrainType = "普通", TextColor = "#FF00FF00" }
-    ]
-};
-Assert(TileStyleResolver.ResolveRunTextColor(
-           new BoardTextRun { ContentSource = TileContentSource.TrainType }, typeColorProject, TimeSpan.Zero, "#FFFFFFFF") == "#FFFF0000" &&
-       TileStyleResolver.ResolveRunTextColor(
-           new BoardTextRun { ContentSource = TileContentSource.TrainType, DepartureOffset = 1 }, typeColorProject, TimeSpan.Zero, "#FFFFFFFF") == "#FF00FF00" &&
-       TileStyleResolver.ResolveRunTextColor(
-           new BoardTextRun { ContentSource = TileContentSource.Destination }, typeColorProject, TimeSpan.Zero, "#FFFFFFFF") == "#FFFFFFFF",
-    "列車種別ごとの種別欄文字色");
 
 var contentImageTile = new BoardTile
 {

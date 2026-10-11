@@ -162,6 +162,14 @@
 
               <TextBlock Text="固定文字／表示テンプレート" Foreground="White"/>
               <TextBlock x:Name="TemplateValueText" Foreground="#80D8FF" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"/>
+              <Grid Margin="0,4,0,1">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="テンプレート全体の文字色（現在のOuDia値ごと）" Foreground="White"/>
+                  <TextBox x:Name="TemplateTextColorBox" Text="#FFFFA000" Margin="0,3,0,0"/>
+                </StackPanel>
+                <Button Grid.Column="2" Click="ApplyTemplateTextColor_Click" Padding="7,3" VerticalAlignment="Bottom">全体へ設定</Button>
+              </Grid>
               <WrapPanel Margin="0,2,0,1">
                 <TextBlock Text="選択文字の書式:" Foreground="#BBBBBB" VerticalAlignment="Center" Margin="0,0,5,3"/>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertFontMarkup_Click">フォント</Button>
@@ -409,8 +417,6 @@
           <CheckBox x:Name="TypeDisplayInDestinationCheck" Content="行先欄に列車種別を表示" Foreground="White"/>
           <CheckBox x:Name="TypeDisplayHideTypeCheck" Content="種別欄を非表示" Foreground="White"/>
           <CheckBox x:Name="TypeDisplayHideTimeCheck" Content="時刻を非表示" Foreground="White"/>
-          <TextBlock Text="種別欄の文字色（空欄=セル設定）" Foreground="White" Margin="0,5,0,0"/>
-          <TextBox x:Name="TypeDisplayTextColorBox" Margin="0,3,0,4" ToolTip="例: #FFFF4040"/>
           <Button Click="ApplyTypeDisplayRule_Click" Padding="8,4" Margin="0,5,0,0">種別設定を適用</Button>
 
           <TextBlock Text="運行フェーズ" Foreground="White" FontWeight="Bold" Margin="0,18,0,4"/>

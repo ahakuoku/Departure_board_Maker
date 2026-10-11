@@ -30,14 +30,12 @@ public static class TextInlineService
                 values.Add("\n");
             }
             values.Add(value);
-            var fallbackColor = runIndex == 0 ? style.TextColor : run.TextColor;
-            var runColor = TileStyleResolver.ResolveRunTextColor(run, project, currentTime, fallbackColor);
             var baseStyle = new InlineStyle(
                 new FontFamily(run.FontFamily),
                 runIndex == 0
                     ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize))
                     : run.FontSize,
-                ToBrush(runColor, Brushes.Orange),
+                ToBrush(runIndex == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
                 run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal,
                 run.CharacterSpacing);
             AddMarkupText(block, value, baseStyle, run.CharacterSpacingOverrides);

@@ -91,8 +91,6 @@ public sealed class TrainTypeDisplayRule
     public bool ShowTypeInDestination { get; set; }
     public bool HideType { get; set; }
     public bool HideTime { get; set; }
-    /// <summary>種別欄だけに適用する文字色。空欄の場合はセル／列車スタイルを使用する。</summary>
-    public string TextColor { get; set; } = "";
 }
 
 public sealed class BoardScene

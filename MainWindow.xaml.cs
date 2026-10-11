@@ -788,6 +788,7 @@ public partial class MainWindow : Window
             : hasTemplateMap && run?.ContentSource != TileContentSource.StaticText ? "{value}"
             : run?.Text ?? "";
         UseCustomTextCheck.IsChecked = hasTemplateMap ? hasValueTemplate : run?.UseCustomText ?? false;
+        TemplateTextColorBox.Text = GetTemplateColor(StaticTextBox.Text, run?.TextColor ?? "#FFFFA000");
         TemplateValueText.Text = run is null || run.ContentSource == TileContentSource.StaticText
             ? "固定文字"
             : string.IsNullOrEmpty(templateKey)
@@ -817,7 +818,25 @@ public partial class MainWindow : Window
             ? Math.Clamp(size, 1, 1000).ToString("0.##", CultureInfo.InvariantCulture) : "28");
 
     private void InsertColorMarkup_Click(object sender, RoutedEventArgs e) =>
-        InsertMarkup("color", NormalizeColor(TextColorBox.Text, "#FFFFA000"));
+        InsertMarkup("color", NormalizeColor(
+            ReferenceEquals(_markupTargetTextBox, StaticTextBox) ? TemplateTextColorBox.Text : TextColorBox.Text,
+            "#FFFFA000"));
+
+    private void ApplyTemplateTextColor_Click(object sender, RoutedEventArgs e)
+    {
+        var color = NormalizeColor(TemplateTextColorBox.Text, "#FFFFA000");
+        var text = string.IsNullOrEmpty(StaticTextBox.Text) ? "{value}" : StaticTextBox.Text;
+        const string closing = "[/color]";
+        if (text.StartsWith("[color=", StringComparison.OrdinalIgnoreCase) &&
+            text.EndsWith(closing, StringComparison.OrdinalIgnoreCase))
+        {
+            var openingEnd = text.IndexOf(']');
+            if (openingEnd >= 0) text = text[(openingEnd + 1)..^closing.Length];
+        }
+        StaticTextBox.Text = $"[color={color}]{text}[/color]";
+        UseCustomTextCheck.IsChecked = true;
+        _markupTargetTextBox = StaticTextBox;
+    }
 
     private void InsertSpacingMarkup_Click(object sender, RoutedEventArgs e) =>
         InsertMarkup("spacing", double.TryParse(CharacterSpacingBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing)
@@ -1405,7 +1424,6 @@ public partial class MainWindow : Window
         TypeDisplayInDestinationCheck.IsChecked = rule?.ShowTypeInDestination ?? false;
         TypeDisplayHideTypeCheck.IsChecked = rule?.HideType ?? false;
         TypeDisplayHideTimeCheck.IsChecked = rule?.HideTime ?? false;
-        TypeDisplayTextColorBox.Text = rule?.TextColor ?? "";
     }
 
     private void AddTypeDisplayRule_Click(object sender, RoutedEventArgs e)
@@ -1436,7 +1454,6 @@ public partial class MainWindow : Window
         rule.ShowTypeInDestination = TypeDisplayInDestinationCheck.IsChecked == true;
         rule.HideType = TypeDisplayHideTypeCheck.IsChecked == true;
         rule.HideTime = TypeDisplayHideTimeCheck.IsChecked == true;
-        rule.TextColor = NormalizeOptionalColor(TypeDisplayTextColorBox.Text);
         TypeDisplayRuleList.Items.Refresh();
         RefreshPhaseOutput();
     }
@@ -2205,6 +2222,16 @@ public partial class MainWindow : Window
     {
         try { return ((SolidColorBrush)new BrushConverter().ConvertFromString(value)!).Color.ToString(); }
         catch { return fallback; }
+    }
+
+    private static string GetTemplateColor(string template, string fallback)
+    {
+        const string marker = "[color=";
+        if (!template.StartsWith(marker, StringComparison.OrdinalIgnoreCase)) return fallback;
+        var end = template.IndexOf(']', marker.Length);
+        return end > marker.Length
+            ? NormalizeColor(template[marker.Length..end], fallback)
+            : fallback;
     }
 
     private static string NormalizeOptionalColor(string value)
