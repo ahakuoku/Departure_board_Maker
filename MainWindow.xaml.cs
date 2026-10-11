@@ -280,7 +280,7 @@ public partial class MainWindow : Window
         foreach (var item in tiles)
         {
             var tile = item.Tile;
-            var visual = CreateTileVisual(tile, backgrounds[tile], item.Frame.WaitForMarqueeCompletion);
+            var visual = CreateTileVisual(tile, backgrounds[tile], item.Frame);
             PlaceTile(visual, tile);
             Panel.SetZIndex(visual, 10000 + tile.Layer);
             BoardGrid.Children.Add(visual);
@@ -307,7 +307,7 @@ public partial class MainWindow : Window
         return border;
     }
 
-    private Border CreateTileVisual(BoardTile tile, Border background, bool waitForMarqueeCompletion)
+    private Border CreateTileVisual(BoardTile tile, Border background, BoardFrame frame)
     {
         var selected = SelectedBounds is { } bounds && Intersects(tile, bounds);
         var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
@@ -328,6 +328,8 @@ public partial class MainWindow : Window
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
+        var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
+            frame, _clock.Current.TimeOfDay);
         border.ClipToBounds = _isEditing;
 
         if (!_isEditing)
@@ -336,18 +338,18 @@ public partial class MainWindow : Window
             {
                 case TileAnimationType.Marquee when primary.Text is not null:
                     StartMarquee(border, primary.Root, primary.Text,
-                        TileAnimationEngine.GetScrollSpeed(tile), !waitForMarqueeCompletion);
+                        TileAnimationEngine.GetScrollSpeed(tile), !frame.WaitForMarqueeCompletion, animationElapsed);
                     break;
                 case TileAnimationType.Blink:
-                    StartBlink(primary.Root, animationInterval);
+                    StartBlink(primary.Root, animationInterval, animationElapsed);
                     break;
                 case TileAnimationType.BlinkDiscrete:
-                    StartDiscreteBlink(primary.Root, animationInterval);
+                    StartDiscreteBlink(primary.Root, animationInterval, animationElapsed);
                     break;
                 case TileAnimationType.Alternate:
                     var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
                     layers.Children.Add(alternate.Root);
-                    StartAlternating(primary.Root, alternate.Root, animationInterval);
+                    StartAlternating(primary.Root, alternate.Root, animationInterval, animationElapsed);
                 break;
             }
         }
@@ -357,7 +359,7 @@ public partial class MainWindow : Window
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)
             _previewTileVisuals[tile] = new PreviewTileVisual(border, background, primary.Root, primary.Text,
-                animationType, animationInterval, waitForMarqueeCompletion, style,
+                frame, animationType, animationInterval, frame.WaitForMarqueeCompletion, style,
                 TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay), foregroundImagePath);
         return border;
     }
@@ -446,7 +448,7 @@ public partial class MainWindow : Window
     }
 
     private static void StartMarquee(Border viewport, Grid root, TextBlock text,
-        double pixelsPerSecond, bool repeat = true)
+        double pixelsPerSecond, bool repeat = true, double elapsedSeconds = 0)
     {
         text.HorizontalAlignment = HorizontalAlignment.Left;
         text.VerticalAlignment = VerticalAlignment.Top;
@@ -491,24 +493,29 @@ public partial class MainWindow : Window
             Canvas.SetLeft(text, 0);
             var animation = TextInlineService.CreatePixelMarqueeAnimation(
                 viewport.ActualWidth - inkBounds.Left, -inkBounds.Right - 4, pixelsPerSecond, repeat);
-            transform.BeginAnimation(TranslateTransform.XProperty, animation);
+            var clock = (AnimationClock)animation.CreateClock(true);
+            transform.ApplyAnimationClock(TranslateTransform.XProperty, clock);
+            SeekAnimationClock(clock, elapsedSeconds,
+                animation.Duration.HasTimeSpan ? animation.Duration.TimeSpan.TotalSeconds : 0, repeat);
         }
 
         if (viewport.IsLoaded) Configure();
         else viewport.Loaded += (_, _) => Configure();
     }
 
-    private static void StartBlink(UIElement content, double intervalSeconds)
+    private static void StartBlink(UIElement content, double intervalSeconds, double elapsedSeconds = 0)
     {
         var animation = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(intervalSeconds / 2))
         {
             AutoReverse = true,
             RepeatBehavior = RepeatBehavior.Forever
         };
-        content.BeginAnimation(OpacityProperty, animation);
+        var clock = (AnimationClock)animation.CreateClock(true);
+        content.ApplyAnimationClock(OpacityProperty, clock);
+        SeekAnimationClock(clock, elapsedSeconds, intervalSeconds, true);
     }
 
-    private static void StartDiscreteBlink(UIElement content, double intervalSeconds)
+    private static void StartDiscreteBlink(UIElement content, double intervalSeconds, double elapsedSeconds = 0)
     {
         var cycle = TimeSpan.FromSeconds(intervalSeconds * 2);
         var switchTime = TimeSpan.FromSeconds(intervalSeconds);
@@ -520,7 +527,9 @@ public partial class MainWindow : Window
         animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
         animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(switchTime)));
         animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(cycle)));
-        content.BeginAnimation(OpacityProperty, animation);
+        var clock = (AnimationClock)animation.CreateClock(true);
+        content.ApplyAnimationClock(OpacityProperty, clock);
+        SeekAnimationClock(clock, elapsedSeconds, cycle.TotalSeconds, true);
     }
 
     private void UpdatePreviewTileTexts()
@@ -563,11 +572,13 @@ public partial class MainWindow : Window
             }
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text,
-                    TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion);
+                    TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion,
+                    FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, now));
         }
     }
 
-    private static void StartAlternating(UIElement primary, UIElement alternate, double intervalSeconds)
+    private static void StartAlternating(UIElement primary, UIElement alternate, double intervalSeconds,
+        double elapsedSeconds = 0)
     {
         var cycle = TimeSpan.FromSeconds(intervalSeconds * 2);
         var switchTime = TimeSpan.FromSeconds(intervalSeconds);
@@ -588,8 +599,22 @@ public partial class MainWindow : Window
         alternateAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
         alternateAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(switchTime)));
         alternateAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(cycle)));
-        primary.BeginAnimation(OpacityProperty, primaryAnimation);
-        alternate.BeginAnimation(OpacityProperty, alternateAnimation);
+        var primaryClock = (AnimationClock)primaryAnimation.CreateClock(true);
+        var alternateClock = (AnimationClock)alternateAnimation.CreateClock(true);
+        primary.ApplyAnimationClock(OpacityProperty, primaryClock);
+        alternate.ApplyAnimationClock(OpacityProperty, alternateClock);
+        SeekAnimationClock(primaryClock, elapsedSeconds, cycle.TotalSeconds, true);
+        SeekAnimationClock(alternateClock, elapsedSeconds, cycle.TotalSeconds, true);
+    }
+
+    private static void SeekAnimationClock(AnimationClock clock, double elapsedSeconds,
+        double durationSeconds, bool repeat)
+    {
+        if (elapsedSeconds <= 0 || durationSeconds <= 0 || clock.Controller is null) return;
+        var offset = repeat
+            ? ((elapsedSeconds % durationSeconds) + durationSeconds) % durationSeconds
+            : Math.Min(elapsedSeconds, durationSeconds);
+        clock.Controller.SeekAlignedToLastTick(TimeSpan.FromSeconds(offset), TimeSeekOrigin.BeginTime);
     }
 
     private void AddGridSplitters()
@@ -708,9 +733,14 @@ public partial class MainWindow : Window
         }
         ProjectStore.Normalize(tile);
         var run = TextRunList.SelectedItem as BoardTextRun ?? tile.TextRuns.First();
+        var basePresentation = ProjectStore.CaptureTextPresentation(run);
         var previousContentSource = run.ContentSource;
         run.ContentSource = (ContentSourceCombo.SelectedItem as BindingOption)?.Source ?? TileContentSource.StaticText;
-        if (run.ContentSource != previousContentSource) run.ValueTemplates.Clear();
+        if (run.ContentSource != previousContentSource)
+        {
+            run.ValueTemplates.Clear();
+            run.ValuePresentations.Clear();
+        }
         run.DepartureOffset = int.TryParse(DepartureOffsetBox.Text, out var offset) ? Math.Max(0, offset) : 0;
         run.ValueTemplates ??= [];
         var templateKey = TileContentResolver.GetTemplateKey(run, _project, _clock.Current.TimeOfDay);
@@ -737,6 +767,12 @@ public partial class MainWindow : Window
             ? Math.Clamp(spacing, -100, 100) : 0;
         // 旧版のカンマ区切り指定は、選択範囲へ挿入する書式構文へ置き換える。
         run.CharacterSpacingOverrides = "";
+        if (run.ContentSource != TileContentSource.StaticText && !string.IsNullOrEmpty(templateKey))
+        {
+            run.ValuePresentations[templateKey] = ProjectStore.CaptureTextPresentation(run);
+            // 動的な値の書式は値別マップへ保存し、セルの基本書式へ漏らさない。
+            ProjectStore.ApplyTextPresentation(run, basePresentation);
+        }
         if (!run.UseCustomText && run.ContentSource == TileContentSource.Notice)
         {
             _project.NoticeText = run.Text ?? "";
@@ -796,26 +832,29 @@ public partial class MainWindow : Window
         var valueTemplate = "";
         var hasValueTemplate = run?.ValueTemplates?.TryGetValue(templateKey, out valueTemplate) == true;
         var hasTemplateMap = run?.ValueTemplates is { Count: > 0 };
+        var presentation = run is null
+            ? new BoardTextPresentation()
+            : ProjectStore.ResolveTextPresentation(run, _project, _clock.Current.TimeOfDay);
         StaticTextBox.Text = run is { UseCustomText: false, ContentSource: TileContentSource.Notice }
             ? _project.NoticeText
             : hasValueTemplate ? valueTemplate ?? ""
             : hasTemplateMap && run?.ContentSource != TileContentSource.StaticText ? "{value}"
             : run?.Text ?? "";
         UseCustomTextCheck.IsChecked = hasTemplateMap ? hasValueTemplate : run?.UseCustomText ?? false;
-        TemplateTextColorBox.Text = GetTemplateColor(StaticTextBox.Text, run?.TextColor ?? "#FFFFA000");
+        TemplateTextColorBox.Text = GetTemplateColor(StaticTextBox.Text, presentation.TextColor);
         TemplateValueText.Text = run is null || run.ContentSource == TileContentSource.StaticText
             ? "固定文字"
             : string.IsNullOrEmpty(templateKey)
                 ? "現在参照できるOuDia値がありません"
                 : $"現在のOuDia値: {templateKey}（この値専用のテンプレート）";
-        BreakBeforeCheck.IsChecked = run?.BreakBefore ?? false;
-        PrefixBox.Text = run?.Prefix ?? "";
-        SuffixBox.Text = run?.Suffix ?? "";
-        FontFamilyBox.Text = run?.FontFamily ?? "Yu Gothic UI";
-        FontSizeBox.Text = (run?.FontSize ?? 28).ToString("0.##", CultureInfo.InvariantCulture);
-        TextColorBox.Text = run?.TextColor ?? "#FFFFA000";
-        TextRunBoldCheck.IsChecked = run?.Bold ?? false;
-        CharacterSpacingBox.Text = (run?.CharacterSpacing ?? 0).ToString("0.##", CultureInfo.InvariantCulture);
+        BreakBeforeCheck.IsChecked = presentation.BreakBefore;
+        PrefixBox.Text = presentation.Prefix;
+        SuffixBox.Text = presentation.Suffix;
+        FontFamilyBox.Text = presentation.FontFamily;
+        FontSizeBox.Text = presentation.FontSize.ToString("0.##", CultureInfo.InvariantCulture);
+        TextColorBox.Text = presentation.TextColor;
+        TextRunBoldCheck.IsChecked = presentation.Bold;
+        CharacterSpacingBox.Text = presentation.CharacterSpacing.ToString("0.##", CultureInfo.InvariantCulture);
         ApplyTemplateToAllCellsCheck.IsChecked = false;
     }
 
@@ -2395,7 +2434,7 @@ public partial class MainWindow : Window
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
     private sealed record PreviewTileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
-        TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
+        BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
         EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath);
     private sealed record FrameRowOption(int Row, string Label);
     private sealed record FramePhaseOption(string Id, string Label);

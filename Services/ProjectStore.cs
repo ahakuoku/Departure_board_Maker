@@ -101,10 +101,23 @@ public static class ProjectStore
         foreach (var run in tile.TextRuns)
         {
             run.ValueTemplates ??= [];
+            run.ValuePresentations ??= [];
             run.FontSize = Math.Max(6, run.FontSize);
             if (string.IsNullOrWhiteSpace(run.FontFamily)) run.FontFamily = "Yu Gothic UI";
             run.CharacterSpacing = Math.Clamp(run.CharacterSpacing, -100, 100);
             run.CharacterSpacingOverrides ??= "";
+            foreach (var presentation in run.ValuePresentations.Values)
+            {
+                presentation.Prefix ??= "";
+                presentation.Suffix ??= "";
+                presentation.FontFamily = string.IsNullOrWhiteSpace(presentation.FontFamily)
+                    ? "Yu Gothic UI" : presentation.FontFamily;
+                presentation.FontSize = Math.Max(6, presentation.FontSize);
+                presentation.TextColor = string.IsNullOrWhiteSpace(presentation.TextColor)
+                    ? "#FFFFA000" : presentation.TextColor;
+                presentation.CharacterSpacing = Math.Clamp(presentation.CharacterSpacing, -100, 100);
+                presentation.CharacterSpacingOverrides ??= "";
+            }
         }
         SyncLegacyText(tile);
     }
@@ -137,6 +150,7 @@ public static class ProjectStore
         var sourceTemplate = sourceHasMappedTemplate ? mappedTemplate ?? "" : source.Text ?? "";
         var applyTemplate = parts.HasFlag(TextTemplateApplyParts.Template);
         var applyPresentation = (parts & ~TextTemplateApplyParts.Template) != TextTemplateApplyParts.None;
+        var sourcePresentation = ResolveTextPresentation(source, project, effectiveTime);
         var allFrames = project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).ToList();
         var resolvedFrameScope = frameScope ?? allFrames.FirstOrDefault(frame =>
             frame.Tiles.Any(tile => tile.TextRuns.Any(run => ReferenceEquals(run, source))));
@@ -158,15 +172,20 @@ public static class ProjectStore
                         var template = applyTemplate
                             ? sourceUsesTemplate ? sourceTemplate : "{value}"
                             : target.ValueTemplates.GetValueOrDefault(sourceKey, "{value}");
-                        if (applyPresentation && !currentlyMatches)
-                            template = AddPresentationMarkup(template, source, parts);
                         if (applyTemplate && !sourceUsesTemplate && !applyPresentation)
                             target.ValueTemplates.Remove(sourceKey);
                         else
                             target.ValueTemplates[sourceKey] = template;
                     }
                     target.UseCustomText = target.ValueTemplates.Count > 0;
-                    if (applyPresentation && currentlyMatches) CopyTextPresentation(source, target, parts);
+                    if (applyPresentation)
+                    {
+                        var targetPresentation = target.ValuePresentations.TryGetValue(sourceKey, out var existing)
+                            ? existing with { }
+                            : CaptureTextPresentation(target);
+                        CopyTextPresentation(sourcePresentation, targetPresentation, parts);
+                        target.ValuePresentations[sourceKey] = targetPresentation;
+                    }
                 }
                 else
                 {
@@ -175,7 +194,7 @@ public static class ProjectStore
                         target.Text = source.Text;
                         target.UseCustomText = source.UseCustomText;
                     }
-                    if (applyPresentation) CopyTextPresentation(source, target, parts);
+                    if (applyPresentation) CopyTextPresentation(sourcePresentation, target, parts);
                 }
                 if (applyTemplate) target.Name = source.Name;
                 changed++;
@@ -189,7 +208,51 @@ public static class ProjectStore
     /// 「表示テンプレートと文字書式を全セルへ適用」で選択された文字要素の設定を複製する。
     /// 表示する列車を決めるContentSource/DepartureOffsetと、要素固有のIdは変更しない。
     /// </summary>
-    private static void CopyTextPresentation(BoardTextRun source, BoardTextRun target, TextTemplateApplyParts parts)
+    public static BoardTextPresentation CaptureTextPresentation(BoardTextRun run) => new()
+    {
+        BreakBefore = run.BreakBefore,
+        Prefix = run.Prefix,
+        Suffix = run.Suffix,
+        FontFamily = run.FontFamily,
+        FontSize = run.FontSize,
+        TextColor = run.TextColor,
+        Bold = run.Bold,
+        CharacterSpacing = run.CharacterSpacing,
+        CharacterSpacingOverrides = run.CharacterSpacingOverrides
+    };
+
+    public static BoardTextPresentation ResolveTextPresentation(
+        BoardTextRun run, BoardProject project, TimeSpan currentTime)
+    {
+        run.ValuePresentations ??= [];
+        var key = TileContentResolver.GetTemplateKey(run, project, currentTime);
+        return !string.IsNullOrEmpty(key) && run.ValuePresentations.TryGetValue(key, out var presentation)
+            ? presentation
+            : CaptureTextPresentation(run);
+    }
+
+    public static void ApplyTextPresentation(BoardTextRun target, BoardTextPresentation presentation)
+    {
+        target.BreakBefore = presentation.BreakBefore;
+        target.Prefix = presentation.Prefix;
+        target.Suffix = presentation.Suffix;
+        target.FontFamily = presentation.FontFamily;
+        target.FontSize = presentation.FontSize;
+        target.TextColor = presentation.TextColor;
+        target.Bold = presentation.Bold;
+        target.CharacterSpacing = presentation.CharacterSpacing;
+        target.CharacterSpacingOverrides = presentation.CharacterSpacingOverrides;
+    }
+
+    private static void CopyTextPresentation(BoardTextPresentation source, BoardTextRun target, TextTemplateApplyParts parts)
+    {
+        var presentation = CaptureTextPresentation(target);
+        CopyTextPresentation(source, presentation, parts);
+        ApplyTextPresentation(target, presentation);
+    }
+
+    private static void CopyTextPresentation(
+        BoardTextPresentation source, BoardTextPresentation target, TextTemplateApplyParts parts)
     {
         if (parts.HasFlag(TextTemplateApplyParts.BreakBefore)) target.BreakBefore = source.BreakBefore;
         if (parts.HasFlag(TextTemplateApplyParts.PrefixSuffix))
@@ -206,43 +269,6 @@ public static class ProjectStore
             target.CharacterSpacing = source.CharacterSpacing;
             target.CharacterSpacingOverrides = source.CharacterSpacingOverrides;
         }
-    }
-
-    /// <summary>
-    /// 現在は別の値を表示しているセルにも、対象値を将来表示した時の文字書式を値別テンプレートとして予約する。
-    /// これにより、現在の別行先の見た目を変更せずに全セルへ適用できる。
-    /// </summary>
-    private static string AddPresentationMarkup(string template, BoardTextRun source, TextTemplateApplyParts parts)
-    {
-        var styled = template;
-        if (parts.HasFlag(TextTemplateApplyParts.PrefixSuffix))
-            styled = source.Prefix + styled + source.Suffix;
-        if (parts.HasFlag(TextTemplateApplyParts.BreakBefore) && source.BreakBefore)
-            styled = "\n" + styled;
-        if (parts.HasFlag(TextTemplateApplyParts.CharacterSpacing))
-        {
-            var spacing = Math.Clamp(source.CharacterSpacing, -100, 100)
-                .ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-            styled = $"[spacing={spacing}]{styled}[/spacing]";
-        }
-        if (parts.HasFlag(TextTemplateApplyParts.TextColor))
-        {
-            var color = string.IsNullOrWhiteSpace(source.TextColor) ? "#FFFFA000" : source.TextColor;
-            styled = $"[color={color}]{styled}[/color]";
-        }
-        if (parts.HasFlag(TextTemplateApplyParts.FontSize))
-        {
-            var size = Math.Max(1, source.FontSize)
-                .ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-            styled = $"[size={size}]{styled}[/size]";
-        }
-        if (parts.HasFlag(TextTemplateApplyParts.FontFamily))
-        {
-            var font = (string.IsNullOrWhiteSpace(source.FontFamily) ? "Yu Gothic UI" : source.FontFamily)
-                .Replace("]", "", StringComparison.Ordinal);
-            styled = $"[font={font}]{styled}[/font]";
-        }
-        return parts.HasFlag(TextTemplateApplyParts.Bold) && source.Bold ? $"[bold]{styled}[/bold]" : styled;
     }
 
     private static bool UsesDeparture(TileContentSource source) => source is

@@ -70,7 +70,7 @@ public partial class BoardPreviewControl : UserControl
         foreach (var item in activeTiles)
         {
             var tile = item.Tile;
-            var visual = CreateTile(tile, currentTime, backgrounds[tile], item.Frame.WaitForMarqueeCompletion);
+            var visual = CreateTile(tile, currentTime, backgrounds[tile], item.Frame);
             PlaceTile(visual, tile);
             Panel.SetZIndex(visual, 10000 + tile.Layer);
             PreviewGrid.Children.Add(visual);
@@ -94,7 +94,7 @@ public partial class BoardPreviewControl : UserControl
         return border;
     }
 
-    private Border CreateTile(BoardTile tile, TimeSpan currentTime, Border background, bool waitForMarqueeCompletion)
+    private Border CreateTile(BoardTile tile, TimeSpan currentTime, Border background, BoardFrame frame)
     {
         var style = TileStyleResolver.Resolve(tile, _project!, currentTime);
         var border = new Border
@@ -110,29 +110,30 @@ public partial class BoardPreviewControl : UserControl
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
+        var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(frame, currentTime);
         border.ClipToBounds = false;
         switch (animationType)
         {
             case TileAnimationType.Marquee when primary.Text is not null:
                 StartMarquee(border, primary.Root, primary.Text,
-                    TileAnimationEngine.GetScrollSpeed(tile), !waitForMarqueeCompletion);
+                    TileAnimationEngine.GetScrollSpeed(tile), !frame.WaitForMarqueeCompletion, animationElapsed);
                 break;
             case TileAnimationType.Blink:
-                StartBlink(primary.Root, animationInterval, false);
+                StartBlink(primary.Root, animationInterval, false, animationElapsed);
                 break;
             case TileAnimationType.BlinkDiscrete:
-                StartBlink(primary.Root, animationInterval, true);
+                StartBlink(primary.Root, animationInterval, true, animationElapsed);
                 break;
             case TileAnimationType.Alternate:
                 var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
                 layers.Children.Add(alternate.Root);
-                StartAlternating(primary.Root, alternate.Root, animationInterval);
+                StartAlternating(primary.Root, alternate.Root, animationInterval, animationElapsed);
                 break;
         }
         LedMaskService.ApplyCellMask(_project!, tile, layers);
         border.Child = layers;
         if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, background, primary.Root,
-            primary.Text, animationType, animationInterval, waitForMarqueeCompletion, style);
+            primary.Text, frame, animationType, animationInterval, frame.WaitForMarqueeCompletion, style);
         return border;
     }
 
@@ -239,12 +240,13 @@ public partial class BoardPreviewControl : UserControl
             }
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text,
-                    TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion);
+                    TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion,
+                    FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, currentTime));
         }
     }
 
     private static void StartMarquee(Border viewport, Grid root, TextBlock text,
-        double speed, bool repeat = true)
+        double speed, bool repeat = true, double elapsedSeconds = 0)
     {
         text.HorizontalAlignment = HorizontalAlignment.Left;
         text.VerticalAlignment = VerticalAlignment.Top;
@@ -281,20 +283,27 @@ public partial class BoardPreviewControl : UserControl
                 return;
             }
             Canvas.SetLeft(text, 0);
-            transform.BeginAnimation(TranslateTransform.XProperty,
-                TextInlineService.CreatePixelMarqueeAnimation(
-                    viewport.ActualWidth - inkBounds.Left, -inkBounds.Right - 4, speed, repeat));
+            var animation = TextInlineService.CreatePixelMarqueeAnimation(
+                viewport.ActualWidth - inkBounds.Left, -inkBounds.Right - 4, speed, repeat);
+            var clock = (AnimationClock)animation.CreateClock(true);
+            transform.ApplyAnimationClock(TranslateTransform.XProperty, clock);
+            SeekAnimationClock(clock, elapsedSeconds,
+                animation.Duration.HasTimeSpan ? animation.Duration.TimeSpan.TotalSeconds : 0, repeat);
         }
         if (viewport.IsLoaded) Configure();
         else viewport.Loaded += (_, _) => Configure();
     }
 
-    private static void StartBlink(UIElement content, double interval, bool discrete)
+    private static void StartBlink(UIElement content, double interval, bool discrete,
+        double elapsedSeconds = 0)
     {
         if (!discrete)
         {
-            content.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromSeconds(interval / 2))
-            { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+            var fadeAnimation = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(interval / 2))
+                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+            var fadeClock = (AnimationClock)fadeAnimation.CreateClock(true);
+            content.ApplyAnimationClock(OpacityProperty, fadeClock);
+            SeekAnimationClock(fadeClock, elapsedSeconds, interval, true);
             return;
         }
         var cycle = TimeSpan.FromSeconds(interval * 2);
@@ -302,10 +311,13 @@ public partial class BoardPreviewControl : UserControl
         animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
         animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(interval))));
         animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(cycle)));
-        content.BeginAnimation(OpacityProperty, animation);
+        var clock = (AnimationClock)animation.CreateClock(true);
+        content.ApplyAnimationClock(OpacityProperty, clock);
+        SeekAnimationClock(clock, elapsedSeconds, cycle.TotalSeconds, true);
     }
 
-    private static void StartAlternating(UIElement first, UIElement second, double interval)
+    private static void StartAlternating(UIElement first, UIElement second, double interval,
+        double elapsedSeconds = 0)
     {
         var cycle = TimeSpan.FromSeconds(interval * 2);
         var change = TimeSpan.FromSeconds(interval);
@@ -317,8 +329,22 @@ public partial class BoardPreviewControl : UserControl
         secondAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
         secondAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(change)));
         secondAnimation.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(cycle)));
-        first.BeginAnimation(OpacityProperty, firstAnimation);
-        second.BeginAnimation(OpacityProperty, secondAnimation);
+        var firstClock = (AnimationClock)firstAnimation.CreateClock(true);
+        var secondClock = (AnimationClock)secondAnimation.CreateClock(true);
+        first.ApplyAnimationClock(OpacityProperty, firstClock);
+        second.ApplyAnimationClock(OpacityProperty, secondClock);
+        SeekAnimationClock(firstClock, elapsedSeconds, cycle.TotalSeconds, true);
+        SeekAnimationClock(secondClock, elapsedSeconds, cycle.TotalSeconds, true);
+    }
+
+    private static void SeekAnimationClock(AnimationClock clock, double elapsedSeconds,
+        double durationSeconds, bool repeat)
+    {
+        if (elapsedSeconds <= 0 || durationSeconds <= 0 || clock.Controller is null) return;
+        var offset = repeat
+            ? ((elapsedSeconds % durationSeconds) + durationSeconds) % durationSeconds
+            : Math.Min(elapsedSeconds, durationSeconds);
+        clock.Controller.SeekAlignedToLastTick(TimeSpan.FromSeconds(offset), TimeSeekOrigin.BeginTime);
     }
 
     private static Brush ToBrush(string value, Brush fallback)
@@ -350,6 +376,7 @@ public partial class BoardPreviewControl : UserControl
                 hash.Add(run.ContentSource); hash.Add(run.DepartureOffset);
                 hash.Add(run.Prefix); hash.Add(run.Suffix); hash.Add(run.FontFamily); hash.Add(run.FontSize); hash.Add(run.TextColor); hash.Add(run.Bold);
                 hash.Add(run.CharacterSpacing); hash.Add(run.CharacterSpacingOverrides);
+                hash.Add(ProjectStore.ResolveTextPresentation(run, project, currentTime));
             }
         }
         return hash.ToHashCode();
@@ -357,6 +384,6 @@ public partial class BoardPreviewControl : UserControl
 
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
     private sealed record TileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
-        TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
+        BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
         EffectiveTileStyle Style);
 }

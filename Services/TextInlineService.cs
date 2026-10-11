@@ -24,21 +24,26 @@ public static class TextInlineService
         foreach (var (run, runIndex) in tile.TextRuns.Select((run, index) => (run, index)))
         {
             var value = TileContentResolver.Resolve(run, project, currentTime);
-            if (run.BreakBefore && block.Inlines.Count > 0)
+            var presentation = ProjectStore.ResolveTextPresentation(run, project, currentTime);
+            if (presentation.BreakBefore && block.Inlines.Count > 0)
             {
                 block.Inlines.Add(new LineBreak());
                 values.Add("\n");
             }
             values.Add(value);
+            var effectiveSize = runIndex == 0
+                ? Math.Max(6, presentation.FontSize * style.FontSize / Math.Max(6, tile.FontSize))
+                : presentation.FontSize;
+            var effectiveColor = runIndex == 0 && !string.Equals(style.TextColor, tile.TextColor, StringComparison.OrdinalIgnoreCase)
+                ? style.TextColor
+                : presentation.TextColor;
             var baseStyle = new InlineStyle(
-                new FontFamily(run.FontFamily),
-                runIndex == 0
-                    ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize))
-                    : run.FontSize,
-                ToBrush(runIndex == 0 ? style.TextColor : run.TextColor, Brushes.Orange),
-                run.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal,
-                run.CharacterSpacing);
-            AddMarkupText(block, value, baseStyle, run.CharacterSpacingOverrides);
+                new FontFamily(presentation.FontFamily),
+                effectiveSize,
+                ToBrush(effectiveColor, Brushes.Orange),
+                presentation.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal,
+                presentation.CharacterSpacing);
+            AddMarkupText(block, value, baseStyle, presentation.CharacterSpacingOverrides);
         }
         var text = string.Concat(values);
         block.Tag = text;

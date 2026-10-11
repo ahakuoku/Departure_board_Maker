@@ -120,12 +120,41 @@ internal static class Program
             characters.Any(character => character.FontWeight != FontWeights.Bold) ||
             characters.Any(character => character.Foreground is not SolidColorBrush brush || brush.Color != Color.FromRgb(255, 64, 0)))
             throw new InvalidOperationException("選択範囲のフォント・大きさ・色・太字・字間構文を描画できませんでした。");
+
+        var typeRun = new BoardTextRun
+        {
+            ContentSource = TileContentSource.TrainType,
+            TextColor = "#FFFFFFFF",
+            ValuePresentations = new Dictionary<string, BoardTextPresentation>
+            {
+                ["特急"] = new() { TextColor = "#FFFF0000" }
+            }
+        };
+        var typeTile = new BoardTile { TextRuns = [typeRun] };
+        var typeProject = new BoardProject
+        {
+            Departures = [new Departure { DepartureTime = TimeSpan.FromHours(1), Type = "特急" }]
+        };
+        ProjectStore.Normalize(typeTile);
+        var typeBlock = new TextBlock();
+        TextInlineService.Populate(typeBlock, typeTile, typeProject, TimeSpan.Zero,
+            new EffectiveTileStyle(typeTile.TextColor, typeTile.BackgroundColor, typeTile.FontSize, false, null, 1));
+        var specialRun = typeBlock.Inlines.OfType<System.Windows.Documents.Run>().Single();
+        if (specialRun.Foreground is not SolidColorBrush specialBrush || specialBrush.Color != Colors.Red)
+            throw new InvalidOperationException("列車種別専用の文字色を描画できませんでした。");
+        typeProject.Departures[0].Type = "普通";
+        TextInlineService.Populate(typeBlock, typeTile, typeProject, TimeSpan.Zero,
+            new EffectiveTileStyle(typeTile.TextColor, typeTile.BackgroundColor, typeTile.FontSize, false, null, 1));
+        var ordinaryRun = typeBlock.Inlines.OfType<System.Windows.Documents.Run>().Single();
+        if (ordinaryRun.Foreground is not SolidColorBrush ordinaryBrush || ordinaryBrush.Color != Colors.White)
+            throw new InvalidOperationException("同一セルの別種別へ直前の種別色が漏れました。");
         var marquee = TextInlineService.CreatePixelMarqueeAnimation(200.4, -320.7, 60, true);
         if (marquee.KeyFrames.Count == 0 || marquee.KeyFrames.Cast<System.Windows.Media.Animation.DoubleKeyFrame>().Any(frame =>
                 frame is not System.Windows.Media.Animation.DiscreteDoubleKeyFrame discrete ||
                 Math.Abs(discrete.Value - Math.Round(discrete.Value)) > 0.001))
             throw new InvalidOperationException("スクロールが整数px単位になっていません。");
         Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・太字・字間）");
+        Console.WriteLine("OK: 同一セル内の列車種別ごとの文字色分離");
         Console.WriteLine("OK: LEDスクロールの整数px移動");
     }
 

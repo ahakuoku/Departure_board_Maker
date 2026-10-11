@@ -9,9 +9,12 @@ public static class TileContentResolver
             departures, currentTime, "", "", null, run.UseCustomText, run.ValueTemplates);
 
     public static string Resolve(BoardTextRun run, BoardProject project, TimeSpan currentTime)
-        => ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, run.Prefix, run.Suffix,
+    {
+        var presentation = ProjectStore.ResolveTextPresentation(run, project, currentTime);
+        return ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, presentation.Prefix, presentation.Suffix,
             project.Departures, currentTime, project.StationName, project.NoticeText, project, run.UseCustomText,
             run.ValueTemplates);
+    }
 
     public static string Resolve(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime)
         => ResolveCore(tile, departures, currentTime, "", "");

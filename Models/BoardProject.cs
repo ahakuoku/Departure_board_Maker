@@ -181,6 +181,8 @@ public sealed class BoardTextRun
     public bool UseCustomText { get; set; }
     /// <summary>OuDiaの元の値ごとに保存する表示テンプレート。Textは旧形式の共通テンプレート兼既定値。</summary>
     public Dictionary<string, string> ValueTemplates { get; set; } = [];
+    /// <summary>OuDiaの元の値ごとに保存する文字書式。別の種別・行先へ書式を漏らさない。</summary>
+    public Dictionary<string, BoardTextPresentation> ValuePresentations { get; set; } = [];
     public bool BreakBefore { get; set; }
     public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
     public int DepartureOffset { get; set; }
@@ -193,6 +195,19 @@ public sealed class BoardTextRun
     /// <summary>各文字の後に加える基本字間（px）。</summary>
     public double CharacterSpacing { get; set; }
     /// <summary>旧版のカンマ区切り字間データを読み込むための互換項目。新規編集では範囲書式を使う。</summary>
+    public string CharacterSpacingOverrides { get; set; } = "";
+}
+
+public sealed record BoardTextPresentation
+{
+    public bool BreakBefore { get; set; }
+    public string Prefix { get; set; } = "";
+    public string Suffix { get; set; } = "";
+    public string FontFamily { get; set; } = "Yu Gothic UI";
+    public double FontSize { get; set; } = 28;
+    public string TextColor { get; set; } = "#FFFFA000";
+    public bool Bold { get; set; }
+    public double CharacterSpacing { get; set; }
     public string CharacterSpacingOverrides { get; set; } = "";
 }
 

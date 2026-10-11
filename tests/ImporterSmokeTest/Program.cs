@@ -270,12 +270,17 @@ var appliedTemplateCount = ProjectStore.ApplyTextTemplateToAllMatchingCells(
     templateProject, templateSource, frameScope: templateFrame);
 Assert(appliedTemplateCount == 3 && templateTarget.ValueTemplates["東京"] == templateSource.Text && templateTarget.UseCustomText &&
        sameDestinationOtherTrain.ValueTemplates["東京"] == templateSource.Text &&
-       differentDestination.ValueTemplates["東京"].Contains("#FF12AB34") &&
-       differentDestination.ValueTemplates["東京"].Contains("[bold]") &&
+       differentDestination.ValueTemplates["東京"] == templateSource.Text &&
        !differentDestination.ValueTemplates.ContainsKey("大阪") && differentSource.Text == "{value}" &&
-       templateTarget.BreakBefore && templateTarget.Prefix == "行先 " && templateTarget.Suffix == " 行き" &&
-       templateTarget.FontFamily == "JF Dot jiskan24" && templateTarget.FontSize == 36 &&
-       templateTarget.TextColor == "#FF12AB34" && templateTarget.Bold && templateTarget.CharacterSpacing == 2.5 &&
+       templateTarget.ValuePresentations["東京"].BreakBefore &&
+       templateTarget.ValuePresentations["東京"].Prefix == "行先 " &&
+       templateTarget.ValuePresentations["東京"].Suffix == " 行き" &&
+       templateTarget.ValuePresentations["東京"].FontFamily == "JF Dot jiskan24" &&
+       templateTarget.ValuePresentations["東京"].FontSize == 36 &&
+       templateTarget.ValuePresentations["東京"].TextColor == "#FF12AB34" &&
+       templateTarget.ValuePresentations["東京"].Bold &&
+       templateTarget.ValuePresentations["東京"].CharacterSpacing == 2.5 &&
+       templateTarget.TextColor == "#FFFFA000" && !templateTarget.Bold &&
        templateTarget.DepartureOffset == 0 && sameDestinationOtherTrain.DepartureOffset == 1 &&
        differentDestination.DepartureOffset == 2 && differentDestination.TextColor == "#FFFFA000" &&
        otherFrameDestination.ValueTemplates.Count == 0 && otherFrameDestination.Text == "別フレーム" &&
@@ -289,10 +294,12 @@ var restoredTemplateProject = ProjectStore.Deserialize(ProjectStore.Serialize(te
 var restoredTemplateTarget = restoredTemplateProject.Scenes[0].Frames[0].Tiles[1].TextRuns[0];
 var restoredFutureDestination = restoredTemplateProject.Scenes[0].Frames[0].Tiles[3].TextRuns[0];
 Assert(restoredTemplateTarget.ValueTemplates["東京"] == templateSource.Text &&
-       restoredTemplateTarget.FontFamily == "JF Dot jiskan24" && restoredTemplateTarget.FontSize == 36 &&
-       restoredTemplateTarget.TextColor == "#FF12AB34" && restoredTemplateTarget.Bold &&
-       restoredFutureDestination.ValueTemplates["東京"].Contains("#FF12AB34") &&
-       restoredFutureDestination.ValueTemplates["東京"].Contains("[bold]"),
+       restoredTemplateTarget.ValuePresentations["東京"].FontFamily == "JF Dot jiskan24" &&
+       restoredTemplateTarget.ValuePresentations["東京"].FontSize == 36 &&
+       restoredTemplateTarget.ValuePresentations["東京"].TextColor == "#FF12AB34" &&
+       restoredTemplateTarget.ValuePresentations["東京"].Bold &&
+       restoredFutureDestination.ValuePresentations["東京"].TextColor == "#FF12AB34" &&
+       restoredFutureDestination.ValuePresentations["東京"].Bold,
     "行先欄へ一括適用した表示テンプレートと文字書式の保存復元");
 
 var fixedTextSource = new BoardTextRun
@@ -348,14 +355,15 @@ var selectiveProject = new BoardProject
 };
 Assert(ProjectStore.ApplyTextTemplateToAllMatchingCells(selectiveProject, selectiveSource, TimeSpan.Zero,
            TextTemplateApplyParts.TextColor) == 2 &&
-       selectiveSameDestination.Text == "変更しない" && selectiveSameDestination.TextColor == "#FF00FF00" &&
+       selectiveSameDestination.Text == "変更しない" && selectiveSameDestination.TextColor == "#FFFFFFFF" &&
+       selectiveSameDestination.ValuePresentations["東京"].TextColor == "#FF00FF00" &&
        selectiveSameDestination.FontFamily == "Yu Gothic UI" && selectiveSameDestination.FontSize == 20 &&
        !selectiveSameDestination.Bold &&
        selectiveFutureDestination.TextColor == "#FFFFFFFF" &&
-       selectiveFutureDestination.ValueTemplates["東京"].Contains("#FF00FF00") &&
-       !selectiveFutureDestination.ValueTemplates["東京"].Contains("JF Dot jiskan24") &&
-       !selectiveFutureDestination.ValueTemplates["東京"].Contains("[size=") &&
-       !selectiveFutureDestination.ValueTemplates["東京"].Contains("[bold]"),
+       selectiveFutureDestination.ValuePresentations["東京"].TextColor == "#FF00FF00" &&
+       selectiveFutureDestination.ValuePresentations["東京"].FontFamily == "Yu Gothic UI" &&
+       selectiveFutureDestination.ValuePresentations["東京"].FontSize == 20 &&
+       !selectiveFutureDestination.ValuePresentations["東京"].Bold,
     "一括適用する内容を文字色だけに限定");
 var typeByValueRun = new BoardTextRun
 {
@@ -383,23 +391,30 @@ var otherTypeRun = typeByValueProject.Scenes[0].Frames[0].Tiles[1].TextRuns[0];
 var sameTypeRun = typeByValueProject.Scenes[0].Frames[0].Tiles[2].TextRuns[0];
 Assert(TileContentResolver.Resolve(typeByValueRun, typeByValueProject, TimeSpan.Zero).Contains("特急") &&
        ProjectStore.ApplyTextTemplateToAllMatchingCells(typeByValueProject, typeByValueRun) == 2 &&
-       otherTypeRun.ValueTemplates["特急"].Contains("#FFFF0000") &&
-       otherTypeRun.ValueTemplates["特急"].Contains("JF Dot jiskan24") &&
-       otherTypeRun.ValueTemplates["特急"].Contains("[size=34]") &&
-       otherTypeRun.ValueTemplates["特急"].Contains("[bold]") &&
+       otherTypeRun.ValueTemplates["特急"] == "{value}" &&
+       otherTypeRun.ValuePresentations["特急"].TextColor == "#FFFF0000" &&
+       otherTypeRun.ValuePresentations["特急"].FontFamily == "JF Dot jiskan24" &&
+       otherTypeRun.ValuePresentations["特急"].FontSize == 34 &&
+       otherTypeRun.ValuePresentations["特急"].Bold &&
        otherTypeRun.TextColor == "#FFFFA000" && !otherTypeRun.Bold &&
-       sameTypeRun.ValueTemplates["特急"] == "{value}" && sameTypeRun.TextColor == "#FFFF0000" &&
-       sameTypeRun.FontFamily == "JF Dot jiskan24" && sameTypeRun.FontSize == 34 &&
-       sameTypeRun.Bold && sameTypeRun.CharacterSpacing == 3 &&
+       sameTypeRun.ValueTemplates["特急"] == "{value}" && sameTypeRun.TextColor == "#FFFFA000" &&
+       sameTypeRun.ValuePresentations["特急"].FontFamily == "JF Dot jiskan24" &&
+       sameTypeRun.ValuePresentations["特急"].FontSize == 34 &&
+       sameTypeRun.ValuePresentations["特急"].Bold &&
+       sameTypeRun.ValuePresentations["特急"].CharacterSpacing == 3 &&
        TileContentResolver.Resolve(otherTypeRun, typeByValueProject, TimeSpan.Zero) == "普通",
     "列車種別の値ごとの色を表示テンプレートとして全種別セルへ登録");
 typeByValueProject.Departures[1].Type = "特急";
-Assert(TileContentResolver.Resolve(otherTypeRun, typeByValueProject, TimeSpan.Zero).Contains("#FFFF0000"),
+Assert(ProjectStore.ResolveTextPresentation(otherTypeRun, typeByValueProject, TimeSpan.Zero).TextColor == "#FFFF0000",
     "別セルが対象種別を表示した時に種別色テンプレートを使用");
+typeByValueProject.Departures[1].Type = "普通";
+Assert(ProjectStore.ResolveTextPresentation(otherTypeRun, typeByValueProject, TimeSpan.Zero).TextColor == "#FFFFA000",
+    "同一セルが別種別へ変わった時に前の種別色を引き継がない");
 var valueTemplateRestored = ProjectStore.Deserialize(ProjectStore.Serialize(typeByValueProject));
 var restoredOtherTypeRun = valueTemplateRestored.Scenes[0].Frames[0].Tiles[1].TextRuns[0];
-Assert(restoredOtherTypeRun.ValueTemplates["特急"].Contains("#FFFF0000") &&
-       restoredOtherTypeRun.ValueTemplates["特急"].Contains("[bold]"),
+Assert(restoredOtherTypeRun.ValueTemplates["特急"] == "{value}" &&
+       restoredOtherTypeRun.ValuePresentations["特急"].TextColor == "#FFFF0000" &&
+       restoredOtherTypeRun.ValuePresentations["特急"].Bold,
     "種別欄の値ごとの表示テンプレートと文字書式の保存復元");
 var passingDestinationSource = new BoardTextRun
 {
@@ -494,28 +509,29 @@ Assert(FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(1)
        FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(3))?.Name == "通常" &&
        FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(11))?.Name == "定期案内",
     "通常ループとは別枠の定期割込みフレーム");
-var frozenNormalA = new BoardFrame { Name = "割込み背後A", DurationSeconds = 1 };
-var frozenNormalB = new BoardFrame { Name = "割込み背後B", DurationSeconds = 1 };
+var advancingNormalA = new BoardFrame { Name = "割込み背後A", DurationSeconds = 1 };
+var advancingNormalB = new BoardFrame { Name = "割込み背後B", DurationSeconds = 1 };
 var rowPeriodic = new BoardFrame
 {
     Name = "行指定割込み", TargetRow = 0, DurationSeconds = 3, PeriodicIntervalSeconds = 10
 };
-var frozenPeriodicScene = new BoardScene
+var advancingPeriodicScene = new BoardScene
 {
-    Frames = [frozenNormalA, frozenNormalB],
+    Frames = [advancingNormalA, advancingNormalB],
     PeriodicFrames = [rowPeriodic]
 };
-var frozenAtStart = FrameSequenceEngine.GetActiveFrameSelections(
-    frozenPeriodicScene, null, TimeSpan.FromSeconds(0.2));
-var frozenAfterNormalBoundary = FrameSequenceEngine.GetActiveFrameSelections(
-    frozenPeriodicScene, null, TimeSpan.FromSeconds(1.2));
-Assert(frozenAtStart.Any(item => item.Frame == frozenNormalA) &&
-       frozenAtStart.Any(item => item.Frame == rowPeriodic) &&
-       frozenAfterNormalBoundary.Any(item => item.Frame == frozenNormalA) &&
-       frozenAfterNormalBoundary.Any(item => item.Frame == rowPeriodic) &&
-       string.Join("|", frozenAtStart.Select(item => $"{item.TargetRow}:{item.Frame.Id}")) ==
-       string.Join("|", frozenAfterNormalBoundary.Select(item => $"{item.TargetRow}:{item.Frame.Id}")),
-    "行指定の定期割込み中は背後フレームを固定して再表示を防止");
+var advancingAtStart = FrameSequenceEngine.GetActiveFrameSelections(
+    advancingPeriodicScene, null, TimeSpan.FromSeconds(0.2));
+var advancingAfterNormalBoundary = FrameSequenceEngine.GetActiveFrameSelections(
+    advancingPeriodicScene, null, TimeSpan.FromSeconds(1.2));
+var periodicAnimationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
+    rowPeriodic, TimeSpan.FromSeconds(1.2));
+Assert(advancingAtStart.Any(item => item.Frame == advancingNormalA) &&
+       advancingAtStart.Any(item => item.Frame == rowPeriodic) &&
+       advancingAfterNormalBoundary.Any(item => item.Frame == advancingNormalB) &&
+       advancingAfterNormalBoundary.Any(item => item.Frame == rowPeriodic) &&
+       periodicAnimationElapsed is >= 0.99 and <= 1.01,
+    "行指定の定期割込み中も対象外行は進み、割込みのアニメーション経過位置は保持");
 var delayedPeriodicScene = new BoardScene
 {
     Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],

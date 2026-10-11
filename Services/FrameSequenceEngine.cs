@@ -81,27 +81,14 @@ public static class FrameSequenceEngine
         }
         else if (project is null || DeparturePhaseEngine.GetSceneOverride(project, currentTime) is null)
         {
-            var forcedSelections = new List<(int TargetRow, BoardFrame Frame)>();
             foreach (var group in scene.PeriodicFrames.GroupBy(frame => frame.TargetRow))
             {
                 var forced = group.FirstOrDefault(frame => IsPeriodicActive(frame, project, currentTime, now));
                 if (forced is null) continue;
-                forcedSelections.Add((group.Key, forced));
-            }
-            if (forcedSelections.Count > 0)
-            {
-                // 行指定の割込み中に背後の通常フレームが切り替わると、画面全体が再構築されて
-                // 割込み側のスクロールや点滅まで先頭へ戻ってしまう。開始時の通常構成を保持する。
-                var frozenBases = forcedSelections
-                    .Select(forced => GetOrCapturePeriodicBaseSelections(forced.Frame, selections)).ToList();
-                var frozenBase = frozenBases[0];
-                selections.Clear();
-                foreach (var pair in frozenBase) selections[pair.Key] = pair.Value;
-                foreach (var forced in forcedSelections)
-                {
-                    if (forced.TargetRow < 0) selections.Clear();
-                    selections[forced.TargetRow] = forced.Frame;
-                }
+                // 対象外の行は通常のフレーム周期で進める。この切替で再描画されても、
+                // 割込み側のアニメーションは GetFrameAnimationElapsedSeconds で開始からの経過位置へ復帰する。
+                if (group.Key < 0) selections.Clear();
+                selections[group.Key] = forced;
             }
         }
 
@@ -134,6 +121,17 @@ public static class FrameSequenceEngine
         string.Join("|", GetActiveFrameSelections(scene, project, currentTime)
             .Select(selection => $"{selection.TargetRow}:{selection.Frame.Id}"));
 
+    public static double GetFrameAnimationElapsedSeconds(BoardFrame frame, TimeSpan currentTime)
+    {
+        if (!PeriodicRuntimeStates.TryGetValue(frame, out var state)) return 0;
+        lock (state)
+        {
+            if (!state.IsActive) return 0;
+            return PositiveModulo(NormalizeSeconds(currentTime.TotalSeconds) - state.StartSeconds,
+                TimeSpan.FromDays(1).TotalSeconds);
+        }
+    }
+
     private static bool IsPhaseEligible(BoardFrame frame, BoardProject? project, TimeSpan currentTime)
     {
         if (string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)) return true;
@@ -161,7 +159,6 @@ public static class FrameSequenceEngine
                 }
                 state.IsActive = false;
                 state.LastHandledCycle = cycle;
-                state.BaseSelections = null;
                 return false;
             }
 
@@ -172,19 +169,7 @@ public static class FrameSequenceEngine
             state.IsActive = true;
             state.StartSeconds = now;
             state.LastHandledCycle = cycle;
-            state.BaseSelections = null;
             return true;
-        }
-    }
-
-    private static Dictionary<int, BoardFrame> GetOrCapturePeriodicBaseSelections(
-        BoardFrame frame, IReadOnlyDictionary<int, BoardFrame> currentSelections)
-    {
-        var state = PeriodicRuntimeStates.GetOrCreateValue(frame);
-        lock (state)
-        {
-            state.BaseSelections ??= currentSelections.ToDictionary(pair => pair.Key, pair => pair.Value);
-            return state.BaseSelections.ToDictionary(pair => pair.Key, pair => pair.Value);
         }
     }
 
@@ -237,13 +222,7 @@ public static class FrameSequenceEngine
         foreach (var run in tile.TextRuns)
         {
             hash.Add(TileContentResolver.Resolve(run, project, currentTime));
-            hash.Add(run.BreakBefore);
-            hash.Add(run.FontFamily);
-            hash.Add(run.FontSize);
-            hash.Add(run.TextColor);
-            hash.Add(run.Bold);
-            hash.Add(run.CharacterSpacing);
-            hash.Add(run.CharacterSpacingOverrides);
+            hash.Add(ProjectStore.ResolveTextPresentation(run, project, currentTime));
         }
 
         var signature = hash.ToHashCode();
@@ -273,9 +252,10 @@ public static class FrameSequenceEngine
         var current = 0d;
         foreach (var (run, index) in tile.TextRuns.Select((run, index) => (run, index)))
         {
+            var presentation = ProjectStore.ResolveTextPresentation(run, project, currentTime);
             var size = index == 0
-                ? Math.Max(6, run.FontSize * style.FontSize / Math.Max(6, tile.FontSize))
-                : Math.Max(6, run.FontSize);
+                ? Math.Max(6, presentation.FontSize * style.FontSize / Math.Max(6, tile.FontSize))
+                : Math.Max(6, presentation.FontSize);
             var value = TileContentResolver.Resolve(run, project, currentTime);
             foreach (var character in value)
             {
@@ -287,7 +267,7 @@ public static class FrameSequenceEngine
                 else
                 {
                     // マークアップ記号も含めて数える保守的なフォールバック。UIスレッドでは実字形測定を使う。
-                    current += size * 1.5 + Math.Max(0, run.CharacterSpacing);
+                    current += size * 1.5 + Math.Max(0, presentation.CharacterSpacing);
                 }
             }
         }
@@ -309,6 +289,5 @@ public static class FrameSequenceEngine
         public bool IsActive { get; set; }
         public double StartSeconds { get; set; }
         public long LastHandledCycle { get; set; } = long.MinValue;
-        public Dictionary<int, BoardFrame>? BaseSelections { get; set; }
     }
 }
