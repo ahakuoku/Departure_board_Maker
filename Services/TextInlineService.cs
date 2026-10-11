@@ -12,15 +12,20 @@ namespace DepartureBoardSimulator.Services;
 public static class TextInlineService
 {
     private static readonly Regex MarkupPattern = new(
-        @"\[(?<close>/)?(?<name>font|size|color|spacing|bold)(?:=(?<value>[^\]\r\n]*))?\]",
+        @"\[(?<close>/)?(?<name>font|size|color|spacing|bold|blink)(?:=(?<value>[^\]\r\n]*))?\]",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static string Populate(TextBlock block, BoardTile tile, BoardProject project,
-        TimeSpan currentTime, EffectiveTileStyle style)
+        TimeSpan currentTime, EffectiveTileStyle style,
+        Func<BoardTextRun, FrameworkElement?>? replacementFactory = null)
     {
         ProjectStore.Normalize(tile);
         var values = new List<string>();
         block.Inlines.Clear();
+        block.ClearValue(TextBlock.LineHeightProperty);
+        block.LineStackingStrategy = LineStackingStrategy.MaxHeight;
+        var hasVerticalSpacing = false;
+        var lineHeight = 1d;
         foreach (var (run, runIndex) in tile.TextRuns.Select((run, index) => (run, index)))
         {
             var value = TileContentResolver.Resolve(run, project, currentTime);
@@ -42,8 +47,22 @@ public static class TextInlineService
                 effectiveSize,
                 ToBrush(effectiveColor, Brushes.Orange),
                 presentation.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal,
-                presentation.CharacterSpacing);
+                presentation.CharacterSpacing,
+                0);
+            if (Math.Abs(presentation.VerticalCharacterSpacing) > 0.001) hasVerticalSpacing = true;
+            lineHeight = Math.Max(lineHeight, effectiveSize + presentation.VerticalCharacterSpacing);
+            if (replacementFactory?.Invoke(run) is { } replacement)
+            {
+                block.Inlines.Add(new InlineUIContainer(replacement)
+                    { BaselineAlignment = BaselineAlignment.Center });
+                continue;
+            }
             AddMarkupText(block, value, baseStyle, presentation.CharacterSpacingOverrides);
+        }
+        if (hasVerticalSpacing)
+        {
+            block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            block.LineHeight = Math.Max(1, lineHeight);
         }
         var text = string.Concat(values);
         block.Tag = text;
@@ -51,12 +70,20 @@ public static class TextInlineService
     }
 
     public static void PopulateLiteral(TextBlock block, string? text, string fontFamily, double fontSize,
-        Brush foreground, FontWeight fontWeight, double characterSpacing = 0)
+        Brush foreground, FontWeight fontWeight, double characterSpacing = 0,
+        double verticalCharacterSpacing = 0)
     {
         var value = text ?? "";
         block.Inlines.Clear();
         AddMarkupText(block, value,
-            new InlineStyle(new FontFamily(fontFamily), Math.Max(1, fontSize), foreground, fontWeight, characterSpacing), "");
+            new InlineStyle(new FontFamily(fontFamily), Math.Max(1, fontSize), foreground, fontWeight,
+                characterSpacing, 0), "");
+        if (Math.Abs(verticalCharacterSpacing) > 0.001)
+        {
+            block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            block.LineHeight = Math.Max(1, fontSize + verticalCharacterSpacing);
+        }
+        else block.ClearValue(TextBlock.LineHeightProperty);
         block.Tag = value;
     }
 
@@ -177,6 +204,13 @@ public static class TextInlineService
             case "bold" when string.IsNullOrEmpty(value):
                 changed = current with { FontWeight = FontWeights.Bold };
                 return true;
+            case "blink" when string.IsNullOrWhiteSpace(value):
+                changed = current with { BlinkIntervalSeconds = 1 };
+                return true;
+            case "blink" when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
+                out var blinkInterval):
+                changed = current with { BlinkIntervalSeconds = Math.Clamp(blinkInterval, 0.05, 3600) };
+                return true;
             default:
                 return false;
         }
@@ -197,7 +231,8 @@ public static class TextInlineService
     private static void AddLine(TextBlock block, string text, InlineStyle style, string[] legacyOverrides,
         bool hasLegacyOverrides, ref int characterIndex)
     {
-        if (!hasLegacyOverrides && Math.Abs(style.CharacterSpacing) < 0.001)
+        if (!hasLegacyOverrides && Math.Abs(style.CharacterSpacing) < 0.001 &&
+            style.BlinkIntervalSeconds <= 0)
         {
             block.Inlines.Add(new Run(text)
             {
@@ -227,6 +262,17 @@ public static class TextInlineService
                 Margin = new Thickness(0, 0, spacing, 0),
                 TextWrapping = TextWrapping.NoWrap
             };
+            if (style.BlinkIntervalSeconds > 0)
+            {
+                var interval = TimeSpan.FromSeconds(style.BlinkIntervalSeconds);
+                var cycle = interval + interval;
+                var blink = new DoubleAnimationUsingKeyFrames
+                    { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
+                blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+                blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(interval)));
+                blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(cycle)));
+                character.BeginAnimation(UIElement.OpacityProperty, blink);
+            }
             block.Inlines.Add(new InlineUIContainer(character) { BaselineAlignment = BaselineAlignment.Baseline });
             characterIndex++;
         }
@@ -236,6 +282,6 @@ public static class TextInlineService
         => BrushCacheService.Get(value, fallback);
 
     private sealed record InlineStyle(FontFamily FontFamily, double FontSize, Brush Foreground,
-        FontWeight FontWeight, double CharacterSpacing);
+        FontWeight FontWeight, double CharacterSpacing, double BlinkIntervalSeconds);
     private sealed record StyledSegment(string Text, InlineStyle Style);
 }

@@ -163,6 +163,9 @@ public sealed class BoardTile
     public Dictionary<string, string> ImagePathsByContent { get; set; } = [];
     /// <summary>旧形式互換: セル内の全表示内容を結合したキーによる前面画像。</summary>
     public Dictionary<string, string> ForegroundImagePathsByContent { get; set; } = [];
+    /// <summary>発時刻を0～9とコロンの前面画像で組み立てる。</summary>
+    public bool UseTimeGlyphForegroundImages { get; set; }
+    public Dictionary<string, string> TimeGlyphForegroundImagePaths { get; set; } = [];
     public string? Text { get; set; }
     public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
     public int DepartureOffset { get; set; }
@@ -200,6 +203,8 @@ public sealed class BoardTextRun
     public bool Bold { get; set; }
     /// <summary>各文字の後に加える基本字間（px）。</summary>
     public double CharacterSpacing { get; set; }
+    /// <summary>改行された文字列の行間へ加える縦方向の字間（px）。</summary>
+    public double VerticalCharacterSpacing { get; set; }
     /// <summary>旧版のカンマ区切り字間データを読み込むための互換項目。新規編集では範囲書式を使う。</summary>
     public string CharacterSpacingOverrides { get; set; } = "";
 }
@@ -214,6 +219,7 @@ public sealed record BoardTextPresentation
     public string TextColor { get; set; } = "#FFFFA000";
     public bool Bold { get; set; }
     public double CharacterSpacing { get; set; }
+    public double VerticalCharacterSpacing { get; set; }
     public string CharacterSpacingOverrides { get; set; } = "";
 }
 

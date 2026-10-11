@@ -785,6 +785,28 @@ BoardLayoutService.RemoveLastRow(layoutProject);
 BoardLayoutService.RemoveLastColumn(layoutProject);
 Assert(layoutProject.Rows == 1 && layoutProject.Columns == 1, "行列の削除");
 
+var mediaTile = new BoardTile
+{
+    UseTimeGlyphForegroundImages = true,
+    TimeGlyphForegroundImagePaths = new Dictionary<string, string>
+    {
+        ["0"] = @"D:\images\0.svg",
+        [":"] = @"D:\images\colon.png"
+    },
+    TextRuns = [new BoardTextRun { Text = "縦字間", VerticalCharacterSpacing = 7.5 }]
+};
+var mediaProject = new BoardProject
+{
+    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles = [mediaTile] }] }]
+};
+var mediaRestored = ProjectStore.Deserialize(ProjectStore.Serialize(mediaProject));
+var restoredMediaTile = mediaRestored.Scenes[0].Frames[0].Tiles[0];
+Assert(restoredMediaTile.UseTimeGlyphForegroundImages &&
+       restoredMediaTile.TimeGlyphForegroundImagePaths["0"] == @"D:\images\0.svg" &&
+       restoredMediaTile.TimeGlyphForegroundImagePaths[":"] == @"D:\images\colon.png" &&
+       Math.Abs(restoredMediaTile.TextRuns[0].VerticalCharacterSpacing - 7.5) < 0.001,
+    "時刻分割前面画像と縦字間の保存復元");
+
 var realBase = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 var simulatedBase = new DateTime(2026, 1, 1, 10, 0, 0);
 var clock = new SimulationClock(simulatedBase, realBase);
@@ -834,6 +856,7 @@ Console.WriteLine("OK: 種別・遅延スタイル、シーン複製、スタイ
 Console.WriteLine("OK: 旧形式移行、複数文字・フォント・途中色、任意フレーム、フレーム別結合、セル別LED設定");
 Console.WriteLine("OK: 遅延反映、停車／通過別の運行フェーズ、シーン切替、行保持・繰り上げ");
 Console.WriteLine("OK: セル結合/解除、行列削除");
+Console.WriteLine("OK: 時刻分割前面画像・SVGパス・縦字間の保存復元");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");
 

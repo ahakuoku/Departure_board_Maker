@@ -69,7 +69,6 @@ public partial class MainWindow : Window
         new(DeparturePhaseTarget.StoppingTrains, "停車列車のみ"),
         new(DeparturePhaseTarget.PassingTrains, "通過列車のみ")
     ];
-    private readonly Dictionary<string, BitmapImage> _imageCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<BoardTile, PreviewTileVisual> _previewTileVisuals = [];
     private OudiaDocument? _oudia;
     private string? _projectPath;
@@ -302,7 +301,7 @@ public partial class MainWindow : Window
         var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
         var imagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay);
-        if (CreateTileImage(imagePath) is { } image) border.Child = image;
+        if (CreateTileImage(imagePath, tile) is { } image) border.Child = image;
         LedMaskService.ApplyCellMask(_project, tile, border);
         return border;
     }
@@ -336,8 +335,8 @@ public partial class MainWindow : Window
         {
             switch (animationType)
             {
-                case TileAnimationType.Marquee when primary.Text is not null:
-                    StartMarquee(border, primary.Root, primary.Text,
+                case TileAnimationType.Marquee when primary.Text is not null || primary.ForegroundVisuals.Count > 0:
+                    StartMarquee(border, primary.Root, primary.Text, primary.ForegroundVisuals,
                         TileAnimationEngine.GetScrollSpeed(tile), !frame.WaitForMarqueeCompletion, animationElapsed);
                     break;
                 case TileAnimationType.Blink:
@@ -360,7 +359,8 @@ public partial class MainWindow : Window
         if (!_isEditing && primary.Text is not null)
             _previewTileVisuals[tile] = new PreviewTileVisual(border, background, primary.Root, primary.Text,
                 frame, animationType, animationInterval, frame.WaitForMarqueeCompletion, style,
-                TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay), foregroundImagePath);
+                TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay), foregroundImagePath,
+                primary.ForegroundVisuals);
         return border;
     }
 
@@ -368,7 +368,9 @@ public partial class MainWindow : Window
         EffectiveTileStyle style, bool ensureTextBlock = false)
     {
         var root = new Grid();
-        if (CreateTileImage(imagePath) is { } image) root.Children.Add(image);
+        if (CreateTileImage(imagePath, tile) is { } image) root.Children.Add(image);
+
+        TimeGlyphImageService.TryResolve(tile, _project, currentTime, out var timeImageRun, out var timeImagePaths);
 
         TextBlock? textBlock = null;
         if (ensureTextBlock || tile.TextRuns.Count > 0)
@@ -383,7 +385,10 @@ public partial class MainWindow : Window
                 Margin = new Thickness(0),
                 Padding = new Thickness(8, 6, 8, 8)
             };
-            PopulateRuns(textBlock, tile, currentTime, style);
+            TextInlineService.Populate(textBlock, tile, _project, currentTime, style,
+                run => ReferenceEquals(run, timeImageRun)
+                    ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
+                    : null);
             LedMaskService.ApplySourcePixelRasterization(_project, tile, textBlock);
             if (_isEditing)
                 root.Children.Add(new Viewbox
@@ -394,14 +399,19 @@ public partial class MainWindow : Window
             else
                 root.Children.Add(textBlock);
         }
-        if (CreateTileImage(foregroundImagePath) is { } foreground) root.Children.Add(foreground);
-        return new ContentLayer(root, textBlock);
+        var foregroundVisuals = new List<FrameworkElement>();
+        if (CreateTileImage(foregroundImagePath, tile) is { } foreground)
+        {
+            root.Children.Add(foreground);
+            foregroundVisuals.Add(foreground);
+        }
+        return new ContentLayer(root, textBlock, foregroundVisuals);
     }
 
     private ContentLayer CreateLegacyContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style)
     {
         var root = new Grid();
-        if (CreateTileImage(imagePath) is { } image) root.Children.Add(image);
+        if (CreateTileImage(imagePath, tile) is { } image) root.Children.Add(image);
         var block = new TextBlock
         {
             Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
@@ -411,10 +421,11 @@ public partial class MainWindow : Window
         };
         var defaultRun = tile.TextRuns.FirstOrDefault();
         TextInlineService.PopulateLiteral(block, text, defaultRun?.FontFamily ?? "Yu Gothic UI", style.FontSize,
-            block.Foreground, block.FontWeight, defaultRun?.CharacterSpacing ?? 0);
+            block.Foreground, block.FontWeight, defaultRun?.CharacterSpacing ?? 0,
+            defaultRun?.VerticalCharacterSpacing ?? 0);
         LedMaskService.ApplySourcePixelRasterization(_project, tile, block);
         root.Children.Add(block);
-        return new ContentLayer(root, block);
+        return new ContentLayer(root, block, []);
     }
 
     private void PopulateRuns(TextBlock block, BoardTile tile, TimeSpan currentTime, EffectiveTileStyle style)
@@ -422,44 +433,56 @@ public partial class MainWindow : Window
         TextInlineService.Populate(block, tile, _project, currentTime, style);
     }
 
-    private Image? CreateTileImage(string? imagePath)
+    private Image? CreateTileImage(string? imagePath, BoardTile tile)
     {
-        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return null;
-        try
-        {
-            if (!_imageCache.TryGetValue(imagePath, out var bitmap))
-            {
-                bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.UriSource = new Uri(imagePath, UriKind.Absolute);
-                bitmap.EndInit();
-                bitmap.Freeze();
-                _imageCache[imagePath] = bitmap;
-            }
-            var image = new Image { Source = bitmap, Stretch = Stretch.Fill };
-            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
-            return image;
-        }
-        catch
-        {
-            return null; // 壊れた画像でも編集画面全体は表示する
-        }
+        var width = _project.ColumnWidths.Skip(tile.Column).Take(tile.ColumnSpan).Sum();
+        var height = _project.RowHeights.Skip(tile.Row).Take(tile.RowSpan).Sum();
+        var source = ImageAssetService.Load(imagePath, width, height);
+        if (source is null) return null;
+        var image = new Image { Source = source, Stretch = Stretch.Fill };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
+        return image;
     }
 
-    private static void StartMarquee(Border viewport, Grid root, TextBlock text,
+    private FrameworkElement CreateTimeGlyphPanel(BoardTile tile, BoardTextRun run,
+        IReadOnlyList<string> paths, TimeSpan currentTime)
+    {
+        var presentation = ProjectStore.ResolveTextPresentation(run, _project, currentTime);
+        var height = Math.Max(1, presentation.FontSize * 1.2);
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        foreach (var path in paths)
+        {
+            var source = ImageAssetService.Load(path, 0, height, preserveAspect: true);
+            if (source is null) continue;
+            var image = new Image { Source = source, Height = height, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
+            panel.Children.Add(image);
+        }
+        return panel;
+    }
+
+    private static void StartMarquee(Border viewport, Grid root, TextBlock? text,
+        IReadOnlyList<FrameworkElement> foregroundVisuals,
         double pixelsPerSecond, bool repeat = true, double elapsedSeconds = 0)
     {
-        text.HorizontalAlignment = HorizontalAlignment.Left;
-        text.VerticalAlignment = VerticalAlignment.Top;
-        text.TextAlignment = TextAlignment.Left;
-        text.TextWrapping = TextWrapping.NoWrap;
-        text.Margin = new Thickness(0);
+        if (text is not null)
+        {
+            text.HorizontalAlignment = HorizontalAlignment.Left;
+            text.VerticalAlignment = VerticalAlignment.Top;
+            text.TextAlignment = TextAlignment.Left;
+            text.TextWrapping = TextWrapping.NoWrap;
+            text.Margin = new Thickness(0);
+        }
 
-        Canvas canvas;
-        if (text.Parent is Canvas existingCanvas)
+        Canvas? canvas = null;
+        if (text?.Parent is Canvas existingCanvas)
             canvas = existingCanvas;
-        else
+        else if (text is not null)
         {
             if (text.Parent is Panel parent) parent.Children.Remove(text);
             if (text.Parent is Decorator decorator) decorator.Child = null;
@@ -468,33 +491,56 @@ public partial class MainWindow : Window
             root.Children.Add(canvas);
         }
 
-        var transform = text.RenderTransform as TranslateTransform ?? new TranslateTransform();
-        text.RenderTransform = transform;
+        var transform = text?.RenderTransform as TranslateTransform ?? new TranslateTransform();
+        if (text is not null) text.RenderTransform = transform;
 
         void Configure()
         {
             transform.BeginAnimation(TranslateTransform.XProperty, null);
             transform.X = 0;
-            text.Width = double.NaN;
-            text.Height = double.NaN;
-            var inkBounds = TextInlineService.MeasureInkBounds(text);
-            var textWidth = Math.Max(1, Math.Ceiling(inkBounds.Width));
+            var inkBounds = Rect.Empty;
+            if (text is not null)
+            {
+                text.Width = double.NaN;
+                text.Height = double.NaN;
+                inkBounds = TextInlineService.MeasureInkBounds(text);
+            }
+            var contentWidth = inkBounds.IsEmpty ? 0 : Math.Ceiling(inkBounds.Width);
+            foreach (var visual in foregroundVisuals)
+            {
+                visual.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                contentWidth = Math.Max(contentWidth, Math.Ceiling(visual.DesiredSize.Width));
+            }
+            contentWidth = Math.Max(1, contentWidth);
             // 横方向だけをセル幅で切り、上下は指定フォントサイズのままはみ出しを許す。
             root.Clip = new RectangleGeometry(new Rect(0, -100000,
                 Math.Max(1, viewport.ActualWidth), 200000 + Math.Max(1, viewport.ActualHeight)));
-            Canvas.SetTop(text, Math.Round(viewport.ActualHeight / 2 - (inkBounds.Top + inkBounds.Height / 2)));
+            if (text is not null && canvas is not null)
+                Canvas.SetTop(text, Math.Round(viewport.ActualHeight / 2 - (inkBounds.Top + inkBounds.Height / 2)));
 
-            if (textWidth <= viewport.ActualWidth)
+            if (contentWidth <= viewport.ActualWidth)
             {
-                Canvas.SetLeft(text, Math.Round((viewport.ActualWidth - inkBounds.Width) / 2 - inkBounds.Left));
+                if (text is not null && canvas is not null)
+                    Canvas.SetLeft(text, Math.Round((viewport.ActualWidth - inkBounds.Width) / 2 - inkBounds.Left));
                 return;
             }
 
-            Canvas.SetLeft(text, 0);
+            if (text is not null && canvas is not null) Canvas.SetLeft(text, 0);
+            var start = viewport.ActualWidth - (inkBounds.IsEmpty ? 0 : inkBounds.Left);
+            var end = -(inkBounds.IsEmpty ? contentWidth : Math.Max(inkBounds.Right, contentWidth)) - 4;
             var animation = TextInlineService.CreatePixelMarqueeAnimation(
-                viewport.ActualWidth - inkBounds.Left, -inkBounds.Right - 4, pixelsPerSecond, repeat);
+                start, end, pixelsPerSecond, repeat);
             var clock = (AnimationClock)animation.CreateClock(true);
             transform.ApplyAnimationClock(TranslateTransform.XProperty, clock);
+            foreach (var visual in foregroundVisuals)
+            {
+                var visualTransform = visual.RenderTransform as TranslateTransform ?? new TranslateTransform();
+                visual.RenderTransform = visualTransform;
+                var visualClock = (AnimationClock)animation.CreateClock(true);
+                visualTransform.ApplyAnimationClock(TranslateTransform.XProperty, visualClock);
+                SeekAnimationClock(visualClock, elapsedSeconds,
+                    animation.Duration.HasTimeSpan ? animation.Duration.TimeSpan.TotalSeconds : 0, repeat);
+            }
             SeekAnimationClock(clock, elapsedSeconds,
                 animation.Duration.HasTimeSpan ? animation.Duration.TimeSpan.TotalSeconds : 0, repeat);
         }
@@ -542,6 +588,11 @@ public partial class MainWindow : Window
             var textChanged = !Equals(visual.Text.Tag, text);
             var style = TileStyleResolver.Resolve(tile, _project, now);
             var styleChanged = visual.Style != style;
+            if ((textChanged || styleChanged) && tile.UseTimeGlyphForegroundImages)
+            {
+                RenderCurrentScene();
+                return;
+            }
             var backgroundImagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, now);
             var foregroundImagePath = TileImageResolver.ResolveForegroundPath(tile, _project, now);
             if (!string.Equals(visual.BackgroundImagePath, backgroundImagePath, StringComparison.OrdinalIgnoreCase) ||
@@ -571,7 +622,7 @@ public partial class MainWindow : Window
                 _previewTileVisuals[tile] = visual with { Style = style };
             }
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
-                StartMarquee(visual.Viewport, visual.Root, visual.Text,
+                StartMarquee(visual.Viewport, visual.Root, visual.Text, visual.ForegroundVisuals,
                     TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion,
                     FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, now));
         }
@@ -706,6 +757,8 @@ public partial class MainWindow : Window
         BackgroundColorBox.Text = tile?.BackgroundColor ?? "#FF000000";
         ContentSpecificImagesCheck.IsChecked = tile?.UseContentSpecificImages ?? false;
         LoadImageEditor(tile, selectedRun);
+        TimeGlyphImagesCheck.IsChecked = tile?.UseTimeGlyphForegroundImages ?? false;
+        UpdateTimeGlyphImagesSummary(tile);
         CellLedEffectCheck.IsChecked = tile?.UseLedEffect ?? true;
         RowHeightBox.Text = _project.RowHeights[bounds.Row1].ToString("0.##", CultureInfo.InvariantCulture);
         ColumnWidthBox.Text = _project.ColumnWidths[bounds.Column1].ToString("0.##", CultureInfo.InvariantCulture);
@@ -770,6 +823,9 @@ public partial class MainWindow : Window
         run.Bold = TextRunBoldCheck.IsChecked == true;
         run.CharacterSpacing = double.TryParse(CharacterSpacingBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing)
             ? Math.Clamp(spacing, -100, 100) : 0;
+        run.VerticalCharacterSpacing = double.TryParse(VerticalCharacterSpacingBox.Text,
+            NumberStyles.Float, CultureInfo.InvariantCulture, out var verticalSpacing)
+            ? Math.Clamp(verticalSpacing, -100, 100) : 0;
         // 旧版のカンマ区切り指定は、選択範囲へ挿入する書式構文へ置き換える。
         run.CharacterSpacingOverrides = "";
         if (run.ContentSource != TileContentSource.StaticText && !string.IsNullOrEmpty(templateKey))
@@ -787,6 +843,7 @@ public partial class MainWindow : Window
         ProjectStore.SyncLegacyText(tile);
         tile.Layer = int.TryParse(LayerBox.Text, out var layer) ? layer : 0;
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
+        tile.UseTimeGlyphForegroundImages = TimeGlyphImagesCheck.IsChecked == true;
         tile.UseContentSpecificImages = ContentSpecificImagesCheck.IsChecked == true;
         if (applyScope != TemplateApplyScope.None &&
             (ApplyPartBackgroundImageCheck.IsChecked == true || ApplyPartForegroundImageCheck.IsChecked == true))
@@ -852,6 +909,7 @@ public partial class MainWindow : Window
         if (ApplyPartSizeCheck.IsChecked == true) parts |= TextTemplateApplyParts.FontSize;
         if (ApplyPartBoldCheck.IsChecked == true) parts |= TextTemplateApplyParts.Bold;
         if (ApplyPartSpacingCheck.IsChecked == true) parts |= TextTemplateApplyParts.CharacterSpacing;
+        if (ApplyPartVerticalSpacingCheck.IsChecked == true) parts |= TextTemplateApplyParts.VerticalCharacterSpacing;
         if (ApplyPartAffixesCheck.IsChecked == true) parts |= TextTemplateApplyParts.PrefixSuffix;
         if (ApplyPartBreakCheck.IsChecked == true) parts |= TextTemplateApplyParts.BreakBefore;
         return parts;
@@ -888,6 +946,7 @@ public partial class MainWindow : Window
         TextColorBox.Text = presentation.TextColor;
         TextRunBoldCheck.IsChecked = presentation.Bold;
         CharacterSpacingBox.Text = presentation.CharacterSpacing.ToString("0.##", CultureInfo.InvariantCulture);
+        VerticalCharacterSpacingBox.Text = presentation.VerticalCharacterSpacing.ToString("0.##", CultureInfo.InvariantCulture);
     }
 
     private void LoadImageEditor(BoardTile? tile, BoardTextRun? run)
@@ -946,6 +1005,12 @@ public partial class MainWindow : Window
     private void InsertSpacingMarkup_Click(object sender, RoutedEventArgs e) =>
         InsertMarkup("spacing", double.TryParse(CharacterSpacingBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing)
             ? Math.Clamp(spacing, -100, 100).ToString("0.##", CultureInfo.InvariantCulture) : "0");
+
+    private void InsertBlinkMarkup_Click(object sender, RoutedEventArgs e) =>
+        InsertMarkup("blink", double.TryParse(AnimationIntervalBox.Text, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var interval)
+            ? Math.Clamp(interval, 0.05, 3600).ToString("0.##", CultureInfo.InvariantCulture)
+            : "1");
 
     private void InsertMarkup(string name, string value)
     {
@@ -1024,7 +1089,7 @@ public partial class MainWindow : Window
 
     private void BrowseImage_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|すべてのファイル (*.*)|*.*" };
+        var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|すべてのファイル (*.*)|*.*" };
         if (dialog.ShowDialog() == true) ImagePathBox.Text = dialog.FileName;
     }
 
@@ -1032,11 +1097,83 @@ public partial class MainWindow : Window
 
     private void BrowseForegroundImage_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif|すべてのファイル (*.*)|*.*" };
+        var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|すべてのファイル (*.*)|*.*" };
         if (dialog.ShowDialog() == true) ForegroundImagePathBox.Text = dialog.FileName;
     }
 
     private void ClearForegroundImage_Click(object sender, RoutedEventArgs e) => ForegroundImagePathBox.Text = "";
+
+    private void BrowseTimeGlyphImages_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentFrame is not { } frame || SelectedBounds is not { } bounds) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "0～9 とコロンの画像を選択（ファイル名: 0～9、colon）",
+            Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|すべてのファイル (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dialog.ShowDialog() != true) return;
+        var recognized = dialog.FileNames
+            .Select(path => (Key: GetTimeGlyphKey(path), Path: path))
+            .Where(item => item.Key is not null)
+            .ToList();
+        if (recognized.Count == 0)
+        {
+            MessageBox.Show("ファイル名を 0～9 または colon（コロン）にしてください。",
+                "時刻の前面画像", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        CaptureHistory();
+        var tile = FindTileContaining(frame, new CellAddress(bounds.Row1, bounds.Column1));
+        if (tile is null)
+        {
+            tile = new BoardTile { Row = bounds.Row1, Column = bounds.Column1 };
+            frame.Tiles.Add(tile);
+            ProjectStore.Normalize(tile);
+        }
+        foreach (var item in recognized) tile.TimeGlyphForegroundImagePaths[item.Key!] = item.Path;
+        tile.UseTimeGlyphForegroundImages = true;
+        TimeGlyphImagesCheck.IsChecked = true;
+        UpdateTimeGlyphImagesSummary(tile);
+        RenderCurrentScene();
+    }
+
+    private void ClearTimeGlyphImages_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentFrame is not { } frame || _selectionStart is null) return;
+        var tile = FindTileContaining(frame, _selectionStart.Value);
+        if (tile is null) return;
+        CaptureHistory();
+        tile.TimeGlyphForegroundImagePaths.Clear();
+        tile.UseTimeGlyphForegroundImages = false;
+        TimeGlyphImagesCheck.IsChecked = false;
+        UpdateTimeGlyphImagesSummary(tile);
+        RenderCurrentScene();
+    }
+
+    private static string? GetTimeGlyphKey(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path).Trim();
+        if (name.Length == 1 && char.IsAsciiDigit(name[0])) return name;
+        return name.ToLowerInvariant() switch
+        {
+            "colon" or "colon-half" or "colon_full" or "colon-full" or "colonfull" or "コロン" => ":",
+            _ => null
+        };
+    }
+
+    private void UpdateTimeGlyphImagesSummary(BoardTile? tile)
+    {
+        if (tile?.TimeGlyphForegroundImagePaths is not { Count: > 0 } paths)
+        {
+            TimeGlyphImagesSummary.Text = "未設定（0～9 と colon の各ファイルをまとめて選択）";
+            return;
+        }
+        var keys = "0123456789:".Where(character => paths.ContainsKey(character.ToString())).ToArray();
+        var missing = "0123456789:".Where(character => !paths.ContainsKey(character.ToString())).ToArray();
+        TimeGlyphImagesSummary.Text = $"設定済み: {string.Join(", ", keys)}" +
+                                      (missing.Length == 0 ? "" : $" / 未設定: {string.Join(", ", missing)}");
+    }
 
     private void MergeCells_Click(object sender, RoutedEventArgs e)
     {
@@ -2504,10 +2641,11 @@ public partial class MainWindow : Window
 
     private readonly record struct CellAddress(int Row, int Column);
     private readonly record struct SelectionBounds(int Row1, int Column1, int Row2, int Column2);
-    private sealed record ContentLayer(Grid Root, TextBlock? Text);
+    private sealed record ContentLayer(Grid Root, TextBlock? Text, IReadOnlyList<FrameworkElement> ForegroundVisuals);
     private sealed record PreviewTileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
         BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
-        EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath);
+        EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath,
+        IReadOnlyList<FrameworkElement> ForegroundVisuals);
     private enum TemplateApplyScope { None, SameDisplayAllCells, CurrentCellAllDisplays }
     private sealed record FrameRowOption(int Row, string Label);
     private sealed record FramePhaseOption(string Id, string Label);

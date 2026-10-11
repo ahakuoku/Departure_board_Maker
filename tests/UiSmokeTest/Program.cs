@@ -44,6 +44,7 @@ internal static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         ValidateInlineMarkup();
+        ValidateSvgAndTimeGlyphImages();
         ValidateMarqueeWaitDuration();
         var timeline = new TimelineWindow(project, () => { }, () => { }) { Opacity = 0, ShowInTaskbar = false };
         var display = new DisplayWindow { Opacity = 0, ShowInTaskbar = false };
@@ -129,7 +130,7 @@ internal static class Program
     {
         var project = new BoardProject
         {
-            NoticeText = "[bold][font=JF Dot jiskan24][size=24][color=#FFFF4000][spacing=2]案内[/spacing][/color][/size][/font][/bold]"
+            NoticeText = "[bold][font=JF Dot jiskan24][size=24][color=#FFFF4000][spacing=2][blink=0.5]案内[/blink][/spacing][/color][/size][/font][/bold]"
         };
         var tile = new BoardTile
         {
@@ -143,9 +144,21 @@ internal static class Program
         if (characters.Count != 2 || characters.Any(character => character.FontFamily.Source != "JF Dot jiskan24") ||
             characters.Any(character => Math.Abs(character.FontSize - 24) > 0.001) ||
             characters.Any(character => Math.Abs(character.Margin.Right - 2) > 0.001) ||
+            characters.Any(character => !character.HasAnimatedProperties) ||
             characters.Any(character => character.FontWeight != FontWeights.Bold) ||
             characters.Any(character => character.Foreground is not SolidColorBrush brush || brush.Color != Color.FromRgb(255, 64, 0)))
             throw new InvalidOperationException("選択範囲のフォント・大きさ・色・太字・字間構文を描画できませんでした。");
+
+        var verticalBlock = new TextBlock();
+        var verticalTile = new BoardTile
+        {
+            TextRuns = [new BoardTextRun { Text = "上\n下", FontSize = 28, VerticalCharacterSpacing = 6 }]
+        };
+        TextInlineService.Populate(verticalBlock, verticalTile, new BoardProject(), TimeSpan.Zero,
+            new EffectiveTileStyle("#FFFFA000", "#FF000000", 28, false, null, 1));
+        if (verticalBlock.LineStackingStrategy != LineStackingStrategy.BlockLineHeight ||
+            Math.Abs(verticalBlock.LineHeight - 34) > 0.001)
+            throw new InvalidOperationException("文字全体の縦字間が行高に反映されませんでした。");
 
         var typeRun = new BoardTextRun
         {
@@ -179,9 +192,55 @@ internal static class Program
                 frame is not System.Windows.Media.Animation.DiscreteDoubleKeyFrame discrete ||
                 Math.Abs(discrete.Value - Math.Round(discrete.Value)) > 0.001))
             throw new InvalidOperationException("スクロールが整数px単位になっていません。");
-        Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・太字・字間）");
+        Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・太字・字間・点滅）");
+        Console.WriteLine("OK: 文字全体の縦字間");
         Console.WriteLine("OK: 同一セル内の列車種別ごとの文字色分離");
         Console.WriteLine("OK: LEDスクロールの整数px移動");
+    }
+
+    private static void ValidateSvgAndTimeGlyphImages()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"departure-board-svg-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var svgPath = Path.Combine(directory, "8.svg");
+            File.WriteAllText(svgPath,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"12\"><rect width=\"8\" height=\"12\" fill=\"#ffa000\"/></svg>");
+            var source = ImageAssetService.Load(svgPath, 32, 16) as BitmapSource;
+            if (source is null || source.PixelWidth != 32 || source.PixelHeight != 16)
+                throw new InvalidOperationException("SVGがセルの論理解像度でラスタ化されませんでした。");
+
+            var paths = "0123456789:".ToDictionary(character => character.ToString(), _ => svgPath);
+            var timeRun = new BoardTextRun { ContentSource = TileContentSource.DepartureTime };
+            var tile = new BoardTile
+            {
+                UseLedEffect = true,
+                UseTimeGlyphForegroundImages = true,
+                TimeGlyphForegroundImagePaths = paths,
+                TextRuns = [timeRun]
+            };
+            var project = new BoardProject
+            {
+                LedModeEnabled = true,
+                Departures = [new Departure { DepartureTime = new TimeSpan(18, 27, 0) }]
+            };
+            if (!TimeGlyphImageService.TryResolve(tile, project, TimeSpan.Zero, out var resolvedRun,
+                    out var glyphPaths) || !ReferenceEquals(resolvedRun, timeRun) || glyphPaths.Count != 5)
+                throw new InvalidOperationException("発時刻を0～9とコロンの画像に分解できませんでした。");
+            var image = new Image { Source = source };
+            LedMaskService.ApplySourcePixelRasterization(project, tile, image);
+            var layer = new Grid();
+            layer.Children.Add(image);
+            LedMaskService.ApplyCellMask(project, tile, layer);
+            if (layer.OpacityMask is null || RenderOptions.GetBitmapScalingMode(image) != BitmapScalingMode.NearestNeighbor)
+                throw new InvalidOperationException("SVGにLEDマスクと最近傍拡大を適用できませんでした。");
+            Console.WriteLine("OK: SVGの論理解像度変換・LEDマスク併用・時刻分割画像");
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
     }
 
     private static void ValidateMarqueeWaitDuration()

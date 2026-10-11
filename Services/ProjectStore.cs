@@ -16,7 +16,9 @@ public enum TextTemplateApplyParts
     CharacterSpacing = 1 << 5,
     PrefixSuffix = 1 << 6,
     BreakBefore = 1 << 7,
-    All = Template | FontFamily | FontSize | TextColor | Bold | CharacterSpacing | PrefixSuffix | BreakBefore
+    VerticalCharacterSpacing = 1 << 8,
+    All = Template | FontFamily | FontSize | TextColor | Bold | CharacterSpacing |
+          PrefixSuffix | BreakBefore | VerticalCharacterSpacing
 }
 
 public static class ProjectStore
@@ -91,6 +93,7 @@ public static class ProjectStore
         tile.ForegroundImagePathsByValue ??= [];
         tile.ImagePathsByContent ??= [];
         tile.ForegroundImagePathsByContent ??= [];
+        tile.TimeGlyphForegroundImagePaths ??= [];
         if (tile.TextRuns.Count == 0)
         {
             tile.TextRuns.Add(new BoardTextRun
@@ -107,6 +110,7 @@ public static class ProjectStore
             run.FontSize = Math.Max(6, run.FontSize);
             if (string.IsNullOrWhiteSpace(run.FontFamily)) run.FontFamily = "Yu Gothic UI";
             run.CharacterSpacing = Math.Clamp(run.CharacterSpacing, -100, 100);
+            run.VerticalCharacterSpacing = Math.Clamp(run.VerticalCharacterSpacing, -100, 100);
             run.CharacterSpacingOverrides ??= "";
             foreach (var presentation in run.ValuePresentations.Values)
             {
@@ -118,6 +122,7 @@ public static class ProjectStore
                 presentation.TextColor = string.IsNullOrWhiteSpace(presentation.TextColor)
                     ? "#FFFFA000" : presentation.TextColor;
                 presentation.CharacterSpacing = Math.Clamp(presentation.CharacterSpacing, -100, 100);
+                presentation.VerticalCharacterSpacing = Math.Clamp(presentation.VerticalCharacterSpacing, -100, 100);
                 presentation.CharacterSpacingOverrides ??= "";
             }
         }
@@ -314,6 +319,7 @@ public static class ProjectStore
         TextColor = run.TextColor,
         Bold = run.Bold,
         CharacterSpacing = run.CharacterSpacing,
+        VerticalCharacterSpacing = run.VerticalCharacterSpacing,
         CharacterSpacingOverrides = run.CharacterSpacingOverrides
     };
 
@@ -337,6 +343,7 @@ public static class ProjectStore
         target.TextColor = presentation.TextColor;
         target.Bold = presentation.Bold;
         target.CharacterSpacing = presentation.CharacterSpacing;
+        target.VerticalCharacterSpacing = presentation.VerticalCharacterSpacing;
         target.CharacterSpacingOverrides = presentation.CharacterSpacingOverrides;
     }
 
@@ -365,6 +372,8 @@ public static class ProjectStore
             target.CharacterSpacing = source.CharacterSpacing;
             target.CharacterSpacingOverrides = source.CharacterSpacingOverrides;
         }
+        if (parts.HasFlag(TextTemplateApplyParts.VerticalCharacterSpacing))
+            target.VerticalCharacterSpacing = source.VerticalCharacterSpacing;
     }
 
     private static bool UsesDeparture(TileContentSource source) => source is
