@@ -16,15 +16,22 @@ public partial class BoardPreviewControl : UserControl
     private BoardScene? _scene;
     private string _frameSignature = "";
     private int _layoutSignature;
+    private long _lastContentUpdateSecond = long.MinValue;
 
     public BoardPreviewControl() => InitializeComponent();
 
-    public void ShowBoard(BoardProject project, BoardScene? scene, TimeSpan currentTime)
+    public void ShowBoard(BoardProject project, BoardScene? scene, TimeSpan currentTime,
+        bool checkLayout = true)
     {
-        ProjectStore.Normalize(project);
+        var projectChanged = !ReferenceEquals(_project, project);
+        // タイマー更新では同じプロジェクトを再正規化しない。編集直後の明示更新時だけ整合性を確認する。
+        if (projectChanged || checkLayout) ProjectStore.Normalize(project);
         var frameSignature = FrameSequenceEngine.GetSelectionSignature(scene, project, currentTime);
-        var signature = GetLayoutSignature(project, scene, currentTime);
-        if (!ReferenceEquals(_project, project) || !ReferenceEquals(_scene, scene) || _frameSignature != frameSignature || signature != _layoutSignature)
+        var signature = projectChanged || checkLayout
+            ? GetLayoutSignature(project, scene, currentTime)
+            : _layoutSignature;
+        if (projectChanged || !ReferenceEquals(_scene, scene) || _frameSignature != frameSignature ||
+            signature != _layoutSignature)
         {
             _project = project;
             _scene = scene;
@@ -33,11 +40,15 @@ public partial class BoardPreviewControl : UserControl
             Render(currentTime);
             return;
         }
+        var contentUpdateSecond = (long)Math.Floor(currentTime.TotalSeconds);
+        if (!checkLayout && contentUpdateSecond == _lastContentUpdateSecond) return;
+        _lastContentUpdateSecond = contentUpdateSecond;
         UpdateTexts(currentTime);
     }
 
     private void Render(TimeSpan currentTime)
     {
+        _lastContentUpdateSecond = (long)Math.Floor(currentTime.TotalSeconds);
         PreviewGrid.Children.Clear();
         PreviewGrid.RowDefinitions.Clear();
         PreviewGrid.ColumnDefinitions.Clear();
@@ -109,6 +120,18 @@ public partial class BoardPreviewControl : UserControl
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
         var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(frame, currentTime);
+        var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
+        // 交互表示は第二レイヤーも持つため、従来どおり親レイヤー側でまとめてマスクする。
+        var preMaskAnimatedContent = animationType != TileAnimationType.Alternate &&
+            (hasInlineAnimation || animationType is
+                TileAnimationType.Marquee or TileAnimationType.Blink or TileAnimationType.BlinkDiscrete);
+        if (preMaskAnimatedContent)
+        {
+            if (primary.Text is not null)
+                LedMaskService.ApplyAnimatedSourceMask(_project!, tile, primary.Text);
+            foreach (var foreground in primary.ForegroundVisuals)
+                LedMaskService.ApplyAnimatedSourceMask(_project!, tile, foreground);
+        }
         border.ClipToBounds = false;
         switch (animationType)
         {
@@ -128,9 +151,9 @@ public partial class BoardPreviewControl : UserControl
                 StartAlternating(primary.Root, alternate.Root, animationInterval, animationElapsed);
                 break;
         }
-        var cacheComposite = animationType == TileAnimationType.None &&
-                             !TextInlineService.HasAnimatedInline(primary.Text);
-        LedMaskService.ApplyCellMask(_project!, tile, layers, cacheComposite);
+        var cacheComposite = animationType == TileAnimationType.None && !hasInlineAnimation;
+        LedMaskService.ApplyCellMask(_project!, tile, layers, cacheComposite,
+            applyMask: !preMaskAnimatedContent);
         border.Child = layers;
         if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, background, primary.Root,
             primary.Text, frame, animationType, animationInterval, frame.WaitForMarqueeCompletion, style,

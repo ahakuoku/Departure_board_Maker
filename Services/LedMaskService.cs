@@ -40,12 +40,22 @@ public static class LedMaskService
     }
 
     public static void ApplyCellMask(BoardProject project, BoardTile tile, FrameworkElement visual,
-        bool cacheComposite = true)
+        bool cacheComposite = true, bool applyMask = true)
     {
         if (!project.LedModeEnabled || !tile.UseLedEffect)
         {
             visual.OpacityMask = null;
             visual.CacheMode = null;
+            return;
+        }
+        if (!applyMask)
+        {
+            visual.OpacityMask = null;
+            visual.CacheMode = null;
+            visual.SnapsToDevicePixels = true;
+            visual.UseLayoutRounding = true;
+            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
+            RenderOptions.SetEdgeMode(visual, EdgeMode.Aliased);
             return;
         }
         var diameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
@@ -64,6 +74,14 @@ public static class LedMaskService
         visual.UseLayoutRounding = true;
         RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);
         RenderOptions.SetEdgeMode(visual, EdgeMode.Aliased);
+    }
+
+    public static void ApplyAnimatedSourceMask(BoardProject project, BoardTile tile,
+        FrameworkElement visual)
+    {
+        // 文字は生成時に等倍ラスタライズ済み。ここでは画像のレイアウト寸法を変えず、
+        // マスク込みの描画結果だけを一度キャッシュして移動できる状態にする。
+        ApplyCellMask(project, tile, visual);
     }
 
     private static DrawingBrush CreateDotBrush(double diameter)

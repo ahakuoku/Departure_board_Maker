@@ -82,6 +82,7 @@ public partial class MainWindow : Window
     private bool _isEditing = true;
     private string? _lastPreviewSceneId;
     private string? _lastPreviewFrameId;
+    private long _lastPreviewContentSecond = long.MinValue;
     private double _zoom = 1;
     private Point? _pendingZoomAnchor;
     private bool _isPanning;
@@ -132,10 +133,11 @@ public partial class MainWindow : Window
                 var frameSignature = FrameSequenceEngine.GetSelectionSignature(activeScene, _project, _clock.Current.TimeOfDay);
                 if (activeScene?.Id != _lastPreviewSceneId || frameSignature != _lastPreviewFrameId)
                     RenderCurrentScene();
-                else
+                else if (_clock.Current.Ticks / TimeSpan.TicksPerSecond != _lastPreviewContentSecond)
                     UpdatePreviewTileTexts();
             }
-            _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+            // WPFのアニメーションは独立して進むため、時計Tickごとの全レイアウト検査は不要。
+            _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current, checkLayout: false);
         };
         _timer.Start();
         RefreshAll();
@@ -234,6 +236,7 @@ public partial class MainWindow : Window
         {
             _lastPreviewSceneId = scene?.Id;
             _lastPreviewFrameId = FrameSequenceEngine.GetSelectionSignature(scene, _project, _clock.Current.TimeOfDay);
+            _lastPreviewContentSecond = _clock.Current.Ticks / TimeSpan.TicksPerSecond;
         }
         BoardGrid.Children.Clear();
         BoardGrid.RowDefinitions.Clear();
@@ -346,6 +349,18 @@ public partial class MainWindow : Window
         var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
             frame, _clock.Current.TimeOfDay);
         border.ClipToBounds = _isEditing;
+        var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
+        // 交互表示は第二レイヤーも持つため、従来どおり親レイヤー側でまとめてマスクする。
+        var preMaskAnimatedContent = animationType != TileAnimationType.Alternate &&
+            (hasInlineAnimation || !_isEditing && animationType is
+                TileAnimationType.Marquee or TileAnimationType.Blink or TileAnimationType.BlinkDiscrete);
+        if (preMaskAnimatedContent)
+        {
+            if (primary.Text is not null)
+                LedMaskService.ApplyAnimatedSourceMask(_project, tile, primary.Text);
+            foreach (var foreground in primary.ForegroundVisuals)
+                LedMaskService.ApplyAnimatedSourceMask(_project, tile, foreground);
+        }
 
         if (!_isEditing)
         {
@@ -369,9 +384,9 @@ public partial class MainWindow : Window
             }
         }
 
-        var cacheComposite = (_isEditing || animationType == TileAnimationType.None) &&
-                             !TextInlineService.HasAnimatedInline(primary.Text);
-        LedMaskService.ApplyCellMask(_project, tile, layers, cacheComposite);
+        var cacheComposite = (_isEditing || animationType == TileAnimationType.None) && !hasInlineAnimation;
+        LedMaskService.ApplyCellMask(_project, tile, layers, cacheComposite,
+            applyMask: !preMaskAnimatedContent);
 
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)
@@ -595,6 +610,7 @@ public partial class MainWindow : Window
 
     private void UpdatePreviewTileTexts()
     {
+        _lastPreviewContentSecond = _clock.Current.Ticks / TimeSpan.TicksPerSecond;
         var now = _clock.Current.TimeOfDay;
         foreach (var tile in _previewTileVisuals.Keys.ToList())
         {

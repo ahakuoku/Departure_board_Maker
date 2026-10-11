@@ -337,8 +337,15 @@ internal static class Program
             LedMaskService.ApplyCellMask(project, tile, layer);
             var animatedLayer = new Grid();
             LedMaskService.ApplyCellMask(project, tile, animatedLayer, cacheComposite: false);
+            var movingSource = new TextBlock { Text = "移動" };
+            LedMaskService.ApplySourcePixelRasterization(project, tile, movingSource);
+            LedMaskService.ApplyAnimatedSourceMask(project, tile, movingSource);
+            var movingLayer = new Grid();
+            LedMaskService.ApplyCellMask(project, tile, movingLayer, cacheComposite: false, applyMask: false);
             if (layer.OpacityMask is null || layer.CacheMode is not BitmapCache ||
                 animatedLayer.OpacityMask is null || animatedLayer.CacheMode is not null ||
+                movingSource.OpacityMask is null || movingSource.CacheMode is not BitmapCache ||
+                movingLayer.OpacityMask is not null || movingLayer.CacheMode is not null ||
                 RenderOptions.GetBitmapScalingMode(image) != BitmapScalingMode.NearestNeighbor)
                 throw new InvalidOperationException("SVGにLEDマスクと最近傍拡大を適用できませんでした。");
             Console.WriteLine("OK: SVGの論理解像度変換・LEDマスク併用・時刻分割画像");

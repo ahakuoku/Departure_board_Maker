@@ -16,8 +16,9 @@ public partial class DisplayWindow : Window
         Activate();
     }
 
-    public void UpdateDisplay(BoardProject project, BoardScene? scene, DateTime currentTime) =>
-        Preview.ShowBoard(project, scene, currentTime.TimeOfDay);
+    public void UpdateDisplay(BoardProject project, BoardScene? scene, DateTime currentTime,
+        bool checkLayout = true) =>
+        Preview.ShowBoard(project, scene, currentTime.TimeOfDay, checkLayout);
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
