@@ -52,6 +52,7 @@ internal static class Program
         display.UpdateDisplay(project, scene, DateTime.Today.AddHours(10));
         display.Show();
         main.Show();
+        ValidateManualTimeEntry(main);
 
         var installedFonts = Fonts.SystemFontFamilies.Select(font => font.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var testFonts = new[] { "Yu Gothic UI", "JF Dot jiskan24", "JF Dot jiskan16" };
@@ -77,11 +78,32 @@ internal static class Program
         Console.WriteLine("OK: 編集画面、タイムライン画面、LED表示専用画面、モニター検出");
     }
 
+    private static void ValidateManualTimeEntry(MainWindow main)
+    {
+        var input = main.FindName("SimulationTimeBox") as TextBox
+            ?? throw new InvalidOperationException("手動時刻入力欄が見つかりません。");
+        var apply = main.FindName("SetSimulationTimeButton") as Button
+            ?? throw new InvalidOperationException("時刻設定ボタンが見つかりません。");
+        var clockText = main.FindName("ClockText") as TextBlock
+            ?? throw new InvalidOperationException("シミュレーション時計表示が見つかりません。");
+        input.Text = "12:34:56";
+        var update = typeof(MainWindow).GetMethod("UpdateClockDisplay",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("時計表示更新処理が見つかりません。");
+        update.Invoke(main, null);
+        if (input.Text != "12:34:56")
+            throw new InvalidOperationException("時計更新によって未適用の手動時刻が上書きされました。");
+        apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!clockText.Text.StartsWith("12:34:56", StringComparison.Ordinal))
+            throw new InvalidOperationException("手動入力したシミュレーション時刻を適用できませんでした。");
+        Console.WriteLine("OK: 手動時刻入力の保持・適用");
+    }
+
     private static void ValidateInlineMarkup()
     {
         var project = new BoardProject
         {
-            NoticeText = "[font=JF Dot jiskan24][size=24][color=#FFFF4000][spacing=2]案内[/spacing][/color][/size][/font]"
+            NoticeText = "[bold][font=JF Dot jiskan24][size=24][color=#FFFF4000][spacing=2]案内[/spacing][/color][/size][/font][/bold]"
         };
         var tile = new BoardTile
         {
@@ -95,14 +117,15 @@ internal static class Program
         if (characters.Count != 2 || characters.Any(character => character.FontFamily.Source != "JF Dot jiskan24") ||
             characters.Any(character => Math.Abs(character.FontSize - 24) > 0.001) ||
             characters.Any(character => Math.Abs(character.Margin.Right - 2) > 0.001) ||
+            characters.Any(character => character.FontWeight != FontWeights.Bold) ||
             characters.Any(character => character.Foreground is not SolidColorBrush brush || brush.Color != Color.FromRgb(255, 64, 0)))
-            throw new InvalidOperationException("選択範囲のフォント・大きさ・色・字間構文を描画できませんでした。");
+            throw new InvalidOperationException("選択範囲のフォント・大きさ・色・太字・字間構文を描画できませんでした。");
         var marquee = TextInlineService.CreatePixelMarqueeAnimation(200.4, -320.7, 60, true);
         if (marquee.KeyFrames.Count == 0 || marquee.KeyFrames.Cast<System.Windows.Media.Animation.DoubleKeyFrame>().Any(frame =>
                 frame is not System.Windows.Media.Animation.DiscreteDoubleKeyFrame discrete ||
                 Math.Abs(discrete.Value - Math.Round(discrete.Value)) > 0.001))
             throw new InvalidOperationException("スクロールが整数px単位になっていません。");
-        Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・字間）");
+        Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・太字・字間）");
         Console.WriteLine("OK: LEDスクロールの整数px移動");
     }
 

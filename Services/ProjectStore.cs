@@ -4,6 +4,21 @@ using DepartureBoardSimulator.Models;
 
 namespace DepartureBoardSimulator.Services;
 
+[Flags]
+public enum TextTemplateApplyParts
+{
+    None = 0,
+    Template = 1 << 0,
+    FontFamily = 1 << 1,
+    FontSize = 1 << 2,
+    TextColor = 1 << 3,
+    Bold = 1 << 4,
+    CharacterSpacing = 1 << 5,
+    PrefixSuffix = 1 << 6,
+    BreakBefore = 1 << 7,
+    All = Template | FontFamily | FontSize | TextColor | Bold | CharacterSpacing | PrefixSuffix | BreakBefore
+}
+
 public static class ProjectStore
 {
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
@@ -107,8 +122,9 @@ public static class ProjectStore
     }
 
     public static int ApplyTextTemplateToAllMatchingCells(BoardProject project, BoardTextRun source,
-        TimeSpan? currentTime = null)
+        TimeSpan? currentTime = null, TextTemplateApplyParts parts = TextTemplateApplyParts.All)
     {
+        if (parts == TextTemplateApplyParts.None) return 0;
         var changed = 0;
         source.ValueTemplates ??= [];
         var effectiveTime = currentTime ?? TimeSpan.Zero;
@@ -118,6 +134,8 @@ public static class ProjectStore
         var sourceHasMappedTemplate = source.ValueTemplates.TryGetValue(sourceKey, out var mappedTemplate);
         var sourceUsesTemplate = source.ValueTemplates.Count > 0 ? sourceHasMappedTemplate : source.UseCustomText;
         var sourceTemplate = sourceHasMappedTemplate ? mappedTemplate ?? "" : source.Text ?? "";
+        var applyTemplate = parts.HasFlag(TextTemplateApplyParts.Template);
+        var applyPresentation = (parts & ~TextTemplateApplyParts.Template) != TextTemplateApplyParts.None;
         foreach (var tile in project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).SelectMany(frame => frame.Tiles))
         {
             Normalize(tile);
@@ -128,21 +146,98 @@ public static class ProjectStore
                 {
                     // 現在そのセルに出ている列車ではなく、テンプレート元の値をキーに全セルへ登録する。
                     // 別の行先・種別を表示中のセルにも安全に保持でき、将来その値へ切り替わった時だけ適用される。
-                    if (sourceUsesTemplate) target.ValueTemplates[sourceKey] = sourceTemplate;
-                    else target.ValueTemplates.Remove(sourceKey);
+                    var targetKey = TileContentResolver.GetTemplateKey(target, project, effectiveTime);
+                    var currentlyMatches = string.Equals(targetKey, sourceKey, StringComparison.Ordinal);
+                    if (applyTemplate || (applyPresentation && !currentlyMatches))
+                    {
+                        var template = applyTemplate
+                            ? sourceUsesTemplate ? sourceTemplate : "{value}"
+                            : target.ValueTemplates.GetValueOrDefault(sourceKey, "{value}");
+                        if (applyPresentation && !currentlyMatches)
+                            template = AddPresentationMarkup(template, source, parts);
+                        if (applyTemplate && !sourceUsesTemplate && !applyPresentation)
+                            target.ValueTemplates.Remove(sourceKey);
+                        else
+                            target.ValueTemplates[sourceKey] = template;
+                    }
                     target.UseCustomText = target.ValueTemplates.Count > 0;
+                    if (applyPresentation && currentlyMatches) CopyTextPresentation(source, target, parts);
                 }
                 else
                 {
-                    target.Text = source.Text;
-                    target.UseCustomText = source.UseCustomText;
+                    if (applyTemplate)
+                    {
+                        target.Text = source.Text;
+                        target.UseCustomText = source.UseCustomText;
+                    }
+                    if (applyPresentation) CopyTextPresentation(source, target, parts);
                 }
-                target.Name = source.Name;
+                if (applyTemplate) target.Name = source.Name;
                 changed++;
             }
             SyncLegacyText(tile);
         }
         return changed;
+    }
+
+    /// <summary>
+    /// 「表示テンプレートと文字書式を全セルへ適用」で選択された文字要素の設定を複製する。
+    /// 表示する列車を決めるContentSource/DepartureOffsetと、要素固有のIdは変更しない。
+    /// </summary>
+    private static void CopyTextPresentation(BoardTextRun source, BoardTextRun target, TextTemplateApplyParts parts)
+    {
+        if (parts.HasFlag(TextTemplateApplyParts.BreakBefore)) target.BreakBefore = source.BreakBefore;
+        if (parts.HasFlag(TextTemplateApplyParts.PrefixSuffix))
+        {
+            target.Prefix = source.Prefix;
+            target.Suffix = source.Suffix;
+        }
+        if (parts.HasFlag(TextTemplateApplyParts.FontFamily)) target.FontFamily = source.FontFamily;
+        if (parts.HasFlag(TextTemplateApplyParts.FontSize)) target.FontSize = source.FontSize;
+        if (parts.HasFlag(TextTemplateApplyParts.TextColor)) target.TextColor = source.TextColor;
+        if (parts.HasFlag(TextTemplateApplyParts.Bold)) target.Bold = source.Bold;
+        if (parts.HasFlag(TextTemplateApplyParts.CharacterSpacing))
+        {
+            target.CharacterSpacing = source.CharacterSpacing;
+            target.CharacterSpacingOverrides = source.CharacterSpacingOverrides;
+        }
+    }
+
+    /// <summary>
+    /// 現在は別の値を表示しているセルにも、対象値を将来表示した時の文字書式を値別テンプレートとして予約する。
+    /// これにより、現在の別行先の見た目を変更せずに全セルへ適用できる。
+    /// </summary>
+    private static string AddPresentationMarkup(string template, BoardTextRun source, TextTemplateApplyParts parts)
+    {
+        var styled = template;
+        if (parts.HasFlag(TextTemplateApplyParts.PrefixSuffix))
+            styled = source.Prefix + styled + source.Suffix;
+        if (parts.HasFlag(TextTemplateApplyParts.BreakBefore) && source.BreakBefore)
+            styled = "\n" + styled;
+        if (parts.HasFlag(TextTemplateApplyParts.CharacterSpacing))
+        {
+            var spacing = Math.Clamp(source.CharacterSpacing, -100, 100)
+                .ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            styled = $"[spacing={spacing}]{styled}[/spacing]";
+        }
+        if (parts.HasFlag(TextTemplateApplyParts.TextColor))
+        {
+            var color = string.IsNullOrWhiteSpace(source.TextColor) ? "#FFFFA000" : source.TextColor;
+            styled = $"[color={color}]{styled}[/color]";
+        }
+        if (parts.HasFlag(TextTemplateApplyParts.FontSize))
+        {
+            var size = Math.Max(1, source.FontSize)
+                .ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            styled = $"[size={size}]{styled}[/size]";
+        }
+        if (parts.HasFlag(TextTemplateApplyParts.FontFamily))
+        {
+            var font = (string.IsNullOrWhiteSpace(source.FontFamily) ? "Yu Gothic UI" : source.FontFamily)
+                .Replace("]", "", StringComparison.Ordinal);
+            styled = $"[font={font}]{styled}[/font]";
+        }
+        return parts.HasFlag(TextTemplateApplyParts.Bold) && source.Bold ? $"[bold]{styled}[/bold]" : styled;
     }
 
     private static bool UsesDeparture(TileContentSource source) => source is

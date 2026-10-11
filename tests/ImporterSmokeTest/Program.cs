@@ -235,7 +235,9 @@ Assert(multiRunTile.TextRuns[1].BreakBefore && multiRunTile.TextRuns.Select(run 
 var templateSource = new BoardTextRun
 {
     Name = "行先テンプレート", ContentSource = TileContentSource.Destination,
-    Text = "[font=JF Dot jiskan24]{value}[/font]", UseCustomText = true
+    Text = "[font=JF Dot jiskan24]{value}[/font]", UseCustomText = true,
+    BreakBefore = true, Prefix = "行先 ", Suffix = " 行き", FontFamily = "JF Dot jiskan24",
+    FontSize = 36, TextColor = "#FF12AB34", Bold = true, CharacterSpacing = 2.5
 };
 var templateTarget = new BoardTextRun { ContentSource = TileContentSource.Destination, Text = "{value}" };
 var sameDestinationOtherTrain = new BoardTextRun { ContentSource = TileContentSource.Destination, DepartureOffset = 1, Text = "{value}" };
@@ -261,47 +263,115 @@ var templateProject = new BoardProject
 var appliedTemplateCount = ProjectStore.ApplyTextTemplateToAllMatchingCells(templateProject, templateSource);
 Assert(appliedTemplateCount == 3 && templateTarget.ValueTemplates["東京"] == templateSource.Text && templateTarget.UseCustomText &&
        sameDestinationOtherTrain.ValueTemplates["東京"] == templateSource.Text &&
-       differentDestination.ValueTemplates["東京"] == templateSource.Text &&
+       differentDestination.ValueTemplates["東京"].Contains("#FF12AB34") &&
+       differentDestination.ValueTemplates["東京"].Contains("[bold]") &&
        !differentDestination.ValueTemplates.ContainsKey("大阪") && differentSource.Text == "{value}" &&
+       templateTarget.BreakBefore && templateTarget.Prefix == "行先 " && templateTarget.Suffix == " 行き" &&
+       templateTarget.FontFamily == "JF Dot jiskan24" && templateTarget.FontSize == 36 &&
+       templateTarget.TextColor == "#FF12AB34" && templateTarget.Bold && templateTarget.CharacterSpacing == 2.5 &&
+       templateTarget.DepartureOffset == 0 && sameDestinationOtherTrain.DepartureOffset == 1 &&
+       differentDestination.DepartureOffset == 2 && differentDestination.TextColor == "#FFFFA000" &&
        TileContentResolver.Resolve(templateTarget, templateProject, TimeSpan.Zero).Contains("東京") &&
        TileContentResolver.Resolve(differentDestination, templateProject, TimeSpan.Zero) == "大阪",
-    "行先テンプレートを全行先セルへ登録し、現在の別行先には適用しない");
+    "行先テンプレートと文字書式を全行先セルへ登録し、列車順は変更しない");
 templateProject.Departures[2].Destination = "東京";
 Assert(TileContentResolver.Resolve(differentDestination, templateProject, TimeSpan.Zero).Contains("東京"),
     "列車順が変わって同じ行先になった時にも一括適用済みテンプレートを使用");
+var restoredTemplateProject = ProjectStore.Deserialize(ProjectStore.Serialize(templateProject));
+var restoredTemplateTarget = restoredTemplateProject.Scenes[0].Frames[0].Tiles[1].TextRuns[0];
+var restoredFutureDestination = restoredTemplateProject.Scenes[0].Frames[0].Tiles[3].TextRuns[0];
+Assert(restoredTemplateTarget.ValueTemplates["東京"] == templateSource.Text &&
+       restoredTemplateTarget.FontFamily == "JF Dot jiskan24" && restoredTemplateTarget.FontSize == 36 &&
+       restoredTemplateTarget.TextColor == "#FF12AB34" && restoredTemplateTarget.Bold &&
+       restoredFutureDestination.ValueTemplates["東京"].Contains("#FF12AB34") &&
+       restoredFutureDestination.ValueTemplates["東京"].Contains("[bold]"),
+    "行先欄へ一括適用した表示テンプレートと文字書式の保存復元");
+
+var selectiveSource = new BoardTextRun
+{
+    ContentSource = TileContentSource.Destination, Text = "東京専用", UseCustomText = true,
+    FontFamily = "JF Dot jiskan24", FontSize = 40, TextColor = "#FF00FF00", Bold = true
+};
+var selectiveSameDestination = new BoardTextRun
+{
+    ContentSource = TileContentSource.Destination, DepartureOffset = 1, Text = "変更しない",
+    FontFamily = "Yu Gothic UI", FontSize = 20, TextColor = "#FFFFFFFF"
+};
+var selectiveFutureDestination = new BoardTextRun
+{
+    ContentSource = TileContentSource.Destination, DepartureOffset = 2, Text = "変更しない",
+    FontFamily = "Yu Gothic UI", FontSize = 20, TextColor = "#FFFFFFFF"
+};
+var selectiveProject = new BoardProject
+{
+    Departures =
+    [
+        new Departure { DepartureTime = TimeSpan.FromHours(1), Destination = "東京" },
+        new Departure { DepartureTime = TimeSpan.FromHours(2), Destination = "東京" },
+        new Departure { DepartureTime = TimeSpan.FromHours(3), Destination = "大阪" }
+    ],
+    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles =
+    [
+        new BoardTile { TextRuns = [selectiveSource] },
+        new BoardTile { TextRuns = [selectiveSameDestination] },
+        new BoardTile { TextRuns = [selectiveFutureDestination] }
+    ] }] }]
+};
+Assert(ProjectStore.ApplyTextTemplateToAllMatchingCells(selectiveProject, selectiveSource, TimeSpan.Zero,
+           TextTemplateApplyParts.TextColor) == 2 &&
+       selectiveSameDestination.Text == "変更しない" && selectiveSameDestination.TextColor == "#FF00FF00" &&
+       selectiveSameDestination.FontFamily == "Yu Gothic UI" && selectiveSameDestination.FontSize == 20 &&
+       !selectiveSameDestination.Bold &&
+       selectiveFutureDestination.TextColor == "#FFFFFFFF" &&
+       selectiveFutureDestination.ValueTemplates["東京"].Contains("#FF00FF00") &&
+       !selectiveFutureDestination.ValueTemplates["東京"].Contains("JF Dot jiskan24") &&
+       !selectiveFutureDestination.ValueTemplates["東京"].Contains("[size=") &&
+       !selectiveFutureDestination.ValueTemplates["東京"].Contains("[bold]"),
+    "一括適用する内容を文字色だけに限定");
 var typeByValueRun = new BoardTextRun
 {
     ContentSource = TileContentSource.TrainType, UseCustomText = true,
-    ValueTemplates = new Dictionary<string, string> { ["特急"] = "[color=#FFFF0000]{value}[/color]" }
+    ValueTemplates = new Dictionary<string, string> { ["特急"] = "{value}" },
+    FontFamily = "JF Dot jiskan24", FontSize = 34, TextColor = "#FFFF0000", Bold = true,
+    CharacterSpacing = 3
 };
 var typeByValueProject = new BoardProject
 {
     Departures =
     [
         new Departure { DepartureTime = TimeSpan.FromHours(1), Type = "特急", Destination = "東京" },
-        new Departure { DepartureTime = TimeSpan.FromHours(2), Type = "普通", Destination = "東京" }
+        new Departure { DepartureTime = TimeSpan.FromHours(2), Type = "普通", Destination = "東京" },
+        new Departure { DepartureTime = TimeSpan.FromHours(3), Type = "特急", Destination = "大阪" }
     ],
     Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles =
     [
         new BoardTile { TextRuns = [typeByValueRun] },
-        new BoardTile { TextRuns = [new BoardTextRun { ContentSource = TileContentSource.TrainType, DepartureOffset = 1 }] }
+        new BoardTile { TextRuns = [new BoardTextRun { ContentSource = TileContentSource.TrainType, DepartureOffset = 1 }] },
+        new BoardTile { TextRuns = [new BoardTextRun { ContentSource = TileContentSource.TrainType, DepartureOffset = 2 }] }
     ] }] }]
 };
 var otherTypeRun = typeByValueProject.Scenes[0].Frames[0].Tiles[1].TextRuns[0];
+var sameTypeRun = typeByValueProject.Scenes[0].Frames[0].Tiles[2].TextRuns[0];
 Assert(TileContentResolver.Resolve(typeByValueRun, typeByValueProject, TimeSpan.Zero).Contains("特急") &&
-       ProjectStore.ApplyTextTemplateToAllMatchingCells(typeByValueProject, typeByValueRun) == 1 &&
+       ProjectStore.ApplyTextTemplateToAllMatchingCells(typeByValueProject, typeByValueRun) == 2 &&
        otherTypeRun.ValueTemplates["特急"].Contains("#FFFF0000") &&
+       otherTypeRun.ValueTemplates["特急"].Contains("JF Dot jiskan24") &&
+       otherTypeRun.ValueTemplates["特急"].Contains("[size=34]") &&
+       otherTypeRun.ValueTemplates["特急"].Contains("[bold]") &&
+       otherTypeRun.TextColor == "#FFFFA000" && !otherTypeRun.Bold &&
+       sameTypeRun.ValueTemplates["特急"] == "{value}" && sameTypeRun.TextColor == "#FFFF0000" &&
+       sameTypeRun.FontFamily == "JF Dot jiskan24" && sameTypeRun.FontSize == 34 &&
+       sameTypeRun.Bold && sameTypeRun.CharacterSpacing == 3 &&
        TileContentResolver.Resolve(otherTypeRun, typeByValueProject, TimeSpan.Zero) == "普通",
     "列車種別の値ごとの色を表示テンプレートとして全種別セルへ登録");
 typeByValueProject.Departures[1].Type = "特急";
 Assert(TileContentResolver.Resolve(otherTypeRun, typeByValueProject, TimeSpan.Zero).Contains("#FFFF0000"),
     "別セルが対象種別を表示した時に種別色テンプレートを使用");
-var valueTemplateRestored = ProjectStore.Deserialize(ProjectStore.Serialize(new BoardProject
-{
-    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles = [new BoardTile { TextRuns = [typeByValueRun] }] }] }]
-}));
-Assert(valueTemplateRestored.Scenes[0].Frames[0].Tiles[0].TextRuns[0].ValueTemplates["特急"].Contains("#FFFF0000"),
-    "値ごとの表示テンプレートの保存復元");
+var valueTemplateRestored = ProjectStore.Deserialize(ProjectStore.Serialize(typeByValueProject));
+var restoredOtherTypeRun = valueTemplateRestored.Scenes[0].Frames[0].Tiles[1].TextRuns[0];
+Assert(restoredOtherTypeRun.ValueTemplates["特急"].Contains("#FFFF0000") &&
+       restoredOtherTypeRun.ValueTemplates["特急"].Contains("[bold]"),
+    "種別欄の値ごとの表示テンプレートと文字書式の保存復元");
 var passingDestinationSource = new BoardTextRun
 {
     ContentSource = TileContentSource.Destination, Text = "[color=#FFFFFF00]{value}[/color]", UseCustomText = true

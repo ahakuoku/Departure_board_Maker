@@ -92,10 +92,14 @@ public partial class MainWindow : Window
     private bool _editingPeriodicFrame;
     private bool _changingFrameSelection;
     private bool _loadingOudiaControls;
+    private bool _simulationTimeInputDirty;
+    private bool _updatingSimulationTimeText;
 
     public MainWindow()
     {
         InitializeComponent();
+        // InitializeComponent中にTextChangedが発生するため、初期値は未編集として扱う。
+        _simulationTimeInputDirty = false;
         ContentSourceCombo.ItemsSource = _bindingOptions;
         ContentSourceCombo.SelectedIndex = 0;
         FontFamilyBox.ItemsSource = Fonts.SystemFontFamilies.Select(font => font.Source).OrderBy(name => name).ToList();
@@ -741,7 +745,16 @@ public partial class MainWindow : Window
         run.Name = string.IsNullOrWhiteSpace(run.Text) ? _bindingOptions.First(option => option.Source == run.ContentSource).Label : run.Text;
         if (ApplyTemplateToAllCellsCheck.IsChecked == true)
         {
-            ProjectStore.ApplyTextTemplateToAllMatchingCells(_project, run, _clock.Current.TimeOfDay);
+            var applyParts = TextTemplateApplyParts.None;
+            if (ApplyPartTemplateCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.Template;
+            if (ApplyPartColorCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.TextColor;
+            if (ApplyPartFontCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.FontFamily;
+            if (ApplyPartSizeCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.FontSize;
+            if (ApplyPartBoldCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.Bold;
+            if (ApplyPartSpacingCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.CharacterSpacing;
+            if (ApplyPartAffixesCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.PrefixSuffix;
+            if (ApplyPartBreakCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.BreakBefore;
+            ProjectStore.ApplyTextTemplateToAllMatchingCells(_project, run, _clock.Current.TimeOfDay, applyParts);
             ApplyTemplateToAllCellsCheck.IsChecked = false;
         }
         ProjectStore.SyncLegacyText(tile);
@@ -1744,29 +1757,51 @@ public partial class MainWindow : Window
 
     private void StepBack_Click(object sender, RoutedEventArgs e)
     {
+        _simulationTimeInputDirty = false;
         _clock.Step(TimeSpan.FromMinutes(-1));
         UpdateClockAndPreview();
     }
 
     private void StepForward_Click(object sender, RoutedEventArgs e)
     {
+        _simulationTimeInputDirty = false;
         _clock.Step(TimeSpan.FromMinutes(1));
         UpdateClockAndPreview();
     }
 
     private void SetSimulationTime_Click(object sender, RoutedEventArgs e)
+        => ApplySimulationTimeInput();
+
+    private void SimulationTimeBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_updatingSimulationTimeText) _simulationTimeInputDirty = true;
+    }
+
+    private void SimulationTimeBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        ApplySimulationTimeInput();
+        e.Handled = true;
+    }
+
+    private bool ApplySimulationTimeInput()
     {
         if (!TryParseClock(SimulationTimeBox.Text, out var time))
         {
             MessageBox.Show("時刻を HH:mm または HH:mm:ss で入力してください。", "シミュレーション時刻", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
+            SimulationTimeBox.Focus();
+            SimulationTimeBox.SelectAll();
+            return false;
         }
+        _simulationTimeInputDirty = false;
         _clock.SetTime(time);
         UpdateClockAndPreview();
+        return true;
     }
 
     private void UseSystemTime_Click(object sender, RoutedEventArgs e)
     {
+        _simulationTimeInputDirty = false;
         _clock.UseSystemTime();
         UpdateClockAndPreview();
     }
@@ -1789,8 +1824,12 @@ public partial class MainWindow : Window
     private void UpdateClockDisplay()
     {
         ClockText.Text = $"{_clock.Current:HH:mm:ss}  ×{_clock.SpeedMultiplier:0.##}";
-        if (!SimulationTimeBox.IsKeyboardFocusWithin)
+        if (!SimulationTimeBox.IsKeyboardFocusWithin && !_simulationTimeInputDirty)
+        {
+            _updatingSimulationTimeText = true;
             SimulationTimeBox.Text = _clock.Current.ToString("HH:mm:ss");
+            _updatingSimulationTimeText = false;
+        }
         ClockToggleButton.Content = _clock.IsRunning ? "一時停止" : "再生";
     }
 

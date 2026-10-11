@@ -12,7 +12,7 @@ namespace DepartureBoardSimulator.Services;
 public static class TextInlineService
 {
     private static readonly Regex MarkupPattern = new(
-        @"\[(?<close>/)?(?<name>font|size|color|spacing)(?:=(?<value>[^\]\r\n]*))?\]",
+        @"\[(?<close>/)?(?<name>font|size|color|spacing|bold)(?:=(?<value>[^\]\r\n]*))?\]",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static string Populate(TextBlock block, BoardTile tile, BoardProject project,
@@ -168,6 +168,9 @@ public static class TextInlineService
                 catch { return false; }
             case "spacing" when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing):
                 changed = current with { CharacterSpacing = Math.Clamp(spacing, -100, 100) };
+                return true;
+            case "bold" when string.IsNullOrEmpty(value):
+                changed = current with { FontWeight = FontWeights.Bold };
                 return true;
             default:
                 return false;
