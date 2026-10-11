@@ -53,6 +53,7 @@ internal static class Program
         display.Show();
         main.Show();
         ValidateManualTimeEntry(main);
+        ValidateTemplateScopeButtonsAndOudiaUnlink(main);
 
         var installedFonts = Fonts.SystemFontFamilies.Select(font => font.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var testFonts = new[] { "Yu Gothic UI", "JF Dot jiskan24", "JF Dot jiskan16" };
@@ -97,6 +98,31 @@ internal static class Program
         if (!clockText.Text.StartsWith("12:34:56", StringComparison.Ordinal))
             throw new InvalidOperationException("手動入力したシミュレーション時刻を適用できませんでした。");
         Console.WriteLine("OK: 手動時刻入力の保持・適用");
+    }
+
+    private static void ValidateTemplateScopeButtonsAndOudiaUnlink(MainWindow main)
+    {
+        var sameDisplay = main.FindName("ApplySameDisplayButton") as Button
+            ?? throw new InvalidOperationException("同じ表示の全セル適用ボタンが見つかりません。");
+        var allDisplays = main.FindName("ApplyCellAllDisplaysButton") as Button
+            ?? throw new InvalidOperationException("このセルの全表示適用ボタンが見つかりません。");
+        if (!Equals(sameDisplay.Content, "同じ表示の全セルに適用") ||
+            !Equals(allDisplays.Content, "このセルの全表示に適用"))
+            throw new InvalidOperationException("表示テンプレートの適用範囲が2つのボタンに分かれていません。");
+
+        var projectField = typeof(MainWindow).GetField("_project",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("プロジェクト状態を確認できません。");
+        var project = (BoardProject)projectField.GetValue(main)!;
+        project.OudiaFilePath = @"D:\timetable.oud2";
+        var retainedDeparture = new Departure { Destination = "保持確認" };
+        project.Departures.Add(retainedDeparture);
+        var unlink = main.FindName("UnlinkOudiaButton") as Button
+            ?? throw new InvalidOperationException("OuDia紐付け解除ボタンが見つかりません。");
+        unlink.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!string.IsNullOrEmpty(project.OudiaFilePath) || !project.Departures.Contains(retainedDeparture))
+            throw new InvalidOperationException("OuDia紐付け解除時のパス消去または列車情報保持が正しくありません。");
+        Console.WriteLine("OK: 一括適用の2範囲ボタン、OuDia紐付け解除と列車情報保持");
     }
 
     private static void ValidateInlineMarkup()

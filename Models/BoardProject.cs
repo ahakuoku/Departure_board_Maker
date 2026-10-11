@@ -155,7 +155,13 @@ public sealed class BoardTile
     public string? ForegroundImagePath { get; set; }
     /// <summary>セルの現在の表示内容をキーに背景・前面画像を切り替える。</summary>
     public bool UseContentSpecificImages { get; set; }
+    /// <summary>文字テンプレートと同じ表示項目・元の値をキーに切り替える背景画像。</summary>
+    public Dictionary<string, string> ImagePathsByValue { get; set; } = [];
+    /// <summary>文字テンプレートと同じ表示項目・元の値をキーに切り替える前面画像。</summary>
+    public Dictionary<string, string> ForegroundImagePathsByValue { get; set; } = [];
+    /// <summary>旧形式互換: セル内の全表示内容を結合したキーによる背景画像。</summary>
     public Dictionary<string, string> ImagePathsByContent { get; set; } = [];
+    /// <summary>旧形式互換: セル内の全表示内容を結合したキーによる前面画像。</summary>
     public Dictionary<string, string> ForegroundImagePathsByContent { get; set; } = [];
     public string? Text { get; set; }
     public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;

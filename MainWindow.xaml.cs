@@ -700,16 +700,12 @@ public partial class MainWindow : Window
         TextRunList.ItemsSource = null;
         TextRunList.ItemsSource = tile?.TextRuns;
         TextRunList.SelectedItem = tile?.TextRuns.FirstOrDefault();
-        LoadTextRunEditor(tile?.TextRuns.FirstOrDefault());
+        var selectedRun = tile?.TextRuns.FirstOrDefault();
+        LoadTextRunEditor(selectedRun);
         LayerBox.Text = (tile?.Layer ?? 0).ToString();
         BackgroundColorBox.Text = tile?.BackgroundColor ?? "#FF000000";
         ContentSpecificImagesCheck.IsChecked = tile?.UseContentSpecificImages ?? false;
-        ImageContentValueText.Text = tile is null ? "" :
-            $"現在の表示: {TileImageResolver.GetDisplayLabel(tile, _project, _clock.Current.TimeOfDay)}";
-        ImagePathBox.Text = tile is null ? "" :
-            TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay) ?? "";
-        ForegroundImagePathBox.Text = tile is null ? "" :
-            TileImageResolver.ResolveForegroundPath(tile, _project, _clock.Current.TimeOfDay) ?? "";
+        LoadImageEditor(tile, selectedRun);
         CellLedEffectCheck.IsChecked = tile?.UseLedEffect ?? true;
         RowHeightBox.Text = _project.RowHeights[bounds.Row1].ToString("0.##", CultureInfo.InvariantCulture);
         ColumnWidthBox.Text = _project.ColumnWidths[bounds.Column1].ToString("0.##", CultureInfo.InvariantCulture);
@@ -718,7 +714,16 @@ public partial class MainWindow : Window
         ScrollSpeedBox.Text = (tile?.ScrollSpeed ?? 60).ToString("0.##", CultureInfo.InvariantCulture);
     }
 
-    private void ApplyCellProperties_Click(object sender, RoutedEventArgs e)
+    private void ApplyCellProperties_Click(object sender, RoutedEventArgs e) =>
+        ApplyCellProperties(TemplateApplyScope.None);
+
+    private void ApplySameDisplayToAllCells_Click(object sender, RoutedEventArgs e) =>
+        ApplyCellProperties(TemplateApplyScope.SameDisplayAllCells);
+
+    private void ApplyCurrentCellToAllDisplays_Click(object sender, RoutedEventArgs e) =>
+        ApplyCellProperties(TemplateApplyScope.CurrentCellAllDisplays);
+
+    private void ApplyCellProperties(TemplateApplyScope applyScope)
     {
         var frame = CurrentFrame;
         if (frame is null || SelectedBounds is not { } bounds) return;
@@ -779,35 +784,49 @@ public partial class MainWindow : Window
             NoticeTextBox.Text = _project.NoticeText;
         }
         run.Name = string.IsNullOrWhiteSpace(run.Text) ? _bindingOptions.First(option => option.Source == run.ContentSource).Label : run.Text;
-        if (ApplyTemplateToAllCellsCheck.IsChecked == true)
-        {
-            var applyParts = TextTemplateApplyParts.None;
-            if (ApplyPartTemplateCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.Template;
-            if (ApplyPartColorCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.TextColor;
-            if (ApplyPartFontCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.FontFamily;
-            if (ApplyPartSizeCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.FontSize;
-            if (ApplyPartBoldCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.Bold;
-            if (ApplyPartSpacingCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.CharacterSpacing;
-            if (ApplyPartAffixesCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.PrefixSuffix;
-            if (ApplyPartBreakCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.BreakBefore;
-            ProjectStore.ApplyTextTemplateToAllMatchingCells(
-                _project, run, _clock.Current.TimeOfDay, applyParts, frame);
-            ApplyTemplateToAllCellsCheck.IsChecked = false;
-        }
         ProjectStore.SyncLegacyText(tile);
         tile.Layer = int.TryParse(LayerBox.Text, out var layer) ? layer : 0;
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
         tile.UseContentSpecificImages = ContentSpecificImagesCheck.IsChecked == true;
+        if (applyScope != TemplateApplyScope.None &&
+            (ApplyPartBackgroundImageCheck.IsChecked == true || ApplyPartForegroundImageCheck.IsChecked == true))
+        {
+            tile.UseContentSpecificImages = true;
+            ContentSpecificImagesCheck.IsChecked = true;
+        }
         if (tile.UseContentSpecificImages)
         {
-            var imageContentKey = TileImageResolver.GetContentKey(tile, _project, _clock.Current.TimeOfDay);
-            tile.ImagePathsByContent[imageContentKey] = ImagePathBox.Text.Trim();
-            tile.ForegroundImagePathsByContent[imageContentKey] = ForegroundImagePathBox.Text.Trim();
+            var imageValueKey = TileImageResolver.GetValueKey(run, _project, _clock.Current.TimeOfDay);
+            tile.ImagePathsByValue[imageValueKey] = ImagePathBox.Text.Trim();
+            tile.ForegroundImagePathsByValue[imageValueKey] = ForegroundImagePathBox.Text.Trim();
         }
         else
         {
             tile.ImagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
             tile.ForegroundImagePath = string.IsNullOrWhiteSpace(ForegroundImagePathBox.Text) ? null : ForegroundImagePathBox.Text;
+        }
+        if (applyScope != TemplateApplyScope.None)
+        {
+            var applyParts = GetSelectedTemplateApplyParts();
+            var applyBackground = ApplyPartBackgroundImageCheck.IsChecked == true;
+            var applyForeground = ApplyPartForegroundImageCheck.IsChecked == true;
+            var backgroundPath = ImagePathBox.Text.Trim();
+            var foregroundPath = ForegroundImagePathBox.Text.Trim();
+            if (applyScope == TemplateApplyScope.SameDisplayAllCells)
+            {
+                ProjectStore.ApplyTextTemplateToAllMatchingCells(
+                    _project, run, _clock.Current.TimeOfDay, applyParts, frame);
+                ProjectStore.ApplyImagesToAllMatchingCells(_project, tile, run, _clock.Current.TimeOfDay,
+                    backgroundPath, foregroundPath, applyBackground, applyForeground, frame);
+            }
+            else
+            {
+                ProjectStore.ApplyTextTemplateToAllValues(
+                    _project, run, _clock.Current.TimeOfDay, applyParts);
+                ProjectStore.ApplyImagesToAllValues(_project, tile, run, _clock.Current.TimeOfDay,
+                    backgroundPath, foregroundPath, applyBackground, applyForeground);
+                ContentSpecificImagesCheck.IsChecked = tile.UseContentSpecificImages;
+            }
         }
         tile.UseLedEffect = CellLedEffectCheck.IsChecked == true;
         tile.AnimationType = (AnimationTypeCombo.SelectedItem as AnimationOption)?.AnimationType ?? TileAnimationType.None;
@@ -822,6 +841,20 @@ public partial class MainWindow : Window
         TextRunList.Items.Refresh();
         LoadTextRunEditor(run);
         RenderCurrentScene();
+    }
+
+    private TextTemplateApplyParts GetSelectedTemplateApplyParts()
+    {
+        var parts = TextTemplateApplyParts.None;
+        if (ApplyPartTemplateCheck.IsChecked == true) parts |= TextTemplateApplyParts.Template;
+        if (ApplyPartColorCheck.IsChecked == true) parts |= TextTemplateApplyParts.TextColor;
+        if (ApplyPartFontCheck.IsChecked == true) parts |= TextTemplateApplyParts.FontFamily;
+        if (ApplyPartSizeCheck.IsChecked == true) parts |= TextTemplateApplyParts.FontSize;
+        if (ApplyPartBoldCheck.IsChecked == true) parts |= TextTemplateApplyParts.Bold;
+        if (ApplyPartSpacingCheck.IsChecked == true) parts |= TextTemplateApplyParts.CharacterSpacing;
+        if (ApplyPartAffixesCheck.IsChecked == true) parts |= TextTemplateApplyParts.PrefixSuffix;
+        if (ApplyPartBreakCheck.IsChecked == true) parts |= TextTemplateApplyParts.BreakBefore;
+        return parts;
     }
 
     private void LoadTextRunEditor(BoardTextRun? run)
@@ -855,7 +888,26 @@ public partial class MainWindow : Window
         TextColorBox.Text = presentation.TextColor;
         TextRunBoldCheck.IsChecked = presentation.Bold;
         CharacterSpacingBox.Text = presentation.CharacterSpacing.ToString("0.##", CultureInfo.InvariantCulture);
-        ApplyTemplateToAllCellsCheck.IsChecked = false;
+    }
+
+    private void LoadImageEditor(BoardTile? tile, BoardTextRun? run)
+    {
+        if (tile is null || run is null)
+        {
+            ImageContentValueText.Text = "";
+            ImagePathBox.Text = "";
+            ForegroundImagePathBox.Text = "";
+            return;
+        }
+        var key = run.ContentSource == TileContentSource.StaticText
+            ? TileContentResolver.Resolve(run, _project, _clock.Current.TimeOfDay)
+            : TileContentResolver.GetTemplateKey(run, _project, _clock.Current.TimeOfDay);
+        ImageContentValueText.Text = $"現在の表示項目: {run.Name} / " +
+                                     (string.IsNullOrWhiteSpace(key) ? "（空の表示）" : key);
+        ImagePathBox.Text = TileImageResolver.ResolveBackgroundPath(
+            tile, run, _project, _clock.Current.TimeOfDay) ?? "";
+        ForegroundImagePathBox.Text = TileImageResolver.ResolveForegroundPath(
+            tile, run, _project, _clock.Current.TimeOfDay) ?? "";
     }
 
     private void MarkupTextBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -909,8 +961,13 @@ public partial class MainWindow : Window
         target.Select(start + opening.Length, length);
     }
 
-    private void TextRunList_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        LoadTextRunEditor(TextRunList.SelectedItem as BoardTextRun);
+    private void TextRunList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var run = TextRunList.SelectedItem as BoardTextRun;
+        LoadTextRunEditor(run);
+        var tile = _selectionStart is null ? null : FindTileContaining(CurrentFrame, _selectionStart.Value);
+        LoadImageEditor(tile, run);
+    }
 
     private void AddTextRun_Click(object sender, RoutedEventArgs e)
     {
@@ -1308,6 +1365,20 @@ public partial class MainWindow : Window
             return;
         }
         await LoadOudiaAsync(path, restoreSavedSelection: true, showErrors: true);
+    }
+
+    private void UnlinkOudia_Click(object sender, RoutedEventArgs e)
+    {
+        if (_oudia is null && string.IsNullOrWhiteSpace(_project.OudiaFilePath)) return;
+        CaptureHistory();
+        _oudia = null;
+        _project.OudiaFilePath = "";
+        _project.OudiaDiagramName = "";
+        _project.OudiaStationName = "";
+        _project.OudiaDirection = "下り";
+        ClearOudiaControls();
+        ImportSummary.Text = "OuDiaファイルとの紐付けを解除しました（読み込み済みの列車情報は保持しています）。";
+        RenderCurrentScene();
     }
 
     private async Task LoadOudiaAsync(string path, bool restoreSavedSelection, bool showErrors)
@@ -2283,6 +2354,7 @@ public partial class MainWindow : Window
     private void ClearOudiaControls()
     {
         OudiaFilePathBox.Text = _project.OudiaFilePath;
+        StyleTrainTypeBox.ItemsSource = null;
         DiagramCombo.ItemsSource = null;
         StationCombo.ItemsSource = null;
         DirectionCombo.ItemsSource = null;
@@ -2436,6 +2508,7 @@ public partial class MainWindow : Window
     private sealed record PreviewTileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
         BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
         EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath);
+    private enum TemplateApplyScope { None, SameDisplayAllCells, CurrentCellAllDisplays }
     private sealed record FrameRowOption(int Row, string Label);
     private sealed record FramePhaseOption(string Id, string Label);
     private sealed record BindingOption(TileContentSource Source, string Label);

@@ -87,6 +87,8 @@ public static class ProjectStore
 
     public static void Normalize(BoardTile tile)
     {
+        tile.ImagePathsByValue ??= [];
+        tile.ForegroundImagePathsByValue ??= [];
         tile.ImagePathsByContent ??= [];
         tile.ForegroundImagePathsByContent ??= [];
         if (tile.TextRuns.Count == 0)
@@ -202,6 +204,100 @@ public static class ProjectStore
             SyncLegacyText(tile);
         }
         return changed;
+    }
+
+    public static int ApplyTextTemplateToAllValues(BoardProject project, BoardTextRun source,
+        TimeSpan currentTime, TextTemplateApplyParts parts = TextTemplateApplyParts.All)
+    {
+        if (parts == TextTemplateApplyParts.None || source.ContentSource == TileContentSource.StaticText) return 0;
+        source.ValueTemplates ??= [];
+        source.ValuePresentations ??= [];
+        var sourceKey = TileContentResolver.GetTemplateKey(source, project, currentTime);
+        if (string.IsNullOrEmpty(sourceKey)) return 0;
+        var keys = TileContentResolver.GetAllTemplateKeys(source, project, currentTime)
+            .Concat(source.ValueTemplates.Keys)
+            .Concat(source.ValuePresentations.Keys)
+            .Append(sourceKey)
+            .Where(key => !string.IsNullOrEmpty(key))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var sourceHasMappedTemplate = source.ValueTemplates.TryGetValue(sourceKey, out var mappedTemplate);
+        var sourceUsesTemplate = source.ValueTemplates.Count > 0 ? sourceHasMappedTemplate : source.UseCustomText;
+        var sourceTemplate = sourceHasMappedTemplate ? mappedTemplate ?? "" : source.Text ?? "";
+        var sourcePresentation = ResolveTextPresentation(source, project, currentTime);
+        if (parts.HasFlag(TextTemplateApplyParts.Template))
+        {
+            // このセルの既定テンプレートにすることで、今後OuDiaから新しい値が追加されても適用する。
+            source.Text = sourceTemplate;
+            source.ValueTemplates.Clear();
+            source.UseCustomText = sourceUsesTemplate;
+        }
+        if ((parts & ~TextTemplateApplyParts.Template) != TextTemplateApplyParts.None)
+        {
+            CopyTextPresentation(sourcePresentation, source, parts);
+            foreach (var presentation in source.ValuePresentations.Values)
+                CopyTextPresentation(sourcePresentation, presentation, parts);
+        }
+        return keys.Count;
+    }
+
+    public static int ApplyImagesToAllMatchingCells(BoardProject project, BoardTile sourceTile,
+        BoardTextRun sourceRun, TimeSpan currentTime, string backgroundPath, string foregroundPath,
+        bool applyBackground, bool applyForeground, BoardFrame? frameScope = null)
+    {
+        if (!applyBackground && !applyForeground) return 0;
+        var sourceTemplateKey = sourceRun.ContentSource == TileContentSource.StaticText
+            ? TileContentResolver.Resolve(sourceRun, project, currentTime)
+            : TileContentResolver.GetTemplateKey(sourceRun, project, currentTime);
+        if (string.IsNullOrEmpty(sourceTemplateKey)) return 0;
+        var valueKey = TileImageResolver.GetValueKey(sourceRun.ContentSource, sourceTemplateKey);
+        var allFrames = project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).ToList();
+        var resolvedFrameScope = frameScope ?? allFrames.FirstOrDefault(frame => frame.Tiles.Contains(sourceTile));
+        var targetFrames = resolvedFrameScope is null ? allFrames : [resolvedFrameScope];
+        var changed = 0;
+        foreach (var targetTile in targetFrames.SelectMany(frame => frame.Tiles)
+                     .Where(tile => !ReferenceEquals(tile, sourceTile) &&
+                                    tile.TextRuns.Any(run => run.ContentSource == sourceRun.ContentSource)))
+        {
+            Normalize(targetTile);
+            targetTile.UseContentSpecificImages = true;
+            if (applyBackground) targetTile.ImagePathsByValue[valueKey] = backgroundPath;
+            if (applyForeground) targetTile.ForegroundImagePathsByValue[valueKey] = foregroundPath;
+            changed++;
+        }
+        return changed;
+    }
+
+    public static int ApplyImagesToAllValues(BoardProject project, BoardTile tile, BoardTextRun run,
+        TimeSpan currentTime, string backgroundPath, string foregroundPath,
+        bool applyBackground, bool applyForeground)
+    {
+        if (!applyBackground && !applyForeground) return 0;
+        Normalize(tile);
+        var templateKeys = TileContentResolver.GetAllTemplateKeys(run, project, currentTime).ToList();
+        var currentKey = run.ContentSource == TileContentSource.StaticText
+            ? TileContentResolver.Resolve(run, project, currentTime)
+            : TileContentResolver.GetTemplateKey(run, project, currentTime);
+        if (!string.IsNullOrEmpty(currentKey)) templateKeys.Add(currentKey);
+        var valueKeys = templateKeys.Where(key => !string.IsNullOrEmpty(key))
+            .Distinct(StringComparer.Ordinal)
+            .Select(key => TileImageResolver.GetValueKey(run.ContentSource, key))
+            .ToList();
+        tile.UseContentSpecificImages = true;
+        // セルの既定画像へ設定して既存の値別指定を消すことで、将来追加される表示値にも適用する。
+        if (applyBackground)
+        {
+            tile.ImagePath = string.IsNullOrWhiteSpace(backgroundPath) ? null : backgroundPath;
+            tile.ImagePathsByValue.Clear();
+            tile.ImagePathsByContent.Clear();
+        }
+        if (applyForeground)
+        {
+            tile.ForegroundImagePath = string.IsNullOrWhiteSpace(foregroundPath) ? null : foregroundPath;
+            tile.ForegroundImagePathsByValue.Clear();
+            tile.ForegroundImagePathsByContent.Clear();
+        }
+        return valueKeys.Count;
     }
 
     /// <summary>

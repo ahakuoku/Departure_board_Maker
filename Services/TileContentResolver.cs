@@ -109,6 +109,27 @@ public static class TileContentResolver
         return departure is null ? "" : GetDepartureTemplateKey(run.ContentSource, departure, project, currentTime, "");
     }
 
+    public static IReadOnlyList<string> GetAllTemplateKeys(
+        BoardTextRun run, BoardProject project, TimeSpan currentTime)
+    {
+        if (run.ContentSource == TileContentSource.StaticText)
+            return [Resolve(run, project, currentTime)];
+        var projectValue = run.ContentSource switch
+        {
+            TileContentSource.CurrentTime => currentTime.ToString(@"hh\:mm\:ss"),
+            TileContentSource.StationName => project.StationName,
+            TileContentSource.Notice => project.NoticeText,
+            _ => null
+        };
+        if (projectValue is not null) return [projectValue];
+        return DepartureDisplayService.GetVisibleDepartures(project)
+            .Select(departure => GetDepartureTemplateKey(
+                run.ContentSource, departure, project, currentTime, ""))
+            .Where(value => !string.IsNullOrEmpty(value))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
     private static string GetDepartureTemplateKey(TileContentSource source, Departure departure,
         BoardProject? project, TimeSpan currentTime, string resolvedValue) => source switch
     {

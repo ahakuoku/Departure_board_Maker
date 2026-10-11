@@ -487,6 +487,52 @@ Assert(contentImageRestored.Scenes[0].Frames[0].Tiles[0].UseContentSpecificImage
        contentImageRestored.Scenes[0].Frames[0].Tiles[0].ImagePathsByContent.Count == 2,
     "表示内容別画像設定の保存復元");
 
+var valueImageSourceRun = new BoardTextRun
+    { ContentSource = TileContentSource.Destination, Text = "東京用", UseCustomText = true, TextColor = "#FF00FF00" };
+var valueImageTargetRun = new BoardTextRun
+    { ContentSource = TileContentSource.Destination, DepartureOffset = 1 };
+var valueImageSourceTile = new BoardTile { UseContentSpecificImages = true, TextRuns = [valueImageSourceRun] };
+var valueImageTargetTile = new BoardTile { TextRuns = [valueImageTargetRun] };
+var valueImageFrame = new BoardFrame { Tiles = [valueImageSourceTile, valueImageTargetTile] };
+var valueImageProject = new BoardProject
+{
+    Departures =
+    [
+        new Departure { DepartureTime = TimeSpan.FromHours(1), Destination = "東京" },
+        new Departure { DepartureTime = TimeSpan.FromHours(2), Destination = "大阪" }
+    ],
+    Scenes = [new BoardScene { Frames = [valueImageFrame] }]
+};
+ProjectStore.Normalize(valueImageProject);
+var tokyoValueImageKey = TileImageResolver.GetValueKey(valueImageSourceRun, valueImageProject, TimeSpan.Zero);
+valueImageSourceTile.ImagePathsByValue[tokyoValueImageKey] = @"D:\images\tokyo-value-background.png";
+valueImageSourceTile.ForegroundImagePathsByValue[tokyoValueImageKey] = @"D:\images\tokyo-value-foreground.png";
+Assert(ProjectStore.ApplyImagesToAllMatchingCells(valueImageProject, valueImageSourceTile, valueImageSourceRun,
+           TimeSpan.Zero, @"D:\images\tokyo-value-background.png", @"D:\images\tokyo-value-foreground.png",
+           true, true, valueImageFrame) == 1 &&
+       valueImageTargetTile.ImagePathsByValue[tokyoValueImageKey].EndsWith("tokyo-value-background.png") &&
+       valueImageTargetTile.ForegroundImagePathsByValue[tokyoValueImageKey].EndsWith("tokyo-value-foreground.png"),
+    "同じ行先表示の背景・前面画像を全セルへ適用");
+Assert(ProjectStore.ApplyTextTemplateToAllValues(valueImageProject, valueImageSourceRun, TimeSpan.Zero) == 2 &&
+       ProjectStore.ApplyImagesToAllValues(valueImageProject, valueImageSourceTile, valueImageSourceRun,
+           TimeSpan.Zero, @"D:\images\all-destinations-background.png", @"D:\images\all-destinations-foreground.png",
+           true, true) == 2,
+    "このセルの全行先へ文字・背景・前面画像を適用");
+valueImageProject.Departures.RemoveAt(0);
+valueImageProject.Departures[0].Destination = "京都"; // 一括適用時には存在しなかった値
+Assert(TileContentResolver.Resolve(valueImageSourceRun, valueImageProject, TimeSpan.Zero) == "東京用" &&
+       ProjectStore.ResolveTextPresentation(valueImageSourceRun, valueImageProject, TimeSpan.Zero).TextColor == "#FF00FF00" &&
+       TileImageResolver.ResolveBackgroundPath(valueImageSourceTile, valueImageProject, TimeSpan.Zero)?
+           .EndsWith("all-destinations-background.png") == true &&
+       TileImageResolver.ResolveForegroundPath(valueImageSourceTile, valueImageProject, TimeSpan.Zero)?
+           .EndsWith("all-destinations-foreground.png") == true,
+    "一括適用後に追加された行先でもこのセルの全表示設定を使用");
+var valueImageRestored = ProjectStore.Deserialize(ProjectStore.Serialize(valueImageProject));
+Assert(valueImageRestored.Scenes[0].Frames[0].Tiles[0].ImagePathsByValue.Count == 0 &&
+       valueImageRestored.Scenes[0].Frames[0].Tiles[0].ImagePath?.EndsWith("all-destinations-background.png") == true &&
+       valueImageRestored.Scenes[0].Frames[0].Tiles[1].ForegroundImagePathsByValue.Count == 1,
+    "値別画像とこのセルの全表示用画像の保存復元");
+
 var frameScene = new BoardScene
 {
     Frames =
