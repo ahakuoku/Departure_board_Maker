@@ -776,6 +776,9 @@ public partial class MainWindow : Window
     private void ApplyCurrentCellToAllDisplays_Click(object sender, RoutedEventArgs e) =>
         ApplyCellProperties(TemplateApplyScope.CurrentCellAllDisplays);
 
+    private void ApplyToAllFrames_Click(object sender, RoutedEventArgs e) =>
+        ApplyCellProperties(TemplateApplyScope.AllFrames);
+
     private void ApplyCellProperties(TemplateApplyScope applyScope)
     {
         var frame = CurrentFrame;
@@ -875,6 +878,14 @@ public partial class MainWindow : Window
                     _project, run, _clock.Current.TimeOfDay, applyParts, frame);
                 ProjectStore.ApplyImagesToAllMatchingCells(_project, tile, run, _clock.Current.TimeOfDay,
                     backgroundPath, foregroundPath, applyBackground, applyForeground, frame);
+            }
+            else if (applyScope == TemplateApplyScope.AllFrames)
+            {
+                var scene = CurrentScene;
+                ProjectStore.ApplyTextTemplateToAllMatchingCells(
+                    _project, run, _clock.Current.TimeOfDay, applyParts, sceneScope: scene);
+                ProjectStore.ApplyImagesToAllMatchingCells(_project, tile, run, _clock.Current.TimeOfDay,
+                    backgroundPath, foregroundPath, applyBackground, applyForeground, sceneScope: scene);
             }
             else
             {
@@ -2677,7 +2688,7 @@ public partial class MainWindow : Window
         BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
         EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath,
         IReadOnlyList<FrameworkElement> ForegroundVisuals);
-    private enum TemplateApplyScope { None, SameDisplayAllCells, CurrentCellAllDisplays }
+    private enum TemplateApplyScope { None, SameDisplayAllCells, CurrentCellAllDisplays, AllFrames }
     private sealed record FrameRowOption(int Row, string Label);
     private sealed record FramePhaseOption(string Id, string Label);
     private sealed record BindingOption(TileContentSource Source, string Label);

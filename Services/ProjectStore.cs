@@ -148,7 +148,7 @@ public static class ProjectStore
 
     public static int ApplyTextTemplateToAllMatchingCells(BoardProject project, BoardTextRun source,
         TimeSpan? currentTime = null, TextTemplateApplyParts parts = TextTemplateApplyParts.All,
-        BoardFrame? frameScope = null)
+        BoardFrame? frameScope = null, BoardScene? sceneScope = null)
     {
         if (parts == TextTemplateApplyParts.None) return 0;
         var changed = 0;
@@ -164,9 +164,7 @@ public static class ProjectStore
         var applyPresentation = (parts & ~TextTemplateApplyParts.Template) != TextTemplateApplyParts.None;
         var sourcePresentation = ResolveTextPresentation(source, project, effectiveTime);
         var allFrames = project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).ToList();
-        var resolvedFrameScope = frameScope ?? allFrames.FirstOrDefault(frame =>
-            frame.Tiles.Any(tile => tile.TextRuns.Any(run => ReferenceEquals(run, source))));
-        var targetFrames = resolvedFrameScope is null ? allFrames : [resolvedFrameScope];
+        var targetFrames = ResolveTargetFrames(allFrames, source, frameScope, sceneScope);
         foreach (var tile in targetFrames.SelectMany(frame => frame.Tiles))
         {
             Normalize(tile);
@@ -253,7 +251,7 @@ public static class ProjectStore
 
     public static int ApplyImagesToAllMatchingCells(BoardProject project, BoardTile sourceTile,
         BoardTextRun sourceRun, TimeSpan currentTime, string backgroundPath, string foregroundPath,
-        bool applyBackground, bool applyForeground, BoardFrame? frameScope = null)
+        bool applyBackground, bool applyForeground, BoardFrame? frameScope = null, BoardScene? sceneScope = null)
     {
         if (!applyBackground && !applyForeground) return 0;
         var sourceTemplateKey = sourceRun.ContentSource == TileContentSource.StaticText
@@ -262,8 +260,13 @@ public static class ProjectStore
         if (string.IsNullOrEmpty(sourceTemplateKey)) return 0;
         var valueKey = TileImageResolver.GetValueKey(sourceRun.ContentSource, sourceTemplateKey);
         var allFrames = project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).ToList();
-        var resolvedFrameScope = frameScope ?? allFrames.FirstOrDefault(frame => frame.Tiles.Contains(sourceTile));
-        var targetFrames = resolvedFrameScope is null ? allFrames : [resolvedFrameScope];
+        var targetFrames = sceneScope is not null
+            ? sceneScope.Frames.Concat(sceneScope.PeriodicFrames).ToList()
+            : frameScope is not null
+                ? [frameScope]
+                : allFrames.FirstOrDefault(frame => frame.Tiles.Contains(sourceTile)) is { } sourceFrame
+                    ? [sourceFrame]
+                    : allFrames;
         var changed = 0;
         foreach (var targetTile in targetFrames.SelectMany(frame => frame.Tiles)
                      .Where(tile => !ReferenceEquals(tile, sourceTile) &&
@@ -276,6 +279,17 @@ public static class ProjectStore
             changed++;
         }
         return changed;
+    }
+
+    private static IReadOnlyList<BoardFrame> ResolveTargetFrames(IReadOnlyList<BoardFrame> allFrames,
+        BoardTextRun source, BoardFrame? frameScope, BoardScene? sceneScope)
+    {
+        if (sceneScope is not null)
+            return sceneScope.Frames.Concat(sceneScope.PeriodicFrames).ToList();
+        if (frameScope is not null) return [frameScope];
+        var sourceFrame = allFrames.FirstOrDefault(frame =>
+            frame.Tiles.Any(tile => tile.TextRuns.Any(run => ReferenceEquals(run, source))));
+        return sourceFrame is null ? allFrames : [sourceFrame];
     }
 
     public static int ApplyImagesToAllValues(BoardProject project, BoardTile tile, BoardTextRun run,

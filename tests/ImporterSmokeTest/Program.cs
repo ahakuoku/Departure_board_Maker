@@ -312,20 +312,37 @@ var fixedTextSource = new BoardTextRun
 };
 var fixedTextSameFrame = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "変更前" };
 var fixedTextOtherFrame = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "別フレーム固定文字" };
+var fixedTextPeriodicFrame = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "割込み固定文字" };
+var fixedTextOtherScene = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "別シーン固定文字" };
 var fixedTextFrame = new BoardFrame { Tiles =
 [
     new BoardTile { TextRuns = [fixedTextSource] },
     new BoardTile { TextRuns = [fixedTextSameFrame] }
 ] };
-var fixedTextProject = new BoardProject { Scenes = [new BoardScene { Frames =
+var fixedTextScene = new BoardScene
+{
+    Frames =
+    [
+        fixedTextFrame,
+        new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextOtherFrame] }] }
+    ],
+    PeriodicFrames = [new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextPeriodicFrame] }] }]
+};
+var fixedTextProject = new BoardProject { Scenes =
 [
-    fixedTextFrame,
-    new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextOtherFrame] }] }
-] }] };
+    fixedTextScene,
+    new BoardScene { Frames = [new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextOtherScene] }] }] }
+] };
 Assert(ProjectStore.ApplyTextTemplateToAllMatchingCells(fixedTextProject, fixedTextSource) == 1 &&
        fixedTextSameFrame.Text == "このフレーム専用" && fixedTextSameFrame.TextColor == "#FF00FFFF" &&
        fixedTextOtherFrame.Text == "別フレーム固定文字" && fixedTextOtherFrame.TextColor == "#FFFFA000",
     "固定文字と文字書式を現在の表示フレーム内だけへ適用");
+Assert(ProjectStore.ApplyTextTemplateToAllMatchingCells(fixedTextProject, fixedTextSource,
+           parts: TextTemplateApplyParts.All, sceneScope: fixedTextScene) == 3 &&
+       fixedTextOtherFrame.Text == "このフレーム専用" && fixedTextOtherFrame.TextColor == "#FF00FFFF" &&
+       fixedTextPeriodicFrame.Text == "このフレーム専用" && fixedTextPeriodicFrame.TextColor == "#FF00FFFF" &&
+       fixedTextOtherScene.Text == "別シーン固定文字" && fixedTextOtherScene.TextColor == "#FFFFA000",
+    "現在のシーンにある通常・定期割込みの全表示フレームへ適用");
 
 var selectiveSource = new BoardTextRun
 {

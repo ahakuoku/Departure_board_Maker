@@ -107,6 +107,8 @@ internal static class Program
             ?? throw new InvalidOperationException("同じ表示の全セル適用ボタンが見つかりません。");
         var allDisplays = main.FindName("ApplyCellAllDisplaysButton") as Button
             ?? throw new InvalidOperationException("このセルの全表示適用ボタンが見つかりません。");
+        var allFrames = main.FindName("ApplyAllFramesButton") as Button
+            ?? throw new InvalidOperationException("すべての表示フレーム適用ボタンが見つかりません。");
         if (main.FindName("PeriodicFramePriorityBox") is not TextBox)
             throw new InvalidOperationException("定期割込みの優先度入力欄が見つかりません。");
         if (main.FindName("RemarksMatchAndRadio") is not RadioButton ||
@@ -114,8 +116,9 @@ internal static class Program
             main.FindName("RemarksMatchFormationCheck") is not CheckBox)
             throw new InvalidOperationException("列車備考コピーの属性・AND/OR選択UIが見つかりません。");
         if (!Equals(sameDisplay.Content, "同じ表示の全セルに適用") ||
-            !Equals(allDisplays.Content, "このセルの全表示に適用"))
-            throw new InvalidOperationException("表示テンプレートの適用範囲が2つのボタンに分かれていません。");
+            !Equals(allDisplays.Content, "このセルの全表示に適用") ||
+            !Equals(allFrames.Content, "すべての表示フレームに適用"))
+            throw new InvalidOperationException("表示テンプレートの適用範囲が3つのボタンに分かれていません。");
 
         var projectField = typeof(MainWindow).GetField("_project",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
@@ -129,7 +132,7 @@ internal static class Program
         unlink.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!string.IsNullOrEmpty(project.OudiaFilePath) || !project.Departures.Contains(retainedDeparture))
             throw new InvalidOperationException("OuDia紐付け解除時のパス消去または列車情報保持が正しくありません。");
-        Console.WriteLine("OK: 一括適用の2範囲ボタン、OuDia紐付け解除と列車情報保持");
+        Console.WriteLine("OK: 一括適用の3範囲ボタン、OuDia紐付け解除と列車情報保持");
     }
 
     private static void ValidateInlineMarkup()
