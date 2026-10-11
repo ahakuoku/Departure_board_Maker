@@ -1896,6 +1896,7 @@ public partial class MainWindow : Window
         PeriodicFrameNameBox.Text = frame?.Name ?? "";
         PeriodicFrameIntervalBox.Text = (frame?.PeriodicIntervalSeconds ?? 30).ToString("0.##", CultureInfo.InvariantCulture);
         PeriodicFrameDurationBox.Text = (frame?.DurationSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
+        PeriodicFramePriorityBox.Text = (frame?.PeriodicPriority ?? 0).ToString(CultureInfo.InvariantCulture);
         PeriodicFrameTargetRowCombo.SelectedItem = (PeriodicFrameTargetRowCombo.ItemsSource as IEnumerable<FrameRowOption>)?
             .FirstOrDefault(option => option.Row == (frame?.TargetRow ?? -1));
         PeriodicFrameWaitMarqueeCheck.IsChecked = frame?.WaitForMarqueeCompletion ?? false;
@@ -1954,6 +1955,8 @@ public partial class MainWindow : Window
             ? Math.Clamp(duration, 0.2, 3600) : 2;
         frame.PeriodicIntervalSeconds = double.TryParse(PeriodicFrameIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval)
             ? Math.Clamp(interval, frame.DurationSeconds, 86400) : 30;
+        frame.PeriodicPriority = int.TryParse(PeriodicFramePriorityBox.Text, NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out var priority) ? Math.Clamp(priority, -10000, 10000) : 0;
         frame.TargetRow = (PeriodicFrameTargetRowCombo.SelectedItem as FrameRowOption)?.Row ?? -1;
         frame.WaitForMarqueeCompletion = PeriodicFrameWaitMarqueeCheck.IsChecked == true;
         PeriodicFrameIntervalBox.Text = frame.PeriodicIntervalSeconds.ToString("0.##", CultureInfo.InvariantCulture);

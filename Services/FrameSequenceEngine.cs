@@ -82,21 +82,106 @@ public static class FrameSequenceEngine
         }
         else if (project is null || DeparturePhaseEngine.GetSceneOverride(project, currentTime) is null)
         {
-            foreach (var group in scene.PeriodicFrames.GroupBy(frame => frame.TargetRow))
+            var periodicSelections = new List<PeriodicSelection>();
+            foreach (var group in scene.PeriodicFrames
+                         .Select((frame, index) => new IndexedPeriodicFrame(frame, index))
+                         .GroupBy(item => item.Frame.TargetRow))
             {
-                var forced = group.FirstOrDefault(frame => IsPeriodicActive(frame, project, currentTime, now));
+                var forced = SelectPeriodicFrame(group.ToList(), project, currentTime, now);
                 if (forced is null) continue;
-                // 対象外の行は通常のフレーム周期で進める。この切替で再描画されても、
-                // 割込み側のアニメーションは GetFrameAnimationElapsedSeconds で開始からの経過位置へ復帰する。
-                if (group.Key < 0) selections.Clear();
-                selections[group.Key] = forced;
+                periodicSelections.Add(new PeriodicSelection(forced.Frame, group.Key, forced.Index));
             }
+
+            // 低優先度から適用し、高優先度の割込みで後から上書きする。
+            // 全行と行指定の優先度が同じ場合は、一覧で後ろの設定を優先する。
+            foreach (var periodic in periodicSelections
+                         .OrderBy(item => item.Frame.PeriodicPriority)
+                         .ThenBy(item => item.Index))
+            {
+                if (periodic.TargetRow < 0) selections.Clear();
+                selections[periodic.TargetRow] = periodic.Frame;
+            }
+
+            var visiblePeriodicFrames = selections.Values.Intersect(
+                periodicSelections.Select(item => item.Frame)).ToHashSet();
+            foreach (var hidden in periodicSelections.Where(item => !visiblePeriodicFrames.Contains(item.Frame)))
+                SuppressPeriodicFrame(hidden.Frame, now);
+
+            // 対象外の行は通常のフレーム周期で進める。この切替で再描画されても、
+            // 割込み側のアニメーションは GetFrameAnimationElapsedSeconds で開始からの経過位置へ復帰する。
         }
 
         UpdatePhaseAnimationStates(scene, project,
             selections.Values.Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToHashSet(), now);
 
         return selections.OrderBy(pair => pair.Key).Select(pair => new ActiveFrameSelection(pair.Value, pair.Key)).ToList();
+    }
+
+    private static IndexedPeriodicFrame? SelectPeriodicFrame(IReadOnlyList<IndexedPeriodicFrame> frames,
+        BoardProject? project, TimeSpan currentTime, double now)
+    {
+        var scheduled = new List<IndexedPeriodicFrame>();
+        foreach (var intervalGroup in frames.GroupBy(item => new PeriodicRotationKey(
+                     item.Frame.PeriodicPriority, NormalizeInterval(item.Frame.PeriodicIntervalSeconds))))
+        {
+            var ordered = intervalGroup.OrderBy(item => item.Index).ToList();
+            var interval = Math.Max(0.2, ordered[0].Frame.PeriodicIntervalSeconds);
+            var cycle = (long)Math.Floor(now / interval);
+            var rotationIndex = (int)PositiveModulo(cycle, ordered.Count);
+            scheduled.Add(ordered[rotationIndex]);
+        }
+
+        // スクロール完了待ちなどで次周期にまたがるフレームは、
+        // 次のローテーションへ移る前に表示を完了させる。
+        foreach (var item in frames)
+            if (IsPeriodicCurrentlyActive(item.Frame, project, currentTime, now) &&
+                scheduled.All(candidate => !ReferenceEquals(candidate.Frame, item.Frame)))
+                scheduled.Add(item);
+
+        IndexedPeriodicFrame? selected = null;
+        foreach (var candidate in scheduled
+                     .OrderByDescending(item => item.Frame.PeriodicPriority)
+                     .ThenByDescending(item => IsPeriodicCurrentlyActive(item.Frame, project, currentTime, now))
+                     .ThenBy(item => item.Index))
+        {
+            if (!IsPeriodicActive(candidate.Frame, project, currentTime, now)) continue;
+            selected = candidate;
+            break;
+        }
+
+        if (selected is null) return null;
+        foreach (var candidate in scheduled.Where(item => !ReferenceEquals(item.Frame, selected.Frame)))
+            SuppressPeriodicFrame(candidate.Frame, now);
+        return selected;
+    }
+
+    private static long NormalizeInterval(double interval) =>
+        (long)Math.Round(Math.Max(0.2, interval) * 1000, MidpointRounding.AwayFromZero);
+
+    private static bool IsPeriodicCurrentlyActive(BoardFrame frame, BoardProject? project,
+        TimeSpan currentTime, double now)
+    {
+        var state = PeriodicRuntimeStates.GetOrCreateValue(frame);
+        lock (state)
+        {
+            if (!state.IsActive) return false;
+            var elapsed = PositiveModulo(now - state.StartSeconds, TimeSpan.FromDays(1).TotalSeconds);
+            if (elapsed < GetDuration(frame, project, currentTime)) return true;
+            state.IsActive = false;
+            return false;
+        }
+    }
+
+    private static void SuppressPeriodicFrame(BoardFrame frame, double now)
+    {
+        var interval = Math.Max(0.2, frame.PeriodicIntervalSeconds);
+        var cycle = (long)Math.Floor(now / interval);
+        var state = PeriodicRuntimeStates.GetOrCreateValue(frame);
+        lock (state)
+        {
+            state.IsActive = false;
+            state.LastHandledCycle = cycle;
+        }
     }
 
     public static IReadOnlyList<ActiveFrameTile> GetActiveTiles(
@@ -197,8 +282,7 @@ public static class FrameSequenceEngine
                     return true;
                 }
                 state.IsActive = false;
-                state.LastHandledCycle = cycle;
-                return false;
+                // 前回の表示が終了しただけで、新しい周期まで処理済みにしない。
             }
 
             if (state.LastHandledCycle == cycle) return false;
@@ -335,4 +419,8 @@ public static class FrameSequenceEngine
         public bool IsActive { get; set; }
         public double StartSeconds { get; set; }
     }
+
+    private sealed record IndexedPeriodicFrame(BoardFrame Frame, int Index);
+    private sealed record PeriodicSelection(BoardFrame Frame, int TargetRow, int Index);
+    private sealed record PeriodicRotationKey(int Priority, long IntervalMilliseconds);
 }

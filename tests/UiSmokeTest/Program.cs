@@ -107,6 +107,8 @@ internal static class Program
             ?? throw new InvalidOperationException("同じ表示の全セル適用ボタンが見つかりません。");
         var allDisplays = main.FindName("ApplyCellAllDisplaysButton") as Button
             ?? throw new InvalidOperationException("このセルの全表示適用ボタンが見つかりません。");
+        if (main.FindName("PeriodicFramePriorityBox") is not TextBox)
+            throw new InvalidOperationException("定期割込みの優先度入力欄が見つかりません。");
         if (!Equals(sameDisplay.Content, "同じ表示の全セルに適用") ||
             !Equals(allDisplays.Content, "このセルの全表示に適用"))
             throw new InvalidOperationException("表示テンプレートの適用範囲が2つのボタンに分かれていません。");

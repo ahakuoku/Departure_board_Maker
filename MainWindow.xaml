@@ -132,12 +132,13 @@
             <Button Click="DeletePeriodicFrame_Click" Padding="6,3" Margin="4,0,0,0">削除</Button>
           </StackPanel>
           <Grid Margin="0,5,0,0">
-            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="6"/><ColumnDefinition Width="62"/><ColumnDefinition Width="6"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="6"/><ColumnDefinition Width="58"/><ColumnDefinition Width="6"/><ColumnDefinition Width="58"/><ColumnDefinition Width="6"/><ColumnDefinition Width="52"/></Grid.ColumnDefinitions>
             <TextBox x:Name="PeriodicFrameNameBox" Grid.Column="0" ToolTip="フレーム名"/>
             <TextBox x:Name="PeriodicFrameIntervalBox" Grid.Column="2" Text="30" ToolTip="割込み間隔（秒）"/>
             <TextBox x:Name="PeriodicFrameDurationBox" Grid.Column="4" Text="2" ToolTip="表示秒数"/>
+            <TextBox x:Name="PeriodicFramePriorityBox" Grid.Column="6" Text="0" ToolTip="優先度（大きい数値を優先）"/>
           </Grid>
-          <TextBlock Text="左から名前／割込み間隔（秒）／表示秒数" Foreground="#AAAAAA" FontSize="11" Margin="0,2,0,0"/>
+          <TextBlock Text="左から名前／割込み間隔（秒）／表示秒数／優先度（大きいほど優先）" Foreground="#AAAAAA" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"/>
           <ComboBox x:Name="PeriodicFrameTargetRowCombo" DisplayMemberPath="Label" Margin="0,4,0,0" ToolTip="対象行"/>
           <CheckBox x:Name="PeriodicFrameWaitMarqueeCheck" Content="スクロールが1周完了するまで表示" Foreground="White" Margin="0,4,0,0"/>
           <Button Click="ApplyPeriodicFrame_Click" Padding="6,3" Margin="0,5,0,0">割込みフレーム設定を適用</Button>

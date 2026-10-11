@@ -133,6 +133,8 @@ public sealed class BoardFrame
     public double DurationSeconds { get; set; } = 2;
     /// <summary>定期割込みフレームの表示間隔（秒）。通常フレームでは使用しない。</summary>
     public double PeriodicIntervalSeconds { get; set; } = 30;
+    /// <summary>定期割込みが競合した場合の優先度。数値が大きいほど優先する。</summary>
+    public int PeriodicPriority { get; set; }
     /// <summary>-1 は全行、0 以上はその行だけをこのフレームで差し替える。</summary>
     public int TargetRow { get; set; } = -1;
     public bool WaitForMarqueeCompletion { get; set; }

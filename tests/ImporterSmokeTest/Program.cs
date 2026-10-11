@@ -555,6 +555,40 @@ Assert(FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(1)
        FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(3))?.Name == "通常" &&
        FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(11))?.Name == "定期案内",
     "通常ループとは別枠の定期割込みフレーム");
+var rotatingPeriodic1 = new BoardFrame
+{
+    Name = "60秒割込み①", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 5
+};
+var rotatingPeriodic2 = new BoardFrame
+{
+    Name = "60秒割込み②", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 5
+};
+var rotatingPeriodicScene = new BoardScene
+{
+    Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
+    PeriodicFrames = [rotatingPeriodic1, rotatingPeriodic2]
+};
+Assert(FrameSequenceEngine.GetActiveFrame(rotatingPeriodicScene, TimeSpan.FromSeconds(1)) == rotatingPeriodic1 &&
+       FrameSequenceEngine.GetActiveFrame(rotatingPeriodicScene, TimeSpan.FromSeconds(3))?.Name == "通常" &&
+       FrameSequenceEngine.GetActiveFrame(rotatingPeriodicScene, TimeSpan.FromSeconds(61)) == rotatingPeriodic2 &&
+       FrameSequenceEngine.GetActiveFrame(rotatingPeriodicScene, TimeSpan.FromSeconds(121)) == rotatingPeriodic1,
+    "同じ周期・同じ優先度の定期割込みを周期ごとに順次表示");
+var lowPriorityPeriodic = new BoardFrame
+{
+    Name = "低優先度", DurationSeconds = 4, PeriodicIntervalSeconds = 60, PeriodicPriority = 1
+};
+var highPriorityPeriodic = new BoardFrame
+{
+    Name = "高優先度", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 20
+};
+var priorityPeriodicScene = new BoardScene
+{
+    Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
+    PeriodicFrames = [lowPriorityPeriodic, highPriorityPeriodic]
+};
+Assert(FrameSequenceEngine.GetActiveFrame(priorityPeriodicScene, TimeSpan.FromSeconds(1)) == highPriorityPeriodic &&
+       FrameSequenceEngine.GetActiveFrame(priorityPeriodicScene, TimeSpan.FromSeconds(3))?.Name == "通常",
+    "定期割込みの競合時は高優先度のみ表示し低優先度を繰り越さない");
 var advancingNormalA = new BoardFrame { Name = "割込み背後A", DurationSeconds = 1 };
 var advancingNormalB = new BoardFrame { Name = "割込み背後B", DurationSeconds = 1 };
 var rowPeriodic = new BoardFrame
@@ -603,12 +637,14 @@ Assert(DeparturePhaseEngine.GetActivePhase(periodicProject, periodicProject.Depa
 periodicProject.Departures[0].Platform = "3";
 Assert(DeparturePhaseEngine.GetActivePhase(periodicProject, periodicProject.Departures[0], TimeSpan.FromSeconds(1)) is null,
     "運行フェーズの番線条件不一致");
+periodicScene.PeriodicFrames[0].PeriodicPriority = 7;
 var periodicRestored = ProjectStore.Deserialize(ProjectStore.Serialize(periodicProject));
 Assert(periodicRestored.Scenes[0].PeriodicFrames.Count == 1 &&
        periodicRestored.Scenes[0].PeriodicFrames[0].PeriodicIntervalSeconds == 10 &&
+       periodicRestored.Scenes[0].PeriodicFrames[0].PeriodicPriority == 7 &&
        !periodicRestored.Scenes[0].PeriodicFrames[0].WaitForMarqueeCompletion &&
        periodicRestored.DeparturePhaseRules[0].Platform2 == "2" &&
-       periodicRestored.OudiaFilePath == @"D:\timetable.oud2", "定期割込み・フェーズ番線条件・OuDiaパスの保存復元");
+       periodicRestored.OudiaFilePath == @"D:\timetable.oud2", "定期割込みの優先度・フェーズ番線条件・OuDiaパスの保存復元");
 
 var rowScene = new BoardScene { Name = "行別", Frames =
 [
@@ -859,6 +895,7 @@ Console.WriteLine("OK: セル結合/解除、行列削除");
 Console.WriteLine("OK: 時刻分割前面画像・SVGパス・縦字間の保存復元");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");
+Console.WriteLine("OK: 同周期の定期割込み順次表示、競合時の優先度選択");
 
 static void Assert(bool condition, string description)
 {
