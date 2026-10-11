@@ -599,6 +599,34 @@ Assert(FrameSequenceEngine.GetActiveFrameSelections(phaseFrames, framePhaseProje
            .Any(item => item.Frame == normal),
     "運行フェーズ限定フレームが通常表示へ割り込み、終了後に通常表示へ復帰");
 
+var animatedPhaseRule = new DeparturePhaseRule
+    { Id = "animated-approach", RelativeStartSeconds = -60, RelativeEndSeconds = 0 };
+var animatedPhaseFrame = new BoardFrame
+    { Name = "行指定接近", TargetRow = 0, RequiredPhaseRuleId = animatedPhaseRule.Id };
+var phaseBackgroundA = new BoardFrame { Name = "接近背後A", DurationSeconds = 1 };
+var phaseBackgroundB = new BoardFrame { Name = "接近背後B", DurationSeconds = 1 };
+var animatedPhaseScene = new BoardScene { Frames = [phaseBackgroundA, phaseBackgroundB, animatedPhaseFrame] };
+var animatedPhaseProject = new BoardProject
+{
+    DeparturePhaseRules = [animatedPhaseRule],
+    Departures = [new Departure { DepartureTime = new TimeSpan(10, 0, 0) }],
+    Scenes = [animatedPhaseScene]
+};
+var phaseAnimationStart = new TimeSpan(9, 59, 30) + TimeSpan.FromSeconds(0.2);
+var phaseAnimationAfterBoundary = phaseAnimationStart + TimeSpan.FromSeconds(1);
+var phaseAtStart = FrameSequenceEngine.GetActiveFrameSelections(
+    animatedPhaseScene, animatedPhaseProject, phaseAnimationStart);
+var phaseAfterNormalBoundary = FrameSequenceEngine.GetActiveFrameSelections(
+    animatedPhaseScene, animatedPhaseProject, phaseAnimationAfterBoundary);
+var phaseAnimationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
+    animatedPhaseFrame, phaseAnimationAfterBoundary);
+Assert(phaseAtStart.Any(item => item.Frame == phaseBackgroundA) &&
+       phaseAtStart.Any(item => item.Frame == animatedPhaseFrame) &&
+       phaseAfterNormalBoundary.Any(item => item.Frame == phaseBackgroundB) &&
+       phaseAfterNormalBoundary.Any(item => item.Frame == animatedPhaseFrame) &&
+       phaseAnimationElapsed is >= 0.99 and <= 1.01,
+    "運行フェーズフレーム中も対象外行は進み、フェーズ側のアニメーション経過位置は保持");
+
 var syncTarget = new BoardFrame { Name = "同期先", TargetRow = 0, DurationSeconds = 1 };
 var syncOther = new BoardFrame { Name = "同期先の次", TargetRow = 0, DurationSeconds = 1 };
 var syncSource = new BoardFrame { Name = "同期元", DurationSeconds = 1, SyncTargetRow = 0, SyncTargetFrameId = syncTarget.Id };

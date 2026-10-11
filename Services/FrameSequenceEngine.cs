@@ -14,6 +14,7 @@ public static class FrameSequenceEngine
 {
     private static readonly ConditionalWeakTable<BoardTile, MarqueeMeasureCache> MarqueeMeasureCaches = new();
     private static readonly ConditionalWeakTable<BoardFrame, PeriodicRuntimeState> PeriodicRuntimeStates = new();
+    private static readonly ConditionalWeakTable<BoardFrame, PhaseRuntimeState> PhaseRuntimeStates = new();
     public static BoardFrame? GetActiveFrame(BoardScene? scene, TimeSpan currentTime)
         => GetActiveFrame(scene, null, currentTime);
 
@@ -92,6 +93,9 @@ public static class FrameSequenceEngine
             }
         }
 
+        UpdatePhaseAnimationStates(scene, project,
+            selections.Values.Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToHashSet(), now);
+
         return selections.OrderBy(pair => pair.Key).Select(pair => new ActiveFrameSelection(pair.Value, pair.Key)).ToList();
     }
 
@@ -123,12 +127,47 @@ public static class FrameSequenceEngine
 
     public static double GetFrameAnimationElapsedSeconds(BoardFrame frame, TimeSpan currentTime)
     {
-        if (!PeriodicRuntimeStates.TryGetValue(frame, out var state)) return 0;
-        lock (state)
+        var now = NormalizeSeconds(currentTime.TotalSeconds);
+        if (PeriodicRuntimeStates.TryGetValue(frame, out var periodicState))
         {
-            if (!state.IsActive) return 0;
-            return PositiveModulo(NormalizeSeconds(currentTime.TotalSeconds) - state.StartSeconds,
-                TimeSpan.FromDays(1).TotalSeconds);
+            lock (periodicState)
+            {
+                if (periodicState.IsActive)
+                    return PositiveModulo(now - periodicState.StartSeconds, TimeSpan.FromDays(1).TotalSeconds);
+            }
+        }
+        if (PhaseRuntimeStates.TryGetValue(frame, out var phaseState))
+        {
+            lock (phaseState)
+            {
+                if (phaseState.IsActive)
+                    return PositiveModulo(now - phaseState.StartSeconds, TimeSpan.FromDays(1).TotalSeconds);
+            }
+        }
+        return 0;
+    }
+
+    private static void UpdatePhaseAnimationStates(BoardScene scene, BoardProject? project,
+        IReadOnlySet<BoardFrame> activeFrames, double now)
+    {
+        var phaseFrames = scene.Frames
+            .Concat(project?.Scenes.SelectMany(item => item.Frames) ?? [])
+            .Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId))
+            .Distinct();
+        foreach (var frame in phaseFrames)
+        {
+            var state = PhaseRuntimeStates.GetOrCreateValue(frame);
+            lock (state)
+            {
+                if (!activeFrames.Contains(frame))
+                {
+                    state.IsActive = false;
+                    continue;
+                }
+                if (state.IsActive) continue;
+                state.IsActive = true;
+                state.StartSeconds = now;
+            }
         }
     }
 
@@ -289,5 +328,11 @@ public static class FrameSequenceEngine
         public bool IsActive { get; set; }
         public double StartSeconds { get; set; }
         public long LastHandledCycle { get; set; } = long.MinValue;
+    }
+
+    private sealed class PhaseRuntimeState
+    {
+        public bool IsActive { get; set; }
+        public double StartSeconds { get; set; }
     }
 }
