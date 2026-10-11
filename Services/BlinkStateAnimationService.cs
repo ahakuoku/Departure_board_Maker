@@ -1,0 +1,147 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using DepartureBoardSimulator.Models;
+
+namespace DepartureBoardSimulator.Services;
+
+public static class BlinkStateAnimationService
+{
+    public static bool HasCustomStates(BoardTile tile) =>
+        !string.IsNullOrWhiteSpace(tile.AnimationState1TextColor) ||
+        !string.IsNullOrWhiteSpace(tile.AnimationState1BackgroundColor) ||
+        !string.IsNullOrWhiteSpace(tile.AnimationState1ForegroundImagePath) ||
+        !string.IsNullOrWhiteSpace(tile.AnimationState2TextColor) ||
+        !string.IsNullOrWhiteSpace(tile.AnimationState2BackgroundColor) ||
+        !string.IsNullOrWhiteSpace(tile.AnimationState2ForegroundImagePath);
+
+    public static string? GetPrimaryForegroundImagePath(BoardTile tile, TileAnimationType animationType,
+        string? normalPath) => animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
+                              !string.IsNullOrWhiteSpace(tile.AnimationState1ForegroundImagePath)
+        ? tile.AnimationState1ForegroundImagePath
+        : normalPath;
+
+    public static void Apply(BoardTile tile, EffectiveTileStyle style, TextBlock? text,
+        Border background, IReadOnlyList<FrameworkElement> primaryForegrounds,
+        IReadOnlyList<FrameworkElement> secondaryForegrounds, double intervalSeconds,
+        bool discrete, double elapsedSeconds)
+    {
+        var interval = Math.Clamp(intervalSeconds, 0.2, 3600);
+        if (text is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(tile.AnimationState1TextColor) ||
+                !string.IsNullOrWhiteSpace(tile.AnimationState2TextColor))
+            {
+                var first = ParseColor(tile.AnimationState1TextColor, ParseColor(style.TextColor, Colors.Orange));
+                var second = ParseColor(tile.AnimationState2TextColor, Colors.Transparent);
+                var brush = new SolidColorBrush(first);
+                ApplySharedTextBrush(text, brush);
+                AnimateColor(brush, first, second, interval, discrete, elapsedSeconds);
+            }
+            else
+            {
+                AnimateOpacity(text, 1, 0, interval, discrete, elapsedSeconds);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(tile.AnimationState1BackgroundColor) ||
+            !string.IsNullOrWhiteSpace(tile.AnimationState2BackgroundColor))
+        {
+            var fallback = ParseColor(style.BackgroundColor, Colors.Black);
+            var first = ParseColor(tile.AnimationState1BackgroundColor, fallback);
+            var second = ParseColor(tile.AnimationState2BackgroundColor, fallback);
+            var brush = new SolidColorBrush(first);
+            background.Background = brush;
+            AnimateColor(brush, first, second, interval, discrete, elapsedSeconds);
+        }
+
+        foreach (var foreground in primaryForegrounds)
+            AnimateOpacity(foreground, 1, 0, interval, discrete, elapsedSeconds);
+        foreach (var foreground in secondaryForegrounds)
+            AnimateOpacity(foreground, 0, 1, interval, discrete, elapsedSeconds);
+    }
+
+    private static void ApplySharedTextBrush(TextBlock block, Brush brush)
+    {
+        block.Foreground = brush;
+        foreach (var inline in block.Inlines) ApplySharedTextBrush(inline, brush);
+    }
+
+    private static void ApplySharedTextBrush(Inline inline, Brush brush)
+    {
+        inline.Foreground = brush;
+        if (inline is Span span)
+            foreach (var nestedInline in span.Inlines) ApplySharedTextBrush(nestedInline, brush);
+        if (inline is InlineUIContainer { Child: TextBlock childBlock }) childBlock.Foreground = brush;
+    }
+
+    private static void AnimateColor(SolidColorBrush brush, Color first, Color second,
+        double interval, bool discrete, double elapsed)
+    {
+        AnimationTimeline animation;
+        double cycleSeconds;
+        if (discrete)
+        {
+            var cycle = TimeSpan.FromSeconds(interval * 2);
+            var frames = new ColorAnimationUsingKeyFrames
+                { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
+            frames.KeyFrames.Add(new DiscreteColorKeyFrame(first, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            frames.KeyFrames.Add(new DiscreteColorKeyFrame(second, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(interval))));
+            frames.KeyFrames.Add(new DiscreteColorKeyFrame(second, KeyTime.FromTimeSpan(cycle)));
+            animation = frames;
+            cycleSeconds = cycle.TotalSeconds;
+        }
+        else
+        {
+            animation = new ColorAnimation(first, second, TimeSpan.FromSeconds(interval / 2))
+                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+            cycleSeconds = interval;
+        }
+        var clock = (AnimationClock)animation.CreateClock(true);
+        brush.ApplyAnimationClock(SolidColorBrush.ColorProperty, clock);
+        Seek(clock, elapsed, cycleSeconds);
+    }
+
+    private static void AnimateOpacity(UIElement element, double first, double second,
+        double interval, bool discrete, double elapsed)
+    {
+        AnimationTimeline animation;
+        double cycleSeconds;
+        if (discrete)
+        {
+            var cycle = TimeSpan.FromSeconds(interval * 2);
+            var frames = new DoubleAnimationUsingKeyFrames
+                { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
+            frames.KeyFrames.Add(new DiscreteDoubleKeyFrame(first, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            frames.KeyFrames.Add(new DiscreteDoubleKeyFrame(second, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(interval))));
+            frames.KeyFrames.Add(new DiscreteDoubleKeyFrame(second, KeyTime.FromTimeSpan(cycle)));
+            animation = frames;
+            cycleSeconds = cycle.TotalSeconds;
+        }
+        else
+        {
+            animation = new DoubleAnimation(first, second, TimeSpan.FromSeconds(interval / 2))
+                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+            cycleSeconds = interval;
+        }
+        var clock = (AnimationClock)animation.CreateClock(true);
+        element.ApplyAnimationClock(UIElement.OpacityProperty, clock);
+        Seek(clock, elapsed, cycleSeconds);
+    }
+
+    private static void Seek(AnimationClock clock, double elapsed, double cycleSeconds)
+    {
+        if (elapsed <= 0 || cycleSeconds <= 0 || clock.Controller is null) return;
+        var phase = ((elapsed % cycleSeconds) + cycleSeconds) % cycleSeconds;
+        clock.Controller.SeekAlignedToLastTick(TimeSpan.FromSeconds(phase), TimeSeekOrigin.BeginTime);
+    }
+
+    private static Color ParseColor(string value, Color fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+        try { return ((SolidColorBrush)new BrushConverter().ConvertFromString(value)!).Color; }
+        catch { return fallback; }
+    }
+}

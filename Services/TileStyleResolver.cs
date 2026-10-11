@@ -41,12 +41,13 @@ public static class TileStyleResolver
 
     public static bool Matches(TrainStyleRule rule, Departure departure) =>
         (string.IsNullOrWhiteSpace(rule.TrainType) || string.Equals(rule.TrainType.Trim(), departure.Type, StringComparison.OrdinalIgnoreCase)) &&
-        departure.DelayMinutes >= Math.Max(0, rule.MinimumDelayMinutes);
+        departure.EffectiveDelaySeconds >= Math.Max(0, rule.MinimumDelayMinutes) * 60;
 
     private static bool UsesDeparture(TileContentSource source) => source is
         TileContentSource.DepartureTime or TileContentSource.TrainType or TileContentSource.Destination or
         TileContentSource.Platform or TileContentSource.TrainNumber or TileContentSource.TrainName or TileContentSource.TrainNameNumber or
-        TileContentSource.Summary or TileContentSource.DelayStatus or TileContentSource.DeparturePhase or
+        TileContentSource.Summary or TileContentSource.DelayStatus or TileContentSource.DelayDuration or
+        TileContentSource.DelayOrDepartureTime or TileContentSource.DeparturePhase or
         TileContentSource.FormationCars or TileContentSource.Remarks or TileContentSource.PlatformLeftArrow or
         TileContentSource.PlatformRightArrow;
 }

@@ -37,6 +37,8 @@ public partial class MainWindow : Window
         new(TileContentSource.CurrentTime, "現在時刻"),
         new(TileContentSource.StationName, "駅名"),
         new(TileContentSource.DelayStatus, "運行状況"),
+        new(TileContentSource.DelayDuration, "遅延時分（遅延時のみ）"),
+        new(TileContentSource.DelayOrDepartureTime, "遅延情報／定刻時は発時刻"),
         new(TileContentSource.Notice, "案内・運行情報"),
         new(TileContentSource.DeparturePhase, "運行フェーズ表示"),
         new(TileContentSource.FormationCars, "編成両数"),
@@ -71,6 +73,17 @@ public partial class MainWindow : Window
         new(DeparturePhaseTarget.All, "停車・通過の両方"),
         new(DeparturePhaseTarget.StoppingTrains, "停車列車のみ"),
         new(DeparturePhaseTarget.PassingTrains, "通過列車のみ")
+    ];
+    private readonly List<PhaseTimeBasisOption> _phaseTimeBasisOptions =
+    [
+        new(DeparturePhaseTimeBasis.Departure, "発時刻"),
+        new(DeparturePhaseTimeBasis.Arrival, "到着時刻（未設定時は発時刻）")
+    ];
+    private readonly List<TextAlignmentOption> _textAlignmentOptions =
+    [
+        new(TileTextAlignment.Left, "左揃え"),
+        new(TileTextAlignment.Center, "中央揃え"),
+        new(TileTextAlignment.Right, "右揃え")
     ];
     private readonly Dictionary<BoardTile, PreviewTileVisual> _previewTileVisuals = [];
     private OudiaDocument? _oudia;
@@ -114,6 +127,10 @@ public partial class MainWindow : Window
         PhaseAnimationCombo.SelectedIndex = 0;
         PhaseTargetCombo.ItemsSource = _phaseTargetOptions;
         PhaseTargetCombo.SelectedIndex = 0;
+        PhaseTimeBasisCombo.ItemsSource = _phaseTimeBasisOptions;
+        PhaseTimeBasisCombo.SelectedIndex = 0;
+        TextAlignmentCombo.ItemsSource = _textAlignmentOptions;
+        TextAlignmentCombo.SelectedIndex = 1;
         RuleTriggerCombo.ItemsSource = _triggerOptions;
         RuleTriggerCombo.SelectedIndex = 0;
         SpeedCombo.ItemsSource = _speedOptions;
@@ -173,6 +190,9 @@ public partial class MainWindow : Window
         DepartureList.SelectedItem = _project.Departures.FirstOrDefault();
         OudiaFilePathBox.Text = _project.OudiaFilePath;
         DepartureRowAdvanceSecondsBox.Text = _project.DepartureRowAdvanceSeconds.ToString(CultureInfo.InvariantCulture);
+        ServiceDayBoundaryCheck.IsChecked = _project.UseServiceDayBoundary;
+        ServiceDayBoundaryBox.Text = _project.ServiceDayBoundary.ToString(@"hh\:mm");
+        DelayThresholdMinutesBox.Text = _project.DelayDisplayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
         StationNameBox.Text = _project.StationName;
         NoticeTextBox.Text = _project.NoticeText;
         IncludePassingTrainsCheck.IsChecked = _project.IncludePassingTrains;
@@ -339,15 +359,27 @@ public partial class MainWindow : Window
         };
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
-        var foregroundImagePath = TileImageResolver.ResolveForegroundPath(tile, _project, _clock.Current.TimeOfDay);
+        var animationType = style.AnimationOverride ?? tile.AnimationType;
+        var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile, animationType,
+            TileImageResolver.ResolveForegroundPath(tile, _project, _clock.Current.TimeOfDay));
         var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, null, foregroundImagePath, style, ensureTextBlock: !_isEditing);
         layers.Children.Add(primary.Root);
-        var animationType = style.AnimationOverride ?? tile.AnimationType;
+        var secondaryForegrounds = new List<FrameworkElement>();
+        var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
+                                BlinkStateAnimationService.HasCustomStates(tile);
+        if (customBlinkStates && CreateTileImage(tile.AnimationState2ForegroundImagePath, tile) is { } secondForeground)
+        {
+            secondForeground.Opacity = 0;
+            primary.Root.Children.Add(secondForeground);
+            secondaryForegrounds.Add(secondForeground);
+        }
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
         var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
             frame, _clock.Current.TimeOfDay);
+        if (tile.ContinueAnimationAcrossFrames)
+            animationElapsed = _clock.Current.TimeOfDay.TotalSeconds;
         border.ClipToBounds = _isEditing;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
         // 交互表示は第二レイヤーも持つため、従来どおり親レイヤー側でまとめてマスクする。
@@ -360,6 +392,8 @@ public partial class MainWindow : Window
                 LedMaskService.ApplyAnimatedSourceMask(_project, tile, primary.Text);
             foreach (var foreground in primary.ForegroundVisuals)
                 LedMaskService.ApplyAnimatedSourceMask(_project, tile, foreground);
+            foreach (var foreground in secondaryForegrounds)
+                LedMaskService.ApplyAnimatedSourceMask(_project, tile, foreground);
         }
 
         if (!_isEditing)
@@ -368,13 +402,22 @@ public partial class MainWindow : Window
             {
                 case TileAnimationType.Marquee when primary.Text is not null || primary.ForegroundVisuals.Count > 0:
                     StartMarquee(border, primary.Root, primary.Text, primary.ForegroundVisuals,
-                        TileAnimationEngine.GetScrollSpeed(tile), !frame.WaitForMarqueeCompletion, animationElapsed);
+                        TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment,
+                        !frame.WaitForMarqueeCompletion, animationElapsed);
                     break;
                 case TileAnimationType.Blink:
-                    StartBlink(primary.Root, animationInterval, animationElapsed);
+                    if (customBlinkStates)
+                        BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
+                            primary.ForegroundVisuals, secondaryForegrounds, animationInterval, false, animationElapsed);
+                    else
+                        StartBlink(primary.Root, animationInterval, animationElapsed);
                     break;
                 case TileAnimationType.BlinkDiscrete:
-                    StartDiscreteBlink(primary.Root, animationInterval, animationElapsed);
+                    if (customBlinkStates)
+                        BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
+                            primary.ForegroundVisuals, secondaryForegrounds, animationInterval, true, animationElapsed);
+                    else
+                        StartDiscreteBlink(primary.Root, animationInterval, animationElapsed);
                     break;
                 case TileAnimationType.Alternate:
                     var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
@@ -412,8 +455,8 @@ public partial class MainWindow : Window
             {
                 Foreground = ToBrush(style.TextColor, Brushes.Orange),
                 VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = ToHorizontalAlignment(tile.TextAlignment),
+                TextAlignment = ToTextAlignment(tile.TextAlignment),
                 TextWrapping = _isEditing ? TextWrapping.Wrap : TextWrapping.NoWrap,
                 Margin = new Thickness(0),
                 Padding = new Thickness(8, 6, 8, 8)
@@ -449,7 +492,8 @@ public partial class MainWindow : Window
         {
             Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
             FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
+            HorizontalAlignment = ToHorizontalAlignment(tile.TextAlignment),
+            TextAlignment = ToTextAlignment(tile.TextAlignment), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0), Padding = new Thickness(8, 6, 8, 8)
         };
         var defaultRun = tile.TextRuns.FirstOrDefault();
@@ -501,7 +545,7 @@ public partial class MainWindow : Window
 
     private static void StartMarquee(Border viewport, Grid root, TextBlock? text,
         IReadOnlyList<FrameworkElement> foregroundVisuals,
-        double pixelsPerSecond, bool repeat = true, double elapsedSeconds = 0)
+        double pixelsPerSecond, TileTextAlignment alignment, bool repeat = true, double elapsedSeconds = 0)
     {
         if (text is not null)
         {
@@ -554,7 +598,12 @@ public partial class MainWindow : Window
             if (contentWidth <= viewport.ActualWidth)
             {
                 if (text is not null && canvas is not null)
-                    Canvas.SetLeft(text, Math.Round((viewport.ActualWidth - inkBounds.Width) / 2 - inkBounds.Left));
+                    Canvas.SetLeft(text, Math.Round(alignment switch
+                    {
+                        TileTextAlignment.Left => -inkBounds.Left,
+                        TileTextAlignment.Right => viewport.ActualWidth - inkBounds.Right,
+                        _ => (viewport.ActualWidth - inkBounds.Width) / 2 - inkBounds.Left
+                    }));
                 return;
             }
 
@@ -625,16 +674,23 @@ public partial class MainWindow : Window
                 return;
             }
             var backgroundImagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, now);
-            var foregroundImagePath = TileImageResolver.ResolveForegroundPath(tile, _project, now);
+            var animationType = style.AnimationOverride ?? tile.AnimationType;
+            var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile,
+                animationType, TileImageResolver.ResolveForegroundPath(tile, _project, now));
             if (!string.Equals(visual.BackgroundImagePath, backgroundImagePath, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(visual.ForegroundImagePath, foregroundImagePath, StringComparison.OrdinalIgnoreCase))
             {
                 RenderCurrentScene();
                 return;
             }
-            var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
             if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
+            {
+                RenderCurrentScene();
+                return;
+            }
+            if ((textChanged || styleChanged) && BlinkStateAnimationService.HasCustomStates(tile) &&
+                animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
             {
                 RenderCurrentScene();
                 return;
@@ -654,10 +710,25 @@ public partial class MainWindow : Window
             }
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, visual.ForegroundVisuals,
-                    TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion,
+                    TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment, !visual.WaitForMarqueeCompletion,
+                    tile.ContinueAnimationAcrossFrames ? now.TotalSeconds :
                     FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, now));
         }
     }
+
+    private static HorizontalAlignment ToHorizontalAlignment(TileTextAlignment alignment) => alignment switch
+    {
+        TileTextAlignment.Left => HorizontalAlignment.Left,
+        TileTextAlignment.Right => HorizontalAlignment.Right,
+        _ => HorizontalAlignment.Center
+    };
+
+    private static TextAlignment ToTextAlignment(TileTextAlignment alignment) => alignment switch
+    {
+        TileTextAlignment.Left => TextAlignment.Left,
+        TileTextAlignment.Right => TextAlignment.Right,
+        _ => TextAlignment.Center
+    };
 
     private static void StartAlternating(UIElement primary, UIElement alternate, double intervalSeconds,
         double elapsedSeconds = 0)
@@ -904,6 +975,15 @@ public partial class MainWindow : Window
         AnimationTypeCombo.SelectedItem = _animationOptions.FirstOrDefault(option => option.AnimationType == (tile?.AnimationType ?? TileAnimationType.None)) ?? _animationOptions[0];
         AnimationIntervalBox.Text = (tile?.AnimationIntervalSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
         ScrollSpeedBox.Text = (tile?.ScrollSpeed ?? 60).ToString("0.##", CultureInfo.InvariantCulture);
+        TextAlignmentCombo.SelectedItem = _textAlignmentOptions.First(option =>
+            option.Alignment == (tile?.TextAlignment ?? TileTextAlignment.Center));
+        ContinueAnimationAcrossFramesCheck.IsChecked = tile?.ContinueAnimationAcrossFrames ?? false;
+        AnimationState1TextColorBox.Text = tile?.AnimationState1TextColor ?? "";
+        AnimationState1BackgroundColorBox.Text = tile?.AnimationState1BackgroundColor ?? "";
+        AnimationState1ForegroundImagePathBox.Text = tile?.AnimationState1ForegroundImagePath ?? "";
+        AnimationState2TextColorBox.Text = tile?.AnimationState2TextColor ?? "";
+        AnimationState2BackgroundColorBox.Text = tile?.AnimationState2BackgroundColor ?? "";
+        AnimationState2ForegroundImagePathBox.Text = tile?.AnimationState2ForegroundImagePath ?? "";
     }
 
     private void ApplyCellProperties_Click(object sender, RoutedEventArgs e) =>
@@ -1033,14 +1113,28 @@ public partial class MainWindow : Window
         tile.AnimationType = (AnimationTypeCombo.SelectedItem as AnimationOption)?.AnimationType ?? TileAnimationType.None;
         tile.AnimationIntervalSeconds = double.TryParse(AnimationIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval) ? interval : 2;
         tile.ScrollSpeed = double.TryParse(ScrollSpeedBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var scrollSpeed) ? scrollSpeed : 60;
+        tile.TextAlignment = (TextAlignmentCombo.SelectedItem as TextAlignmentOption)?.Alignment ?? TileTextAlignment.Center;
+        tile.ContinueAnimationAcrossFrames = ContinueAnimationAcrossFramesCheck.IsChecked == true;
+        tile.AnimationState1TextColor = NormalizeOptionalColor(AnimationState1TextColorBox.Text);
+        tile.AnimationState1BackgroundColor = NormalizeOptionalColor(AnimationState1BackgroundColorBox.Text);
+        tile.AnimationState1ForegroundImagePath = EmptyToNull(AnimationState1ForegroundImagePathBox.Text);
+        tile.AnimationState2TextColor = NormalizeOptionalColor(AnimationState2TextColorBox.Text);
+        tile.AnimationState2BackgroundColor = NormalizeOptionalColor(AnimationState2BackgroundColorBox.Text);
+        tile.AnimationState2ForegroundImagePath = EmptyToNull(AnimationState2ForegroundImagePathBox.Text);
         tile.AnimationIntervalSeconds = TileAnimationEngine.GetIntervalSeconds(tile);
         tile.ScrollSpeed = TileAnimationEngine.GetScrollSpeed(tile);
         if (applyScope == TemplateApplyScope.CellAllFrames && CurrentScene is { } scene)
             ProjectStore.ApplyTileToAllFrames(scene, frame, tile);
         if (double.TryParse(RowHeightBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var rowHeight))
-            for (var row = bounds.Row1; row <= bounds.Row2; row++) _project.RowHeights[row] = Math.Max(1, Math.Round(rowHeight));
+        {
+            var rows = tile.RowSpan > 1 ? [tile.Row] : Enumerable.Range(bounds.Row1, bounds.Row2 - bounds.Row1 + 1);
+            foreach (var row in rows) _project.RowHeights[row] = Math.Max(1, Math.Round(rowHeight));
+        }
         if (double.TryParse(ColumnWidthBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var columnWidth))
-            for (var column = bounds.Column1; column <= bounds.Column2; column++) _project.ColumnWidths[column] = Math.Max(1, Math.Round(columnWidth));
+        {
+            var columns = tile.ColumnSpan > 1 ? [tile.Column] : Enumerable.Range(bounds.Column1, bounds.Column2 - bounds.Column1 + 1);
+            foreach (var column in columns) _project.ColumnWidths[column] = Math.Max(1, Math.Round(columnWidth));
+        }
         TextRunList.Items.Refresh();
         LoadTextRunEditor(run);
         RenderCurrentScene();
@@ -1248,6 +1342,27 @@ public partial class MainWindow : Window
     }
 
     private void ClearForegroundImage_Click(object sender, RoutedEventArgs e) => ForegroundImagePathBox.Text = "";
+
+    private void BrowseAnimationStateForeground_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|すべてのファイル (*.*)|*.*"
+        };
+        if (dialog.ShowDialog() != true) return;
+        if ((sender as FrameworkElement)?.Tag as string == "2")
+            AnimationState2ForegroundImagePathBox.Text = dialog.FileName;
+        else
+            AnimationState1ForegroundImagePathBox.Text = dialog.FileName;
+    }
+
+    private void ClearAnimationStateForeground_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag as string == "2")
+            AnimationState2ForegroundImagePathBox.Text = "";
+        else
+            AnimationState1ForegroundImagePathBox.Text = "";
+    }
 
     private void BrowseTimeGlyphImages_Click(object sender, RoutedEventArgs e)
     {
@@ -1768,6 +1883,7 @@ public partial class MainWindow : Window
         target.Platform = source.Platform;
         target.Type = source.Type;
         target.DelayMinutes = source.DelayMinutes;
+        target.DelaySeconds = source.EffectiveDelaySeconds;
         target.FormationCars = source.FormationCars;
         target.Remarks = source.Remarks;
         target.IsPassing = source.IsPassing;
@@ -1808,7 +1924,7 @@ public partial class MainWindow : Window
         DepartureTrainNameBox.Text = departure?.TrainName ?? "";
         DepartureTrainNameNumberBox.Text = departure?.TrainNameNumber ?? "";
         FormationCarsBox.Text = (departure?.FormationCars ?? 0).ToString(CultureInfo.InvariantCulture);
-        DepartureDelayBox.Text = (departure?.DelayMinutes ?? 0).ToString(CultureInfo.InvariantCulture);
+        DepartureDelayBox.Text = (departure?.EffectiveDelaySeconds ?? 0).ToString(CultureInfo.InvariantCulture);
         DepartureRemarksBox.Text = departure?.Remarks ?? "";
         DepartureIsPassingCheck.IsChecked = departure?.IsPassing ?? false;
     }
@@ -1834,7 +1950,8 @@ public partial class MainWindow : Window
         departure.TrainName = DepartureTrainNameBox.Text.Trim();
         departure.TrainNameNumber = DepartureTrainNameNumberBox.Text.Trim();
         departure.FormationCars = int.TryParse(FormationCarsBox.Text, out var cars) ? Math.Clamp(cars, 0, 99) : 0;
-        departure.DelayMinutes = int.TryParse(DepartureDelayBox.Text, out var delay) ? Math.Clamp(delay, 0, 1440) : 0;
+        departure.DelaySeconds = int.TryParse(DepartureDelayBox.Text, out var delay) ? Math.Clamp(delay, 0, 86400) : 0;
+        departure.DelayMinutes = departure.DelaySeconds / 60;
         departure.Remarks = DepartureRemarksBox.Text;
         departure.IsPassing = DepartureIsPassingCheck.IsChecked == true;
         _project.Departures = _project.Departures.OrderBy(item => item.DepartureTime).ToList();
@@ -2289,6 +2406,7 @@ public partial class MainWindow : Window
         PhaseEnabledCheck.IsChecked = rule.Enabled;
         PhaseNameBox.Text = rule.Name;
         PhaseTargetCombo.SelectedItem = _phaseTargetOptions.First(option => option.Target == rule.Target);
+        PhaseTimeBasisCombo.SelectedItem = _phaseTimeBasisOptions.First(option => option.Basis == rule.TimeBasis);
         PhasePlatform1Box.Text = rule.Platform1;
         PhasePlatform2Box.Text = rule.Platform2;
         PhaseStartBox.Text = rule.RelativeStartSeconds.ToString(CultureInfo.InvariantCulture);
@@ -2352,6 +2470,8 @@ public partial class MainWindow : Window
         rule.Enabled = PhaseEnabledCheck.IsChecked == true;
         rule.Name = string.IsNullOrWhiteSpace(PhaseNameBox.Text) ? "運行フェーズ" : PhaseNameBox.Text.Trim();
         rule.Target = (PhaseTargetCombo.SelectedItem as PhaseTargetOption)?.Target ?? DeparturePhaseTarget.All;
+        rule.TimeBasis = (PhaseTimeBasisCombo.SelectedItem as PhaseTimeBasisOption)?.Basis ??
+                         DeparturePhaseTimeBasis.Departure;
         rule.Platform1 = PhasePlatform1Box.Text.Trim();
         rule.Platform2 = PhasePlatform2Box.Text.Trim();
         rule.RelativeStartSeconds = int.TryParse(PhaseStartBox.Text, out var start) ? start : -30;
@@ -2545,7 +2665,7 @@ public partial class MainWindow : Window
     private void ApplyDelay_Click(object sender, RoutedEventArgs e)
     {
         var offset = int.TryParse(DelayDepartureOffsetBox.Text, out var parsedOffset) ? Math.Max(0, parsedOffset) : 0;
-        var minutes = int.TryParse(DelayMinutesBox.Text, out var parsedMinutes) ? Math.Clamp(parsedMinutes, 0, 999) : 0;
+        var seconds = int.TryParse(DelayMinutesBox.Text, out var parsedSeconds) ? Math.Clamp(parsedSeconds, 0, 86400) : 0;
         var departure = TileContentResolver.GetUpcoming(_project, _clock.Current.TimeOfDay).ElementAtOrDefault(offset);
         if (departure is null)
         {
@@ -2553,11 +2673,36 @@ public partial class MainWindow : Window
             return;
         }
         CaptureHistory();
-        departure.DelayMinutes = minutes;
-        DelayMinutesBox.Text = minutes.ToString(CultureInfo.InvariantCulture);
+        departure.DelaySeconds = seconds;
+        departure.DelayMinutes = seconds / 60;
+        DelayMinutesBox.Text = seconds.ToString(CultureInfo.InvariantCulture);
         RenderCurrentScene();
         var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
         _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+    }
+
+    private void ApplyServiceDayBoundary_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryParseClock(ServiceDayBoundaryBox.Text, out var boundary))
+        {
+            MessageBox.Show("日付境界は HH:mm または HH:mm:ss で入力してください。", "日付境界",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        CaptureHistory();
+        _project.UseServiceDayBoundary = ServiceDayBoundaryCheck.IsChecked == true;
+        _project.ServiceDayBoundary = new TimeSpan(boundary.Ticks % TimeSpan.TicksPerDay);
+        ServiceDayBoundaryBox.Text = _project.ServiceDayBoundary.ToString(@"hh\:mm");
+        RefreshPhaseOutput();
+    }
+
+    private void ApplyDelayThreshold_Click(object sender, RoutedEventArgs e)
+    {
+        CaptureHistory();
+        _project.DelayDisplayThresholdMinutes = int.TryParse(DelayThresholdMinutesBox.Text, out var minutes)
+            ? Math.Clamp(minutes, 0, 1440) : 0;
+        DelayThresholdMinutesBox.Text = _project.DelayDisplayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
+        RefreshPhaseOutput();
     }
 
     private void CreateStandardTemplate_Click(object sender, RoutedEventArgs e)
@@ -2727,6 +2872,9 @@ public partial class MainWindow : Window
         catch { return ""; }
     }
 
+    private static string? EmptyToNull(string value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private static List<TrainStyleRule> CreateDefaultStyleRules() =>
     [
         new() { Name = "遅延列車", MinimumDelayMinutes = 1, TextColor = "#FFFF4040", Bold = true, Priority = 100 },
@@ -2832,6 +2980,8 @@ public partial class MainWindow : Window
     private sealed record SpeedOption(double Multiplier, string Label);
     private sealed record AnimationOption(TileAnimationType AnimationType, string Label);
     private sealed record PhaseTargetOption(DeparturePhaseTarget Target, string Label);
+    private sealed record PhaseTimeBasisOption(DeparturePhaseTimeBasis Basis, string Label);
+    private sealed record TextAlignmentOption(TileTextAlignment Alignment, string Label);
     private sealed record HistoryEntry(string ProjectJson, string? SelectedSceneId);
 
     protected override void OnClosed(EventArgs e)

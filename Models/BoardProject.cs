@@ -18,6 +18,12 @@ public sealed class BoardProject
     public List<DeparturePhaseRule> DeparturePhaseRules { get; set; } = [];
     public List<Departure> Departures { get; set; } = [];
     public int DepartureRowAdvanceSeconds { get; set; } = 5;
+    /// <summary>この分数を超える遅延だけを表示上の遅延として扱う。運行順序には影響しない。</summary>
+    public int DelayDisplayThresholdMinutes { get; set; }
+    /// <summary>終電後に翌営業日の列車へ循環させない。</summary>
+    public bool UseServiceDayBoundary { get; set; }
+    /// <summary>営業日の切替時刻。切替前の時刻は前営業日の24時以降として扱う。</summary>
+    public TimeSpan ServiceDayBoundary { get; set; } = TimeSpan.FromHours(3);
     public bool IncludePassingTrains { get; set; }
     public bool ShowPassingTrainTimes { get; set; }
     public bool ShowPassingTextInDestination { get; set; } = true;
@@ -50,6 +56,7 @@ public sealed class DeparturePhaseRule
     public string Platform2 { get; set; } = "";
     public int RelativeStartSeconds { get; set; } = -30;
     public int RelativeEndSeconds { get; set; }
+    public DeparturePhaseTimeBasis TimeBasis { get; set; }
     public string StatusText { get; set; } = "まもなく発車";
     public string TextColor { get; set; } = "";
     public string BackgroundColor { get; set; } = "";
@@ -60,6 +67,12 @@ public sealed class DeparturePhaseRule
     public bool HideDeparture { get; set; }
     public string SceneId { get; set; } = "";
     public int Priority { get; set; }
+}
+
+public enum DeparturePhaseTimeBasis
+{
+    Departure,
+    Arrival
 }
 
 public enum DeparturePhaseTarget
@@ -176,9 +189,18 @@ public sealed class BoardTile
     public double FontSize { get; set; } = 28;
     public string TextColor { get; set; } = "#FFFFA000";
     public string BackgroundColor { get; set; } = "#FF000000";
+    public TileTextAlignment TextAlignment { get; set; } = TileTextAlignment.Center;
     public TileAnimationType AnimationType { get; set; }
     public double AnimationIntervalSeconds { get; set; } = 2;
     public double ScrollSpeed { get; set; } = 60;
+    /// <summary>フレームが切り替わっても共通時刻を基準にアニメーション位置を維持する。</summary>
+    public bool ContinueAnimationAcrossFrames { get; set; }
+    public string AnimationState1TextColor { get; set; } = "";
+    public string AnimationState1BackgroundColor { get; set; } = "";
+    public string? AnimationState1ForegroundImagePath { get; set; }
+    public string AnimationState2TextColor { get; set; } = "";
+    public string AnimationState2BackgroundColor { get; set; } = "";
+    public string? AnimationState2ForegroundImagePath { get; set; }
     public string AlternateText { get; set; } = "";
     public string? AlternateImagePath { get; set; }
     public List<BoardTextRun> TextRuns { get; set; } = [];
@@ -234,6 +256,13 @@ public enum TileAnimationType
     BlinkDiscrete
 }
 
+public enum TileTextAlignment
+{
+    Left,
+    Center,
+    Right
+}
+
 public enum TileContentSource
 {
     StaticText,
@@ -247,6 +276,8 @@ public enum TileContentSource
     CurrentTime,
     StationName,
     DelayStatus,
+    DelayDuration,
+    DelayOrDepartureTime,
     Notice,
     DeparturePhase,
     FormationCars,
@@ -294,6 +325,10 @@ public sealed class Departure
     public int PlatformTrackIndex { get; set; } = -1;
     public string Type { get; set; } = "";
     public int DelayMinutes { get; set; }
+    /// <summary>秒単位の遅延。旧DBSでは0のため、Normalize時にDelayMinutesから移行する。</summary>
+    public int DelaySeconds { get; set; }
+    [JsonIgnore]
+    public int EffectiveDelaySeconds => Math.Max(0, DelaySeconds != 0 ? DelaySeconds : DelayMinutes * 60);
     public int FormationCars { get; set; }
     public string Remarks { get; set; } = "";
     public bool IsPassing { get; set; }

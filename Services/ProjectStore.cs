@@ -50,6 +50,7 @@ public static class ProjectStore
         foreach (var rule in project.DeparturePhaseRules)
         {
             if (!Enum.IsDefined(rule.Target)) rule.Target = DeparturePhaseTarget.All;
+            if (!Enum.IsDefined(rule.TimeBasis)) rule.TimeBasis = DeparturePhaseTimeBasis.Departure;
             rule.Platform1 ??= "";
             rule.Platform2 ??= "";
         }
@@ -57,8 +58,16 @@ public static class ProjectStore
         {
             departure.SourceKey ??= "";
             departure.Remarks ??= "";
+            if (departure.DelaySeconds == 0 && departure.DelayMinutes > 0)
+                departure.DelaySeconds = departure.DelayMinutes * 60;
+            departure.DelaySeconds = Math.Clamp(departure.DelaySeconds, 0, 86400);
+            departure.DelayMinutes = departure.DelaySeconds / 60;
         }
+        var boundaryTicks = project.ServiceDayBoundary.Ticks % TimeSpan.TicksPerDay;
+        if (boundaryTicks < 0) boundaryTicks += TimeSpan.TicksPerDay;
+        project.ServiceDayBoundary = new TimeSpan(boundaryTicks);
         project.PassingDestinationText ??= "通過";
+        project.DelayDisplayThresholdMinutes = Math.Clamp(project.DelayDisplayThresholdMinutes, 0, 1440);
         project.MinimumConsecutivePassingCount = Math.Clamp(project.MinimumConsecutivePassingCount, 2, 99);
         project.LedScale = Math.Clamp(project.LedScale, 2, 16);
         project.LedDotDiameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
@@ -99,6 +108,13 @@ public static class ProjectStore
         tile.ImagePathsByContent ??= [];
         tile.ForegroundImagePathsByContent ??= [];
         tile.TimeGlyphForegroundImagePaths ??= [];
+        tile.AnimationState1TextColor ??= "";
+        tile.AnimationState1BackgroundColor ??= "";
+        tile.AnimationState1ForegroundImagePath ??= "";
+        tile.AnimationState2TextColor ??= "";
+        tile.AnimationState2BackgroundColor ??= "";
+        tile.AnimationState2ForegroundImagePath ??= "";
+        if (!Enum.IsDefined(tile.TextAlignment)) tile.TextAlignment = TileTextAlignment.Center;
         if (tile.TextRuns.Count == 0)
         {
             tile.TextRuns.Add(new BoardTextRun
@@ -413,6 +429,7 @@ public static class ProjectStore
         TileContentSource.DepartureTime or TileContentSource.TrainType or TileContentSource.Destination or
         TileContentSource.Platform or TileContentSource.TrainNumber or TileContentSource.TrainName or
         TileContentSource.TrainNameNumber or TileContentSource.Summary or TileContentSource.DelayStatus or
+        TileContentSource.DelayDuration or TileContentSource.DelayOrDepartureTime or
         TileContentSource.DeparturePhase or TileContentSource.FormationCars or TileContentSource.Remarks or
         TileContentSource.PlatformLeftArrow or TileContentSource.PlatformRightArrow;
 

@@ -44,6 +44,7 @@ internal static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         ValidateInlineMarkup();
+        ValidateBlinkStateStyles();
         ValidateSvgAndTimeGlyphImages();
         ValidateMarqueeWaitDuration();
         var timeline = new TimelineWindow(project, () => { }, () => { }) { Opacity = 0, ShowInTaskbar = false };
@@ -195,7 +196,29 @@ internal static class Program
         select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (selection.Text != "1行 1列")
             throw new InvalidOperationException("行・列番号を指定してセルを選択できませんでした。");
-        Console.WriteLine("OK: 極小セルの編集用クリック領域と行・列番号による直接選択");
+        project.Rows = Math.Max(2, project.Rows);
+        project.Columns = Math.Max(2, project.Columns);
+        while (project.RowHeights.Count < project.Rows) project.RowHeights.Add(20);
+        while (project.ColumnWidths.Count < project.Columns) project.ColumnWidths.Add(30);
+        project.RowHeights[0] = 10;
+        project.RowHeights[1] = 20;
+        project.ColumnWidths[0] = 30;
+        project.ColumnWidths[1] = 40;
+        var frame = project.Scenes[0].Frames[0];
+        frame.Tiles.Clear();
+        frame.Tiles.Add(new BoardTile { Row = 0, Column = 0, RowSpan = 2, ColumnSpan = 2 });
+        ProjectStore.Normalize(frame.Tiles[0]);
+        render.Invoke(main, null);
+        row.Text = "1";
+        column.Text = "1";
+        select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((TextBox)main.FindName("RowHeightBox")!).Text = "55";
+        ((TextBox)main.FindName("ColumnWidthBox")!).Text = "65";
+        ((Button)main.FindName("ApplyCellPropertiesButton")!).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (project.RowHeights[0] != 55 || project.RowHeights[1] != 20 ||
+            project.ColumnWidths[0] != 65 || project.ColumnWidths[1] != 40)
+            throw new InvalidOperationException("結合セルの寸法編集が結合範囲内の別行・別列へ波及しました。");
+        Console.WriteLine("OK: 極小セルの直接選択と結合セル寸法の非波及編集");
     }
 
     private static void ValidateInlineMarkup()
@@ -298,6 +321,48 @@ internal static class Program
         Console.WriteLine("OK: 文字全体の縦字間");
         Console.WriteLine("OK: 同一セル内の列車種別ごとの文字色分離");
         Console.WriteLine("OK: キーフレームを大量生成しないLEDスクロールの整数px移動");
+    }
+
+    private static void ValidateBlinkStateStyles()
+    {
+        var tile = new BoardTile
+        {
+            AnimationType = TileAnimationType.BlinkDiscrete,
+            AnimationState1TextColor = "#FFFF0000",
+            AnimationState2TextColor = "#FF00FF00",
+            AnimationState1BackgroundColor = "#FF000000",
+            AnimationState2BackgroundColor = "#FF0000FF",
+            AnimationState1ForegroundImagePath = "first.png",
+            AnimationState2ForegroundImagePath = "second.png",
+            TextAlignment = TileTextAlignment.Right,
+            ContinueAnimationAcrossFrames = true
+        };
+        var text = new TextBlock();
+        TextInlineService.Populate(text, new BoardTile
+        {
+            TextRuns = [new BoardTextRun { Text = "点滅" }]
+        }, new BoardProject(), TimeSpan.Zero,
+            new EffectiveTileStyle("#FFFFFFFF", "#FF000000", 20, false));
+        var background = new Border();
+        var first = new Image();
+        var second = new Image();
+        BlinkStateAnimationService.Apply(tile,
+            new EffectiveTileStyle("#FFFFFFFF", "#FF000000", 20, false), text, background,
+            [first], [second], 1, true, 0.5);
+        if (!BlinkStateAnimationService.HasCustomStates(tile) ||
+            text.Foreground is not SolidColorBrush { HasAnimatedProperties: true } ||
+            background.Background is not SolidColorBrush { HasAnimatedProperties: true } ||
+            !first.HasAnimatedProperties || !second.HasAnimatedProperties)
+            throw new InvalidOperationException("点滅の2状態へ文字色・背景色・前面画像を設定できませんでした。");
+        var restored = ProjectStore.Deserialize(ProjectStore.Serialize(new BoardProject
+        {
+            Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles = [tile] }] }]
+        }));
+        var restoredTile = restored.Scenes[0].Frames[0].Tiles[0];
+        if (restoredTile.TextAlignment != TileTextAlignment.Right || !restoredTile.ContinueAnimationAcrossFrames ||
+            restoredTile.AnimationState2TextColor != "#FF00FF00")
+            throw new InvalidOperationException("文字揃え・継続アニメーション・点滅状態設定を保存復元できませんでした。");
+        Console.WriteLine("OK: 点滅2状態の文字色・背景色・前面画像、文字揃え、フレーム間アニメーション継続");
     }
 
     private static void ValidateSvgAndTimeGlyphImages()

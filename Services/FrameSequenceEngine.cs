@@ -170,23 +170,37 @@ public static class FrameSequenceEngine
     private static bool IsPeriodicFrameAvailable(BoardFrame frame, BoardProject? project,
         TimeSpan currentTime)
     {
-        if (project is null) return true;
-        var visibleTiles = frame.TargetRow < 0
+        var visibleTiles = (frame.TargetRow < 0
             ? frame.Tiles
             : frame.Tiles.Where(tile =>
-                tile.Row <= frame.TargetRow && frame.TargetRow < tile.Row + Math.Max(1, tile.RowSpan));
-        var remarksRuns = visibleTiles.SelectMany(tile => tile.TextRuns)
-            .Where(run => run.ContentSource == TileContentSource.Remarks).ToList();
-        if (remarksRuns.Count == 0) return true;
-        var departures = TileContentResolver.GetUpcoming(project, currentTime).ToList();
-        return remarksRuns.Any(run =>
+                tile.Row <= frame.TargetRow && frame.TargetRow < tile.Row + Math.Max(1, tile.RowSpan))).ToList();
+        return visibleTiles.Any(tile => HasResolvedContent(tile, project, currentTime));
+    }
+
+    private static bool HasResolvedContent(BoardTile tile, BoardProject? project, TimeSpan currentTime)
+    {
+        if (!string.IsNullOrWhiteSpace(tile.AlternateText) || !string.IsNullOrWhiteSpace(tile.AlternateImagePath) ||
+            !string.IsNullOrWhiteSpace(tile.AnimationState1ForegroundImagePath) ||
+            !string.IsNullOrWhiteSpace(tile.AnimationState2ForegroundImagePath))
+            return true;
+
+        if (project is null)
         {
-            var departure = departures.ElementAtOrDefault(Math.Max(0, run.DepartureOffset));
-            if (departure is null ||
-                DeparturePhaseEngine.GetActivePhase(project, departure, currentTime)?.HideDeparture == true)
-                return false;
-            return !string.IsNullOrWhiteSpace(departure.Remarks);
-        });
+            if (!string.IsNullOrWhiteSpace(tile.ImagePath) || !string.IsNullOrWhiteSpace(tile.ForegroundImagePath))
+                return true;
+            return tile.TextRuns.Any(run => run.ContentSource == TileContentSource.StaticText &&
+                                            !string.IsNullOrWhiteSpace(run.Text)) ||
+                   tile.TextRuns.Count == 0 && tile.ContentSource == TileContentSource.StaticText &&
+                   !string.IsNullOrWhiteSpace(tile.Text);
+        }
+
+        if (!string.IsNullOrWhiteSpace(TileImageResolver.ResolveBackgroundPath(tile, project, currentTime)) ||
+            !string.IsNullOrWhiteSpace(TileImageResolver.ResolveForegroundPath(tile, project, currentTime)))
+            return true;
+        if (tile.TextRuns.Count == 0)
+            return !string.IsNullOrWhiteSpace(TileContentResolver.Resolve(tile, project, currentTime));
+        return tile.TextRuns.Any(run =>
+            !string.IsNullOrWhiteSpace(TileContentResolver.Resolve(run, project, currentTime)));
     }
 
     private static long NormalizeInterval(double interval) =>

@@ -98,6 +98,69 @@ Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSo
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.CurrentTime }, informationProject, new TimeSpan(9, 8, 7)) == "09:08:07", "現在時刻セルの解決");
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "約7分遅れ", "遅延セルの解決");
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.Notice }, informationProject, new TimeSpan(9, 0, 0)).StartsWith("本日も"), "案内セルの解決");
+informationProject.Departures[0].DelaySeconds = 95;
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "1分35秒",
+    "秒単位の遅延時分を遅延時だけ表示");
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "約1分35秒遅れ",
+    "遅延時は遅延情報を表示");
+informationProject.DelayDisplayThresholdMinutes = 2;
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "定刻" &&
+       TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "" &&
+       TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "10:00",
+    "閾値を超過しない遅延を表示上は定刻扱い");
+informationProject.Departures[0].DelaySeconds = 121;
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "2分1秒",
+    "分単位の閾値を超えた秒単位遅延を表示");
+informationProject.Departures[0].DelaySeconds = 0;
+informationProject.Departures[0].DelayMinutes = 0;
+informationProject.DelayDisplayThresholdMinutes = 0;
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "" &&
+       TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "10:00",
+    "定刻時は遅延時分を隠して発時刻を表示");
+
+var serviceDayProject = new BoardProject
+{
+    UseServiceDayBoundary = true, ServiceDayBoundary = new TimeSpan(3, 0, 0),
+    Departures =
+    [
+        new Departure { TrainNumber = "終電", DepartureTime = new TimeSpan(1, 0, 0) },
+        new Departure { TrainNumber = "始発", DepartureTime = new TimeSpan(5, 0, 0) }
+    ]
+};
+Assert(!TileContentResolver.GetUpcoming(serviceDayProject, new TimeSpan(2, 0, 0)).Any(),
+    "日付境界前の終電後に翌営業日の始発を表示しない");
+Assert(TileContentResolver.GetUpcoming(serviceDayProject, new TimeSpan(3, 0, 0)).First().TrainNumber == "始発",
+    "日付境界到達後に新営業日の始発を表示");
+var thresholdOrderProject = new BoardProject
+{
+    DelayDisplayThresholdMinutes = 2,
+    Departures =
+    [
+        new Departure { TrainNumber = "A", DepartureTime = new TimeSpan(10, 0, 0), DelaySeconds = 95 },
+        new Departure { TrainNumber = "B", DepartureTime = new TimeSpan(10, 1, 0) }
+    ]
+};
+Assert(TileContentResolver.GetUpcoming(thresholdOrderProject, new TimeSpan(9, 59, 0)).First().TrainNumber == "B" &&
+       TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.DelayStatus },
+           thresholdOrderProject, new TimeSpan(9, 59, 0)) == "定刻",
+    "遅延表示閾値に関係なく実遅延で列車順を入れ替える");
+var arrivalBasisDeparture = new Departure
+{
+    ArrivalTime = new TimeSpan(9, 58, 0), DepartureTime = new TimeSpan(10, 0, 0)
+};
+var arrivalBasisRule = new DeparturePhaseRule
+{
+    TimeBasis = DeparturePhaseTimeBasis.Arrival, RelativeStartSeconds = -30, RelativeEndSeconds = 30
+};
+var arrivalBasisProject = new BoardProject
+{
+    Departures = [arrivalBasisDeparture], DeparturePhaseRules = [arrivalBasisRule]
+};
+Assert(DeparturePhaseEngine.GetActivePhase(arrivalBasisProject, arrivalBasisDeparture, new TimeSpan(9, 58, 0)) == arrivalBasisRule,
+    "運行フェーズの到着時刻基準");
+arrivalBasisDeparture.ArrivalTime = null;
+Assert(DeparturePhaseEngine.GetActivePhase(arrivalBasisProject, arrivalBasisDeparture, new TimeSpan(10, 0, 0)) == arrivalBasisRule,
+    "到着時刻未設定時の発時刻代用");
 
 var detailedDeparture = new Departure
 {
@@ -601,7 +664,8 @@ Assert(FrameSequenceEngine.GetActiveFrame(frameScene, TimeSpan.FromSeconds(3.5))
 var periodicScene = new BoardScene
 {
     Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
-    PeriodicFrames = [new BoardFrame { Name = "定期案内", DurationSeconds = 2, PeriodicIntervalSeconds = 10 }]
+    PeriodicFrames = [new BoardFrame { Name = "定期案内", DurationSeconds = 2, PeriodicIntervalSeconds = 10,
+        Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "定期案内" }] }] }]
 };
 var periodicProject = new BoardProject { Scenes = [periodicScene], OudiaFilePath = @"D:\timetable.oud2" };
 Assert(FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(1))?.Name == "定期案内" &&
@@ -610,11 +674,13 @@ Assert(FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(1)
     "通常ループとは別枠の定期割込みフレーム");
 var rotatingPeriodic1 = new BoardFrame
 {
-    Name = "60秒割込み①", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 5
+    Name = "60秒割込み①", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 5,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "割込み①" }] }]
 };
 var rotatingPeriodic2 = new BoardFrame
 {
-    Name = "60秒割込み②", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 5
+    Name = "60秒割込み②", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 5,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "割込み②" }] }]
 };
 var rotatingPeriodicScene = new BoardScene
 {
@@ -628,11 +694,13 @@ Assert(FrameSequenceEngine.GetActiveFrame(rotatingPeriodicScene, TimeSpan.FromSe
     "同じ周期・同じ優先度の定期割込みを周期ごとに順次表示");
 var lowPriorityPeriodic = new BoardFrame
 {
-    Name = "低優先度", DurationSeconds = 4, PeriodicIntervalSeconds = 60, PeriodicPriority = 1
+    Name = "低優先度", DurationSeconds = 4, PeriodicIntervalSeconds = 60, PeriodicPriority = 1,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "低優先度" }] }]
 };
 var highPriorityPeriodic = new BoardFrame
 {
-    Name = "高優先度", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 20
+    Name = "高優先度", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 20,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "高優先度" }] }]
 };
 var priorityPeriodicScene = new BoardScene
 {
@@ -689,6 +757,19 @@ var emptyOnlyProject = new BoardProject
 };
 Assert(FrameSequenceEngine.GetActiveFrame(emptyOnlyScene, emptyOnlyProject, TimeSpan.FromSeconds(1)) == emptyOnlyNormal,
     "備考が空欄で他候補もない場合は割込みフレーム自体を表示しない");
+var whollyEmptyFrame = new BoardFrame
+{
+    Name = "全内容空", DurationSeconds = 2, PeriodicIntervalSeconds = 60,
+    Tiles =
+    [
+        new BoardTile { TextRuns = [new BoardTextRun { Text = "" }] },
+        new BoardTile { TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Remarks, DepartureOffset = 99 }] }
+    ]
+};
+var whollyEmptyScene = new BoardScene { Frames = [emptyOnlyNormal], PeriodicFrames = [whollyEmptyFrame] };
+var whollyEmptyProject = new BoardProject { Scenes = [whollyEmptyScene], Departures = emptyOnlyProject.Departures };
+Assert(FrameSequenceEngine.GetActiveFrame(whollyEmptyScene, whollyEmptyProject, TimeSpan.FromSeconds(1)) == emptyOnlyNormal,
+    "種類を問わず解決後の全内容が空なら定期割込みを存在しないものとして扱う");
 var rowRemarksHigh = new BoardFrame
 {
     Name = "2行目の備考", TargetRow = 1, DurationSeconds = 2, PeriodicIntervalSeconds = 60,
@@ -775,7 +856,8 @@ var advancingNormalA = new BoardFrame { Name = "割込み背後A", DurationSecon
 var advancingNormalB = new BoardFrame { Name = "割込み背後B", DurationSeconds = 1 };
 var rowPeriodic = new BoardFrame
 {
-    Name = "行指定割込み", TargetRow = 0, DurationSeconds = 3, PeriodicIntervalSeconds = 10
+    Name = "行指定割込み", TargetRow = 0, DurationSeconds = 3, PeriodicIntervalSeconds = 10,
+    Tiles = [new BoardTile { Row = 0, TextRuns = [new BoardTextRun { Text = "行指定" }] }]
 };
 var advancingPeriodicScene = new BoardScene
 {
@@ -797,7 +879,8 @@ Assert(advancingAtStart.Any(item => item.Frame == advancingNormalA) &&
 var delayedPeriodicScene = new BoardScene
 {
     Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
-    PeriodicFrames = [new BoardFrame { Name = "遅延検出案内", DurationSeconds = 2, PeriodicIntervalSeconds = 10 }]
+    PeriodicFrames = [new BoardFrame { Name = "遅延検出案内", DurationSeconds = 2, PeriodicIntervalSeconds = 10,
+        Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "遅延検出" }] }] }]
 };
 Assert(FrameSequenceEngine.GetActiveFrame(delayedPeriodicScene, TimeSpan.FromSeconds(1.9))?.Name == "遅延検出案内" &&
        FrameSequenceEngine.GetActiveFrame(delayedPeriodicScene, TimeSpan.FromSeconds(2.5))?.Name == "遅延検出案内" &&

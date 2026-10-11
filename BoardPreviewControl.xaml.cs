@@ -112,14 +112,27 @@ public partial class BoardPreviewControl : UserControl
             ClipToBounds = false
         };
         var layers = new Grid();
-        var primary = CreateContentLayer(tile, currentTime, null,
-            TileImageResolver.ResolveForegroundPath(tile, _project!, currentTime), style, true);
-        layers.Children.Add(primary.Root);
         var animationType = style.AnimationOverride ?? tile.AnimationType;
+        var backgroundImagePath = TileImageResolver.ResolveBackgroundPath(tile, _project!, currentTime);
+        var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile, animationType,
+            TileImageResolver.ResolveForegroundPath(tile, _project!, currentTime));
+        var primary = CreateContentLayer(tile, currentTime, null,
+            foregroundImagePath, style, true);
+        layers.Children.Add(primary.Root);
+        var secondaryForegrounds = new List<FrameworkElement>();
+        var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
+                                BlinkStateAnimationService.HasCustomStates(tile);
+        if (customBlinkStates && CreateImage(tile.AnimationState2ForegroundImagePath, tile) is { } secondForeground)
+        {
+            secondForeground.Opacity = 0;
+            primary.Root.Children.Add(secondForeground);
+            secondaryForegrounds.Add(secondForeground);
+        }
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
         var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(frame, currentTime);
+        if (tile.ContinueAnimationAcrossFrames) animationElapsed = currentTime.TotalSeconds;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
         // 交互表示は第二レイヤーも持つため、従来どおり親レイヤー側でまとめてマスクする。
         var preMaskAnimatedContent = animationType != TileAnimationType.Alternate &&
@@ -131,19 +144,30 @@ public partial class BoardPreviewControl : UserControl
                 LedMaskService.ApplyAnimatedSourceMask(_project!, tile, primary.Text);
             foreach (var foreground in primary.ForegroundVisuals)
                 LedMaskService.ApplyAnimatedSourceMask(_project!, tile, foreground);
+            foreach (var foreground in secondaryForegrounds)
+                LedMaskService.ApplyAnimatedSourceMask(_project!, tile, foreground);
         }
         border.ClipToBounds = false;
         switch (animationType)
         {
             case TileAnimationType.Marquee when primary.Text is not null || primary.ForegroundVisuals.Count > 0:
                 StartMarquee(border, primary.Root, primary.Text, primary.ForegroundVisuals,
-                    TileAnimationEngine.GetScrollSpeed(tile), !frame.WaitForMarqueeCompletion, animationElapsed);
+                    TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment,
+                    !frame.WaitForMarqueeCompletion, animationElapsed);
                 break;
             case TileAnimationType.Blink:
-                StartBlink(primary.Root, animationInterval, false, animationElapsed);
+                if (customBlinkStates)
+                    BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
+                        primary.ForegroundVisuals, secondaryForegrounds, animationInterval, false, animationElapsed);
+                else
+                    StartBlink(primary.Root, animationInterval, false, animationElapsed);
                 break;
             case TileAnimationType.BlinkDiscrete:
-                StartBlink(primary.Root, animationInterval, true, animationElapsed);
+                if (customBlinkStates)
+                    BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
+                        primary.ForegroundVisuals, secondaryForegrounds, animationInterval, true, animationElapsed);
+                else
+                    StartBlink(primary.Root, animationInterval, true, animationElapsed);
                 break;
             case TileAnimationType.Alternate:
                 var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
@@ -157,7 +181,7 @@ public partial class BoardPreviewControl : UserControl
         border.Child = layers;
         if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, background, primary.Root,
             primary.Text, frame, animationType, animationInterval, frame.WaitForMarqueeCompletion, style,
-            primary.ForegroundVisuals);
+            backgroundImagePath, foregroundImagePath, primary.ForegroundVisuals);
         return border;
     }
 
@@ -173,8 +197,8 @@ public partial class BoardPreviewControl : UserControl
             {
                 Foreground = ToBrush(style.TextColor, Brushes.Orange),
                 VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = ToHorizontalAlignment(tile.TextAlignment),
+                TextAlignment = ToTextAlignment(tile.TextAlignment),
                 TextWrapping = TextWrapping.NoWrap,
                 Margin = new Thickness(0),
                 Padding = new Thickness(8, 6, 8, 8)
@@ -203,7 +227,8 @@ public partial class BoardPreviewControl : UserControl
         {
             Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
             FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
+            HorizontalAlignment = ToHorizontalAlignment(tile.TextAlignment),
+            TextAlignment = ToTextAlignment(tile.TextAlignment), TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0), Padding = new Thickness(8, 6, 8, 8)
         };
         var defaultRun = tile.TextRuns.FirstOrDefault();
@@ -270,7 +295,22 @@ public partial class BoardPreviewControl : UserControl
             }
             var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
+            var backgroundImagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, currentTime);
+            var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile, animationType,
+                TileImageResolver.ResolveForegroundPath(tile, _project, currentTime));
+            if (!string.Equals(visual.BackgroundImagePath, backgroundImagePath, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(visual.ForegroundImagePath, foregroundImagePath, StringComparison.OrdinalIgnoreCase))
+            {
+                Render(currentTime);
+                return;
+            }
             if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
+            {
+                Render(currentTime);
+                return;
+            }
+            if ((textChanged || styleChanged) && BlinkStateAnimationService.HasCustomStates(tile) &&
+                animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
             {
                 Render(currentTime);
                 return;
@@ -290,14 +330,15 @@ public partial class BoardPreviewControl : UserControl
             }
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, visual.ForegroundVisuals,
-                    TileAnimationEngine.GetScrollSpeed(tile), !visual.WaitForMarqueeCompletion,
+                    TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment, !visual.WaitForMarqueeCompletion,
+                    tile.ContinueAnimationAcrossFrames ? currentTime.TotalSeconds :
                     FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, currentTime));
         }
     }
 
     private static void StartMarquee(Border viewport, Grid root, TextBlock? text,
         IReadOnlyList<FrameworkElement> foregroundVisuals,
-        double speed, bool repeat = true, double elapsedSeconds = 0)
+        double speed, TileTextAlignment alignment, bool repeat = true, double elapsedSeconds = 0)
     {
         if (text is not null)
         {
@@ -345,7 +386,12 @@ public partial class BoardPreviewControl : UserControl
             if (width <= viewport.ActualWidth)
             {
                 if (text is not null && canvas is not null)
-                    Canvas.SetLeft(text, Math.Round((viewport.ActualWidth - inkBounds.Width) / 2 - inkBounds.Left));
+                    Canvas.SetLeft(text, Math.Round(alignment switch
+                    {
+                        TileTextAlignment.Left => -inkBounds.Left,
+                        TileTextAlignment.Right => viewport.ActualWidth - inkBounds.Right,
+                        _ => (viewport.ActualWidth - inkBounds.Width) / 2 - inkBounds.Left
+                    }));
                 return;
             }
             if (text is not null && canvas is not null) Canvas.SetLeft(text, 0);
@@ -424,6 +470,20 @@ public partial class BoardPreviewControl : UserControl
     private static Brush ToBrush(string value, Brush fallback)
         => BrushCacheService.Get(value, fallback);
 
+    private static HorizontalAlignment ToHorizontalAlignment(TileTextAlignment alignment) => alignment switch
+    {
+        TileTextAlignment.Left => HorizontalAlignment.Left,
+        TileTextAlignment.Right => HorizontalAlignment.Right,
+        _ => HorizontalAlignment.Center
+    };
+
+    private static TextAlignment ToTextAlignment(TileTextAlignment alignment) => alignment switch
+    {
+        TileTextAlignment.Left => TextAlignment.Left,
+        TileTextAlignment.Right => TextAlignment.Right,
+        _ => TextAlignment.Center
+    };
+
     private static int GetLayoutSignature(BoardProject project, BoardScene? scene, TimeSpan currentTime)
     {
         var hash = new HashCode();
@@ -449,6 +509,9 @@ public partial class BoardPreviewControl : UserControl
             hash.Add(TileImageResolver.ResolveForegroundPath(tile, project, currentTime));
             hash.Add(tile.Prefix); hash.Add(tile.Suffix); hash.Add(tile.FontSize); hash.Add(tile.TextColor); hash.Add(tile.BackgroundColor);
             hash.Add(tile.AnimationType); hash.Add(tile.AnimationIntervalSeconds); hash.Add(tile.ScrollSpeed);
+            hash.Add(tile.TextAlignment); hash.Add(tile.ContinueAnimationAcrossFrames);
+            hash.Add(tile.AnimationState1TextColor); hash.Add(tile.AnimationState1BackgroundColor); hash.Add(tile.AnimationState1ForegroundImagePath);
+            hash.Add(tile.AnimationState2TextColor); hash.Add(tile.AnimationState2BackgroundColor); hash.Add(tile.AnimationState2ForegroundImagePath);
             hash.Add(tile.AlternateText); hash.Add(tile.AlternateImagePath);
             foreach (var run in tile.TextRuns)
             {
@@ -465,5 +528,6 @@ public partial class BoardPreviewControl : UserControl
     private sealed record ContentLayer(Grid Root, TextBlock? Text, IReadOnlyList<FrameworkElement> ForegroundVisuals);
     private sealed record TileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
         BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
-        EffectiveTileStyle Style, IReadOnlyList<FrameworkElement> ForegroundVisuals);
+        EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath,
+        IReadOnlyList<FrameworkElement> ForegroundVisuals);
 }
