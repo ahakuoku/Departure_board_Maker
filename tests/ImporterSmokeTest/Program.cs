@@ -623,6 +623,10 @@ emptyRemarksDeparture.Remarks = "運転変更";
 Assert(FrameSequenceEngine.GetActiveFrame(remarksFallbackScene, remarksFallbackProject,
            TimeSpan.FromSeconds(61)) == remarksPeriodic,
     "備考が入力された次周期で高優先度割込みを表示");
+emptyRemarksDeparture.Remarks = "";
+Assert(FrameSequenceEngine.GetActiveFrame(remarksFallbackScene, remarksFallbackProject,
+           TimeSpan.FromSeconds(61.2)) == fallbackPeriodic,
+    "表示中の高優先度備考が空欄になった場合も同じ周期内で次優先度へフォールバック");
 var emptyOnlyRemarksFrame = new BoardFrame
 {
     Name = "空備考のみ", DurationSeconds = 2, PeriodicIntervalSeconds = 60,

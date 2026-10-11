@@ -145,11 +145,17 @@ public static class FrameSequenceEngine
                 scheduled.Add(item);
 
         IndexedPeriodicFrame? selected = null;
-        foreach (var candidate in scheduled
-                     .OrderByDescending(item => item.Frame.PeriodicPriority)
-                     .ThenByDescending(item => IsPeriodicCurrentlyActive(item.Frame, project, currentTime, now))
-                     .ThenBy(item => item.Index))
+        var orderedCandidates = scheduled
+            .OrderByDescending(item => item.Frame.PeriodicPriority)
+            .ThenByDescending(item => IsPeriodicCurrentlyActive(item.Frame, project, currentTime, now))
+            .ThenBy(item => item.Index).ToList();
+        for (var candidateIndex = 0; candidateIndex < orderedCandidates.Count; candidateIndex++)
         {
+            var candidate = orderedCandidates[candidateIndex];
+            // 先ほどまで選ばれていた高優先度フレームが、備考の空欄化などで候補外になった場合、
+            // 同じ周期内で抑止済みだった次優先度を直ちにフォールバック候補へ戻す。
+            // 実際に一度表示を終えたフレームは SuppressedCycle を持たないため再表示しない。
+            if (candidateIndex == 0) ReleasePeriodicSuppression(candidate.Frame, now);
             if (!IsPeriodicActive(candidate.Frame, project, currentTime, now)) continue;
             selected = candidate;
             break;
@@ -205,6 +211,20 @@ public static class FrameSequenceEngine
         {
             state.IsActive = false;
             state.LastHandledCycle = cycle;
+            state.SuppressedCycle = cycle;
+        }
+    }
+
+    private static void ReleasePeriodicSuppression(BoardFrame frame, double now)
+    {
+        var interval = Math.Max(0.2, frame.PeriodicIntervalSeconds);
+        var cycle = (long)Math.Floor(now / interval);
+        var state = PeriodicRuntimeStates.GetOrCreateValue(frame);
+        lock (state)
+        {
+            if (state.IsActive || state.SuppressedCycle != cycle) return;
+            state.LastHandledCycle = cycle - 1;
+            state.SuppressedCycle = long.MinValue;
         }
     }
 
@@ -316,6 +336,7 @@ public static class FrameSequenceEngine
             state.IsActive = true;
             state.StartSeconds = now;
             state.LastHandledCycle = cycle;
+            state.SuppressedCycle = long.MinValue;
             return true;
         }
     }
@@ -436,6 +457,7 @@ public static class FrameSequenceEngine
         public bool IsActive { get; set; }
         public double StartSeconds { get; set; }
         public long LastHandledCycle { get; set; } = long.MinValue;
+        public long SuppressedCycle { get; set; } = long.MinValue;
     }
 
     private sealed class PhaseRuntimeState
