@@ -131,12 +131,6 @@ public partial class MainWindow : Window
         };
         _timer.Start();
         RefreshAll();
-        Loaded += async (_, _) =>
-        {
-            var lastPath = AppSettingsStore.Load().LastOudiaFilePath;
-            if (string.IsNullOrWhiteSpace(_project.OudiaFilePath) && File.Exists(lastPath))
-                await LoadOudiaAsync(lastPath, restoreSavedSelection: true, showErrors: false);
-        };
     }
 
     private void RefreshAll(BoardScene? selectedScene = null)
@@ -303,7 +297,8 @@ public partial class MainWindow : Window
     {
         var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
-        if (CreateTileImage(tile.ImagePath) is { } image) border.Child = image;
+        var imagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay);
+        if (CreateTileImage(imagePath) is { } image) border.Child = image;
         LedMaskService.ApplyCellMask(_project, tile, border);
         return border;
     }
@@ -322,7 +317,8 @@ public partial class MainWindow : Window
         };
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
         var layers = new Grid();
-        var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, null, tile.ForegroundImagePath, style, ensureTextBlock: !_isEditing);
+        var foregroundImagePath = TileImageResolver.ResolveForegroundPath(tile, _project, _clock.Current.TimeOfDay);
+        var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, null, foregroundImagePath, style, ensureTextBlock: !_isEditing);
         layers.Children.Add(primary.Root);
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var animationInterval = style.AnimationOverride is not null
@@ -357,7 +353,8 @@ public partial class MainWindow : Window
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)
             _previewTileVisuals[tile] = new PreviewTileVisual(border, background, primary.Root, primary.Text,
-                animationType, animationInterval, waitForMarqueeCompletion, style);
+                animationType, animationInterval, waitForMarqueeCompletion, style,
+                TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay), foregroundImagePath);
         return border;
     }
 
@@ -532,6 +529,14 @@ public partial class MainWindow : Window
             var textChanged = !Equals(visual.Text.Tag, text);
             var style = TileStyleResolver.Resolve(tile, _project, now);
             var styleChanged = visual.Style != style;
+            var backgroundImagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, now);
+            var foregroundImagePath = TileImageResolver.ResolveForegroundPath(tile, _project, now);
+            if (!string.Equals(visual.BackgroundImagePath, backgroundImagePath, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(visual.ForegroundImagePath, foregroundImagePath, StringComparison.OrdinalIgnoreCase))
+            {
+                RenderCurrentScene();
+                return;
+            }
             var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
             if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
@@ -669,8 +674,13 @@ public partial class MainWindow : Window
         LoadTextRunEditor(tile?.TextRuns.FirstOrDefault());
         LayerBox.Text = (tile?.Layer ?? 0).ToString();
         BackgroundColorBox.Text = tile?.BackgroundColor ?? "#FF000000";
-        ImagePathBox.Text = tile?.ImagePath ?? "";
-        ForegroundImagePathBox.Text = tile?.ForegroundImagePath ?? "";
+        ContentSpecificImagesCheck.IsChecked = tile?.UseContentSpecificImages ?? false;
+        ImageContentValueText.Text = tile is null ? "" :
+            $"現在の表示: {TileImageResolver.GetDisplayLabel(tile, _project, _clock.Current.TimeOfDay)}";
+        ImagePathBox.Text = tile is null ? "" :
+            TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay) ?? "";
+        ForegroundImagePathBox.Text = tile is null ? "" :
+            TileImageResolver.ResolveForegroundPath(tile, _project, _clock.Current.TimeOfDay) ?? "";
         CellLedEffectCheck.IsChecked = tile?.UseLedEffect ?? true;
         RowHeightBox.Text = _project.RowHeights[bounds.Row1].ToString("0.##", CultureInfo.InvariantCulture);
         ColumnWidthBox.Text = _project.ColumnWidths[bounds.Column1].ToString("0.##", CultureInfo.InvariantCulture);
@@ -737,8 +747,18 @@ public partial class MainWindow : Window
         ProjectStore.SyncLegacyText(tile);
         tile.Layer = int.TryParse(LayerBox.Text, out var layer) ? layer : 0;
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
-        tile.ImagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
-        tile.ForegroundImagePath = string.IsNullOrWhiteSpace(ForegroundImagePathBox.Text) ? null : ForegroundImagePathBox.Text;
+        tile.UseContentSpecificImages = ContentSpecificImagesCheck.IsChecked == true;
+        if (tile.UseContentSpecificImages)
+        {
+            var imageContentKey = TileImageResolver.GetContentKey(tile, _project, _clock.Current.TimeOfDay);
+            tile.ImagePathsByContent[imageContentKey] = ImagePathBox.Text.Trim();
+            tile.ForegroundImagePathsByContent[imageContentKey] = ForegroundImagePathBox.Text.Trim();
+        }
+        else
+        {
+            tile.ImagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
+            tile.ForegroundImagePath = string.IsNullOrWhiteSpace(ForegroundImagePathBox.Text) ? null : ForegroundImagePathBox.Text;
+        }
         tile.UseLedEffect = CellLedEffectCheck.IsChecked == true;
         tile.AnimationType = (AnimationTypeCombo.SelectedItem as AnimationOption)?.AnimationType ?? TileAnimationType.None;
         tile.AnimationIntervalSeconds = double.TryParse(AnimationIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval) ? interval : 2;
@@ -1189,11 +1209,10 @@ public partial class MainWindow : Window
 
     private async void ReloadOudia_Click(object sender, RoutedEventArgs e)
     {
-        var path = string.IsNullOrWhiteSpace(_project.OudiaFilePath)
-            ? AppSettingsStore.Load().LastOudiaFilePath : _project.OudiaFilePath;
+        var path = _project.OudiaFilePath;
         if (!File.Exists(path))
         {
-            MessageBox.Show("保存されたOuDiaファイルが見つかりません。", "OuDia再読込", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("このdbsファイルに保存されたOuDiaファイルが見つかりません。", "OuDia再読込", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         await LoadOudiaAsync(path, restoreSavedSelection: true, showErrors: true);
@@ -1206,7 +1225,6 @@ public partial class MainWindow : Window
             _oudia = await new OudiaSecondV2Importer().ImportAsync(path);
             _project.OudiaFilePath = Path.GetFullPath(path);
             OudiaFilePathBox.Text = _project.OudiaFilePath;
-            AppSettingsStore.Save(new AppSettings { LastOudiaFilePath = _project.OudiaFilePath });
             _loadingOudiaControls = true;
             StyleTrainTypeBox.ItemsSource = _oudia.TrainTypes;
             DiagramCombo.ItemsSource = _oudia.Diagrams.Select(item => item.Name).ToList();
@@ -1387,6 +1405,7 @@ public partial class MainWindow : Window
         TypeDisplayInDestinationCheck.IsChecked = rule?.ShowTypeInDestination ?? false;
         TypeDisplayHideTypeCheck.IsChecked = rule?.HideType ?? false;
         TypeDisplayHideTimeCheck.IsChecked = rule?.HideTime ?? false;
+        TypeDisplayTextColorBox.Text = rule?.TextColor ?? "";
     }
 
     private void AddTypeDisplayRule_Click(object sender, RoutedEventArgs e)
@@ -1417,6 +1436,7 @@ public partial class MainWindow : Window
         rule.ShowTypeInDestination = TypeDisplayInDestinationCheck.IsChecked == true;
         rule.HideType = TypeDisplayHideTypeCheck.IsChecked == true;
         rule.HideTime = TypeDisplayHideTimeCheck.IsChecked == true;
+        rule.TextColor = NormalizeOptionalColor(TypeDisplayTextColorBox.Text);
         TypeDisplayRuleList.Items.Refresh();
         RefreshPhaseOutput();
     }
@@ -2281,7 +2301,7 @@ public partial class MainWindow : Window
     private sealed record ContentLayer(Grid Root, TextBlock? Text);
     private sealed record PreviewTileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
         TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
-        EffectiveTileStyle Style);
+        EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath);
     private sealed record FrameRowOption(int Row, string Label);
     private sealed record FramePhaseOption(string Id, string Label);
     private sealed record BindingOption(TileContentSource Source, string Label);

@@ -89,7 +89,7 @@ public partial class BoardPreviewControl : UserControl
     {
         var style = TileStyleResolver.Resolve(tile, _project!, currentTime);
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
-        if (CreateImage(tile.ImagePath) is { } image) border.Child = image;
+        if (CreateImage(TileImageResolver.ResolveBackgroundPath(tile, _project!, currentTime)) is { } image) border.Child = image;
         LedMaskService.ApplyCellMask(_project!, tile, border);
         return border;
     }
@@ -103,7 +103,8 @@ public partial class BoardPreviewControl : UserControl
             ClipToBounds = false
         };
         var layers = new Grid();
-        var primary = CreateContentLayer(tile, currentTime, null, tile.ForegroundImagePath, style, true);
+        var primary = CreateContentLayer(tile, currentTime, null,
+            TileImageResolver.ResolveForegroundPath(tile, _project!, currentTime), style, true);
         layers.Children.Add(primary.Root);
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var animationInterval = style.AnimationOverride is not null
@@ -337,6 +338,9 @@ public partial class BoardPreviewControl : UserControl
         {
             hash.Add(tile.Row); hash.Add(tile.Column); hash.Add(tile.RowSpan); hash.Add(tile.ColumnSpan); hash.Add(tile.Layer); hash.Add(tile.UseLedEffect);
             hash.Add(tile.ImagePath); hash.Add(tile.ForegroundImagePath); hash.Add(tile.Text); hash.Add(tile.ContentSource); hash.Add(tile.DepartureOffset);
+            hash.Add(tile.UseContentSpecificImages);
+            hash.Add(TileImageResolver.ResolveBackgroundPath(tile, project, currentTime));
+            hash.Add(TileImageResolver.ResolveForegroundPath(tile, project, currentTime));
             hash.Add(tile.Prefix); hash.Add(tile.Suffix); hash.Add(tile.FontSize); hash.Add(tile.TextColor); hash.Add(tile.BackgroundColor);
             hash.Add(tile.AnimationType); hash.Add(tile.AnimationIntervalSeconds); hash.Add(tile.ScrollSpeed);
             hash.Add(tile.AlternateText); hash.Add(tile.AlternateImagePath);

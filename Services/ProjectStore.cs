@@ -36,6 +36,8 @@ public static class ProjectStore
             rule.Platform1 ??= "";
             rule.Platform2 ??= "";
         }
+        foreach (var rule in project.TrainTypeDisplayRules)
+            rule.TextColor ??= "";
         foreach (var departure in project.Departures) departure.SourceKey ??= "";
         project.PassingDestinationText ??= "通過";
         project.MinimumConsecutivePassingCount = Math.Clamp(project.MinimumConsecutivePassingCount, 2, 99);
@@ -72,6 +74,8 @@ public static class ProjectStore
 
     public static void Normalize(BoardTile tile)
     {
+        tile.ImagePathsByContent ??= [];
+        tile.ForegroundImagePathsByContent ??= [];
         if (tile.TextRuns.Count == 0)
         {
             tile.TextRuns.Add(new BoardTextRun

@@ -107,7 +107,7 @@
           <TextBlock Text="対象行（行ごとに独立してループ）" Foreground="White" Margin="0,6,0,0"/>
           <ComboBox x:Name="FrameTargetRowCombo" DisplayMemberPath="Label" Margin="0,3,0,0"/>
           <CheckBox x:Name="FrameWaitMarqueeCheck" Content="スクロールが1周完了するまでフレームを終了しない" Foreground="White" Margin="0,5,0,0"/>
-          <TextBlock Text="表示する運行フェーズ" Foreground="White" Margin="0,6,0,0"/>
+          <TextBlock Text="割り込み表示する運行フェーズ" Foreground="White" Margin="0,6,0,0"/>
           <ComboBox x:Name="FramePhaseCombo" DisplayMemberPath="Label" Margin="0,3,0,0"/>
           <Grid Margin="0,6,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -250,6 +250,9 @@
               </Grid>
 
               <CheckBox x:Name="CellLedEffectCheck" Content="LEDモード時、このセルをLED風に表示する" Foreground="White" IsChecked="True" Margin="0,0,0,7"/>
+
+              <CheckBox x:Name="ContentSpecificImagesCheck" Content="現在の表示内容ごとに背景・前面画像を切り替える" Foreground="White" Margin="0,0,0,3"/>
+              <TextBlock x:Name="ImageContentValueText" Foreground="#AAAAAA" TextWrapping="Wrap" Margin="0,0,0,5"/>
 
               <TextBlock Text="背景画像" Foreground="White"/>
               <TextBox x:Name="ImagePathBox" Margin="0,3,0,4" IsReadOnly="True" TextWrapping="Wrap"/>
@@ -406,6 +409,8 @@
           <CheckBox x:Name="TypeDisplayInDestinationCheck" Content="行先欄に列車種別を表示" Foreground="White"/>
           <CheckBox x:Name="TypeDisplayHideTypeCheck" Content="種別欄を非表示" Foreground="White"/>
           <CheckBox x:Name="TypeDisplayHideTimeCheck" Content="時刻を非表示" Foreground="White"/>
+          <TextBlock Text="種別欄の文字色（空欄=セル設定）" Foreground="White" Margin="0,5,0,0"/>
+          <TextBox x:Name="TypeDisplayTextColorBox" Margin="0,3,0,4" ToolTip="例: #FFFF4040"/>
           <Button Click="ApplyTypeDisplayRule_Click" Padding="8,4" Margin="0,5,0,0">種別設定を適用</Button>
 
           <TextBlock Text="運行フェーズ" Foreground="White" FontWeight="Bold" Margin="0,18,0,4"/>

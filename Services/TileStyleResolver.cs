@@ -43,6 +43,19 @@ public static class TileStyleResolver
         (string.IsNullOrWhiteSpace(rule.TrainType) || string.Equals(rule.TrainType.Trim(), departure.Type, StringComparison.OrdinalIgnoreCase)) &&
         departure.DelayMinutes >= Math.Max(0, rule.MinimumDelayMinutes);
 
+    public static string ResolveRunTextColor(BoardTextRun run, BoardProject project, TimeSpan currentTime,
+        string fallback)
+    {
+        if (run.ContentSource != TileContentSource.TrainType) return fallback;
+        var departure = TileContentResolver.GetUpcoming(project, currentTime)
+            .ElementAtOrDefault(Math.Max(0, run.DepartureOffset));
+        if (departure is null) return fallback;
+        var phase = DeparturePhaseEngine.GetActivePhase(project, departure, currentTime);
+        if (!string.IsNullOrWhiteSpace(phase?.TextColor)) return phase.TextColor;
+        var typeColor = DepartureDisplayService.GetRule(project, departure)?.TextColor;
+        return string.IsNullOrWhiteSpace(typeColor) ? fallback : typeColor;
+    }
+
     private static bool UsesDeparture(TileContentSource source) => source is
         TileContentSource.DepartureTime or TileContentSource.TrainType or TileContentSource.Destination or
         TileContentSource.Platform or TileContentSource.TrainNumber or TileContentSource.TrainName or TileContentSource.TrainNameNumber or

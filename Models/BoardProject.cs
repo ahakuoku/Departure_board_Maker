@@ -91,6 +91,8 @@ public sealed class TrainTypeDisplayRule
     public bool ShowTypeInDestination { get; set; }
     public bool HideType { get; set; }
     public bool HideTime { get; set; }
+    /// <summary>種別欄だけに適用する文字色。空欄の場合はセル／列車スタイルを使用する。</summary>
+    public string TextColor { get; set; } = "";
 }
 
 public sealed class BoardScene
@@ -153,6 +155,10 @@ public sealed class BoardTile
     public bool UseLedEffect { get; set; } = true;
     public string? ImagePath { get; set; }
     public string? ForegroundImagePath { get; set; }
+    /// <summary>セルの現在の表示内容をキーに背景・前面画像を切り替える。</summary>
+    public bool UseContentSpecificImages { get; set; }
+    public Dictionary<string, string> ImagePathsByContent { get; set; } = [];
+    public Dictionary<string, string> ForegroundImagePathsByContent { get; set; } = [];
     public string? Text { get; set; }
     public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
     public int DepartureOffset { get; set; }

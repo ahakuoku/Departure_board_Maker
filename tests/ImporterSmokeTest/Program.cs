@@ -315,6 +315,60 @@ var typeInDestinationProject = new BoardProject
 Assert(TileContentResolver.GetTemplateKey(typeInDestinationRun, typeInDestinationProject, TimeSpan.Zero) == "回送" &&
        TileContentResolver.Resolve(typeInDestinationRun, typeInDestinationProject, TimeSpan.Zero).Contains("回送"),
     "種別を行先欄へ表示する場合の値別テンプレート");
+var typeColorProject = new BoardProject
+{
+    Departures =
+    [
+        new Departure { DepartureTime = TimeSpan.FromHours(1), Type = "特急" },
+        new Departure { DepartureTime = TimeSpan.FromHours(2), Type = "普通" }
+    ],
+    TrainTypeDisplayRules =
+    [
+        new TrainTypeDisplayRule { TrainType = "特急", TextColor = "#FFFF0000" },
+        new TrainTypeDisplayRule { TrainType = "普通", TextColor = "#FF00FF00" }
+    ]
+};
+Assert(TileStyleResolver.ResolveRunTextColor(
+           new BoardTextRun { ContentSource = TileContentSource.TrainType }, typeColorProject, TimeSpan.Zero, "#FFFFFFFF") == "#FFFF0000" &&
+       TileStyleResolver.ResolveRunTextColor(
+           new BoardTextRun { ContentSource = TileContentSource.TrainType, DepartureOffset = 1 }, typeColorProject, TimeSpan.Zero, "#FFFFFFFF") == "#FF00FF00" &&
+       TileStyleResolver.ResolveRunTextColor(
+           new BoardTextRun { ContentSource = TileContentSource.Destination }, typeColorProject, TimeSpan.Zero, "#FFFFFFFF") == "#FFFFFFFF",
+    "列車種別ごとの種別欄文字色");
+
+var contentImageTile = new BoardTile
+{
+    ImagePath = @"D:\images\default-background.png",
+    ForegroundImagePath = @"D:\images\default-foreground.png",
+    UseContentSpecificImages = true,
+    TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Destination }]
+};
+var contentImageProject = new BoardProject
+{
+    Departures =
+    [
+        new Departure { DepartureTime = TimeSpan.FromHours(1), Destination = "東京" },
+        new Departure { DepartureTime = TimeSpan.FromHours(2), Destination = "大阪" }
+    ]
+};
+var tokyoImageKey = TileImageResolver.GetContentKey(contentImageTile, contentImageProject, TimeSpan.Zero);
+contentImageTile.ImagePathsByContent[tokyoImageKey] = @"D:\images\tokyo-background.png";
+contentImageTile.ForegroundImagePathsByContent[tokyoImageKey] = @"D:\images\tokyo-foreground.png";
+var osakaImageKey = TileImageResolver.GetContentKey(contentImageTile, contentImageProject, TimeSpan.FromHours(1.5));
+contentImageTile.ImagePathsByContent[osakaImageKey] = @"D:\images\osaka-background.png";
+contentImageTile.ForegroundImagePathsByContent[osakaImageKey] = "";
+Assert(TileImageResolver.ResolveBackgroundPath(contentImageTile, contentImageProject, TimeSpan.Zero)?.EndsWith("tokyo-background.png") == true &&
+       TileImageResolver.ResolveForegroundPath(contentImageTile, contentImageProject, TimeSpan.Zero)?.EndsWith("tokyo-foreground.png") == true &&
+       TileImageResolver.ResolveBackgroundPath(contentImageTile, contentImageProject, TimeSpan.FromHours(1.5))?.EndsWith("osaka-background.png") == true &&
+       TileImageResolver.ResolveForegroundPath(contentImageTile, contentImageProject, TimeSpan.FromHours(1.5)) is null,
+    "表示内容ごとの背景・前面画像切替");
+var contentImageRestored = ProjectStore.Deserialize(ProjectStore.Serialize(new BoardProject
+{
+    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles = [contentImageTile] }] }]
+}));
+Assert(contentImageRestored.Scenes[0].Frames[0].Tiles[0].UseContentSpecificImages &&
+       contentImageRestored.Scenes[0].Frames[0].Tiles[0].ImagePathsByContent.Count == 2,
+    "表示内容別画像設定の保存復元");
 
 var frameScene = new BoardScene
 {
@@ -398,7 +452,12 @@ var phaseOnly = new BoardFrame { Name = "接近", RequiredPhaseRuleId = phase.Id
 var normal = new BoardFrame { Name = "通常" };
 var phaseFrames = new BoardScene { Frames = [normal, phaseOnly] };
 Assert(FrameSequenceEngine.GetActiveFrameSelections(phaseFrames, framePhaseProject, new TimeSpan(9, 59, 30))
-    .Any(item => item.Frame == phaseOnly), "運行フェーズ限定フレーム");
+           .Any(item => item.Frame == phaseOnly) &&
+       FrameSequenceEngine.GetActiveFrameSelections(phaseFrames, framePhaseProject, new TimeSpan(9, 59, 30))
+           .All(item => item.Frame != normal) &&
+       FrameSequenceEngine.GetActiveFrameSelections(phaseFrames, framePhaseProject, new TimeSpan(9, 58, 30))
+           .Any(item => item.Frame == normal),
+    "運行フェーズ限定フレームが通常表示へ割り込み、終了後に通常表示へ復帰");
 
 var syncTarget = new BoardFrame { Name = "同期先", TargetRow = 0, DurationSeconds = 1 };
 var syncOther = new BoardFrame { Name = "同期先の次", TargetRow = 0, DurationSeconds = 1 };
