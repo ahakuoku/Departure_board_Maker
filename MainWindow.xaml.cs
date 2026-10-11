@@ -18,7 +18,8 @@ namespace DepartureBoardSimulator;
 public partial class MainWindow : Window
 {
     private const double SmallCellSelectionThreshold = 12;
-    private const double MinimumEditableCellScreenSize = 16;
+    private const double MinimumEditableCellScreenSize = 24;
+    private const double GridSplitterScreenThickness = 6;
     private BoardProject _project = CreateStarterProject();
     private readonly SimulationClock _clock = new();
     private readonly DispatcherTimer _timer;
@@ -268,6 +269,9 @@ public partial class MainWindow : Window
                 cell.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
                 Grid.SetRow(cell, row);
                 Grid.SetColumn(cell, column);
+                var expandedForEditing = _project.RowHeights[row] * BoardScaleTransform.ScaleY < MinimumEditableCellScreenSize ||
+                                         _project.ColumnWidths[column] * BoardScaleTransform.ScaleX < MinimumEditableCellScreenSize;
+                if (expandedForEditing) Panel.SetZIndex(cell, 20000);
                 BoardGrid.Children.Add(cell);
             }
         }
@@ -686,13 +690,15 @@ public partial class MainWindow : Window
         {
             var splitter = new GridSplitter
             {
-                Width = 6,
+                Width = GridSplitterScreenThickness / Math.Max(0.01, BoardScaleTransform.ScaleX),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Stretch,
                 Background = Brushes.Transparent,
                 ResizeDirection = GridResizeDirection.Columns,
                 ResizeBehavior = GridResizeBehavior.CurrentAndNext,
                 ShowsPreview = false,
+                UseLayoutRounding = false,
+                SnapsToDevicePixels = false,
                 Tag = "Column"
             };
             splitter.DragStarted += GridSplitter_DragStarted;
@@ -706,13 +712,15 @@ public partial class MainWindow : Window
         {
             var splitter = new GridSplitter
             {
-                Height = 6,
+                Height = GridSplitterScreenThickness / Math.Max(0.01, BoardScaleTransform.ScaleY),
                 VerticalAlignment = VerticalAlignment.Bottom,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Background = Brushes.Transparent,
                 ResizeDirection = GridResizeDirection.Rows,
                 ResizeBehavior = GridResizeBehavior.CurrentAndNext,
                 ShowsPreview = false,
+                UseLayoutRounding = false,
+                SnapsToDevicePixels = false,
                 Tag = "Row"
             };
             splitter.DragStarted += GridSplitter_DragStarted;

@@ -151,8 +151,11 @@ internal static class Program
         main.UpdateLayout();
         var board = main.FindName("BoardGrid") as Grid
             ?? throw new InvalidOperationException("発車標グリッドが見つかりません。");
-        if (board.RowDefinitions[0].ActualHeight < 15.5 || board.ColumnDefinitions[0].ActualWidth < 15.5)
+        if (board.RowDefinitions[0].ActualHeight < 23.5 || board.ColumnDefinitions[0].ActualWidth < 23.5)
             throw new InvalidOperationException("極小セルの編集用クリック領域が確保されていません。");
+        if (!board.Children.OfType<Border>().Any(border => Grid.GetRow(border) == 0 && Grid.GetColumn(border) == 0 &&
+                                                  Panel.GetZIndex(border) >= 20000))
+            throw new InvalidOperationException("極小セルのクリック領域がリサイズ境界より前面にありません。");
         if (project.RowHeights[0] != 1 || project.ColumnWidths[0] != 1)
             throw new InvalidOperationException("編集用クリック領域によって保存寸法が変更されました。");
         var editingField = typeof(MainWindow).GetField("_isEditing",
@@ -164,8 +167,20 @@ internal static class Program
         if (board.RowDefinitions[0].ActualHeight > 1.5 || board.ColumnDefinitions[0].ActualWidth > 1.5)
             throw new InvalidOperationException("プレビューでも極小セルが編集用サイズへ拡大されています。");
         editingField.SetValue(main, true);
+        var scale = main.FindName("BoardScaleTransform") as ScaleTransform
+            ?? throw new InvalidOperationException("編集倍率が見つかりません。");
+        scale.ScaleX = 8;
+        scale.ScaleY = 8;
         render.Invoke(main, null);
         main.UpdateLayout();
+        var verticalSplitter = board.Children.OfType<GridSplitter>()
+            .FirstOrDefault(splitter => Equals(splitter.Tag, "Column"));
+        var horizontalSplitter = board.Children.OfType<GridSplitter>()
+            .FirstOrDefault(splitter => Equals(splitter.Tag, "Row"));
+        if (verticalSplitter is null || horizontalSplitter is null ||
+            verticalSplitter.ActualWidth * scale.ScaleX > 6.5 ||
+            horizontalSplitter.ActualHeight * scale.ScaleY > 6.5)
+            throw new InvalidOperationException("LED拡大時にリサイズ境界まで拡大されています。");
 
         var row = main.FindName("CellRowSelectorBox") as TextBox
             ?? throw new InvalidOperationException("セル指定の行入力欄が見つかりません。");
