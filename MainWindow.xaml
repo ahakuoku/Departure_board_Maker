@@ -143,6 +143,18 @@
           <CheckBox x:Name="PeriodicFrameWaitMarqueeCheck" Content="スクロールが1周完了するまで表示" Foreground="White" Margin="0,4,0,0"/>
           <Button Click="ApplyPeriodicFrame_Click" Padding="6,3" Margin="0,5,0,0">割込みフレーム設定を適用</Button>
 
+          <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+            <TextBlock Text="セル指定" Foreground="White" FontWeight="Bold" VerticalAlignment="Center"/>
+            <TextBlock Text="行" Foreground="#CCCCCC" Margin="10,0,3,0" VerticalAlignment="Center"/>
+            <TextBox x:Name="CellRowSelectorBox" Width="42" Text="1" VerticalContentAlignment="Center"
+                     KeyDown="CellAddressSelector_KeyDown"/>
+            <TextBlock Text="列" Foreground="#CCCCCC" Margin="7,0,3,0" VerticalAlignment="Center"/>
+            <TextBox x:Name="CellColumnSelectorBox" Width="42" Text="1" VerticalContentAlignment="Center"
+                     KeyDown="CellAddressSelector_KeyDown"/>
+            <Button x:Name="SelectCellButton" Click="SelectCellByAddress_Click" Padding="7,3" Margin="7,0,0,0"
+                    ToolTip="幅や高さが小さくクリックしにくいセルも、1から始まる行・列番号で選択できます">選択</Button>
+          </StackPanel>
+
           <Border x:Name="CellEditorPanel" BorderBrush="#555" BorderThickness="1" Padding="10" Margin="0,14,0,0">
             <StackPanel>
               <TextBlock Text="セル内容" Foreground="White" FontWeight="Bold"/>
@@ -647,6 +659,7 @@
                       PreviewMouseMove="BoardScrollViewer_PreviewMouseMove"
                       PreviewMouseUp="BoardScrollViewer_PreviewMouseUp">
           <Grid x:Name="BoardGrid" Margin="24" HorizontalAlignment="Left" VerticalAlignment="Top"
+                PreviewMouseLeftButtonDown="BoardGrid_PreviewMouseLeftButtonDown"
                 UseLayoutRounding="True" SnapsToDevicePixels="True">
             <Grid.LayoutTransform>
               <ScaleTransform x:Name="BoardScaleTransform" ScaleX="1" ScaleY="1"/>

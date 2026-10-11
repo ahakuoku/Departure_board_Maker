@@ -55,6 +55,7 @@ internal static class Program
         main.Show();
         ValidateManualTimeEntry(main);
         ValidateTemplateScopeButtonsAndOudiaUnlink(main);
+        ValidateCellAddressSelection(main);
 
         var installedFonts = Fonts.SystemFontFamilies.Select(font => font.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var testFonts = new[] { "Yu Gothic UI", "JF Dot jiskan24", "JF Dot jiskan16" };
@@ -133,6 +134,24 @@ internal static class Program
         if (!string.IsNullOrEmpty(project.OudiaFilePath) || !project.Departures.Contains(retainedDeparture))
             throw new InvalidOperationException("OuDia紐付け解除時のパス消去または列車情報保持が正しくありません。");
         Console.WriteLine("OK: テンプレート2範囲・同一セルの全フレーム適用、OuDia紐付け解除と列車情報保持");
+    }
+
+    private static void ValidateCellAddressSelection(MainWindow main)
+    {
+        var row = main.FindName("CellRowSelectorBox") as TextBox
+            ?? throw new InvalidOperationException("セル指定の行入力欄が見つかりません。");
+        var column = main.FindName("CellColumnSelectorBox") as TextBox
+            ?? throw new InvalidOperationException("セル指定の列入力欄が見つかりません。");
+        var select = main.FindName("SelectCellButton") as Button
+            ?? throw new InvalidOperationException("セル指定ボタンが見つかりません。");
+        var selection = main.FindName("SelectionText") as TextBlock
+            ?? throw new InvalidOperationException("選択セル表示が見つかりません。");
+        row.Text = "1";
+        column.Text = "1";
+        select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (selection.Text != "1行 1列")
+            throw new InvalidOperationException("行・列番号を指定してセルを選択できませんでした。");
+        Console.WriteLine("OK: 極小セル向けの行・列番号による直接選択");
     }
 
     private static void ValidateInlineMarkup()

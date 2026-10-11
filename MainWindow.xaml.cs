@@ -17,6 +17,7 @@ namespace DepartureBoardSimulator;
 
 public partial class MainWindow : Window
 {
+    private const double SmallCellSelectionThreshold = 12;
     private BoardProject _project = CreateStarterProject();
     private readonly SimulationClock _clock = new();
     private readonly DispatcherTimer _timer;
@@ -725,13 +726,93 @@ public partial class MainWindow : Window
     private void Cell_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (!_isEditing || sender is not FrameworkElement { Tag: CellAddress address }) return;
-        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 && _selectionStart is not null)
+        SelectCell(address, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+        e.Handled = true;
+    }
+
+    private void BoardGrid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isEditing || Keyboard.IsKeyDown(Key.Space)) return;
+        var point = e.GetPosition(BoardGrid);
+        var row = FindGridDefinitionIndex(point.Y,
+            BoardGrid.RowDefinitions.Select(definition => definition.ActualHeight));
+        var column = FindGridDefinitionIndex(point.X,
+            BoardGrid.ColumnDefinitions.Select(definition => definition.ActualWidth));
+
+        var splitter = FindVisualAncestor<GridSplitter>(e.OriginalSource as DependencyObject);
+        if (splitter?.Tag as string == "Column") column = Grid.GetColumn(splitter);
+        else if (splitter?.Tag as string == "Row") row = Grid.GetRow(splitter);
+        if (row < 0 || column < 0 || row >= _project.Rows || column >= _project.Columns) return;
+
+        var isSmallCell = BoardGrid.RowDefinitions[row].ActualHeight * BoardScaleTransform.ScaleY <= SmallCellSelectionThreshold ||
+                          BoardGrid.ColumnDefinitions[column].ActualWidth * BoardScaleTransform.ScaleX <= SmallCellSelectionThreshold;
+        if (!isSmallCell) return;
+        SelectCell(new CellAddress(row, column), (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+        e.Handled = true;
+    }
+
+    private void SelectCellByAddress_Click(object sender, RoutedEventArgs e) => SelectCellFromAddressBoxes();
+
+    private void CellAddressSelector_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        SelectCellFromAddressBoxes();
+        e.Handled = true;
+    }
+
+    private void SelectCellFromAddressBoxes()
+    {
+        if (!_isEditing) return;
+        if (!int.TryParse(CellRowSelectorBox.Text, out var row) || row < 1 || row > _project.Rows ||
+            !int.TryParse(CellColumnSelectorBox.Text, out var column) || column < 1 || column > _project.Columns)
+        {
+            MessageBox.Show($"行は1～{_project.Rows}、列は1～{_project.Columns}で指定してください。",
+                "セル指定", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        SelectCell(new CellAddress(row - 1, column - 1), false);
+    }
+
+    private void SelectCell(CellAddress address, bool extendSelection)
+    {
+        if (FindTileContaining(CurrentFrame, address) is { } tile)
+            address = new CellAddress(tile.Row, tile.Column);
+        if (extendSelection && _selectionStart is not null)
             _selectionEnd = address;
         else
             _selectionStart = _selectionEnd = address;
         UpdateCellEditor();
         RenderCurrentScene();
-        e.Handled = true;
+    }
+
+    private static int FindGridDefinitionIndex(double position, IEnumerable<double> sizes)
+    {
+        if (position < 0) return -1;
+        var offset = 0d;
+        var index = 0;
+        foreach (var size in sizes)
+        {
+            offset += size;
+            if (position < offset || size <= 0 && Math.Abs(position - offset) < 0.001) return index;
+            index++;
+        }
+        return -1;
+    }
+
+    private static T? FindVisualAncestor<T>(DependencyObject? element) where T : DependencyObject
+    {
+        while (element is not null)
+        {
+            if (element is T match) return match;
+            element = element switch
+            {
+                Visual => VisualTreeHelper.GetParent(element),
+                ContentElement content => ContentOperations.GetParent(content) ??
+                                          (content as FrameworkContentElement)?.Parent,
+                _ => LogicalTreeHelper.GetParent(element)
+            };
+        }
+        return null;
     }
 
     private void UpdateCellEditor()
@@ -743,6 +824,8 @@ public partial class MainWindow : Window
             return;
         }
         var bounds = SelectedBounds!.Value;
+        CellRowSelectorBox.Text = (bounds.Row1 + 1).ToString(CultureInfo.InvariantCulture);
+        CellColumnSelectorBox.Text = (bounds.Column1 + 1).ToString(CultureInfo.InvariantCulture);
         SelectionText.Text = bounds.Row1 == bounds.Row2 && bounds.Column1 == bounds.Column2
             ? $"{bounds.Row1 + 1}行 {bounds.Column1 + 1}列"
             : $"{bounds.Row1 + 1}行{bounds.Column1 + 1}列 ～ {bounds.Row2 + 1}行{bounds.Column2 + 1}列";
