@@ -640,6 +640,39 @@ var emptyOnlyProject = new BoardProject
 };
 Assert(FrameSequenceEngine.GetActiveFrame(emptyOnlyScene, emptyOnlyProject, TimeSpan.FromSeconds(1)) == emptyOnlyNormal,
     "備考が空欄で他候補もない場合は割込みフレーム自体を表示しない");
+var rowRemarksHigh = new BoardFrame
+{
+    Name = "2行目の備考", TargetRow = 1, DurationSeconds = 2, PeriodicIntervalSeconds = 60,
+    PeriodicPriority = 20,
+    Tiles =
+    [
+        new BoardTile { Row = 0, TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Remarks, DepartureOffset = 0 }] },
+        new BoardTile { Row = 1, TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Remarks, DepartureOffset = 1 }] }
+    ]
+};
+var rowRemarksFallback = new BoardFrame
+{
+    Name = "2行目の一般案内", TargetRow = 1, DurationSeconds = 2, PeriodicIntervalSeconds = 60,
+    PeriodicPriority = 1,
+    Tiles = [new BoardTile { Row = 1, TextRuns = [new BoardTextRun { Text = "一般案内" }] }]
+};
+var rowRemarksScene = new BoardScene
+{
+    Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
+    PeriodicFrames = [rowRemarksHigh, rowRemarksFallback]
+};
+var rowRemarksProject = new BoardProject
+{
+    Departures =
+    [
+        new Departure { DepartureTime = TimeSpan.FromHours(10), Remarks = "1行目は備考あり" },
+        new Departure { DepartureTime = TimeSpan.FromHours(11), Remarks = "" }
+    ],
+    Scenes = [rowRemarksScene]
+};
+Assert(FrameSequenceEngine.GetActiveFrameSelections(rowRemarksScene, rowRemarksProject, TimeSpan.FromSeconds(1))
+           .Any(item => item.TargetRow == 1 && item.Frame == rowRemarksFallback),
+    "行指定割込みは描画対象行の備考だけを評価して次優先度へフォールバック");
 
 var remarksCopySource = new Departure
 {

@@ -171,7 +171,11 @@ public static class FrameSequenceEngine
         TimeSpan currentTime)
     {
         if (project is null) return true;
-        var remarksRuns = frame.Tiles.SelectMany(tile => tile.TextRuns)
+        var visibleTiles = frame.TargetRow < 0
+            ? frame.Tiles
+            : frame.Tiles.Where(tile =>
+                tile.Row <= frame.TargetRow && frame.TargetRow < tile.Row + Math.Max(1, tile.RowSpan));
+        var remarksRuns = visibleTiles.SelectMany(tile => tile.TextRuns)
             .Where(run => run.ContentSource == TileContentSource.Remarks).ToList();
         if (remarksRuns.Count == 0) return true;
         var departures = TileContentResolver.GetUpcoming(project, currentTime).ToList();
