@@ -193,6 +193,9 @@ public partial class MainWindow : Window
         ServiceDayBoundaryCheck.IsChecked = _project.UseServiceDayBoundary;
         ServiceDayBoundaryBox.Text = _project.ServiceDayBoundary.ToString(@"hh\:mm");
         DelayThresholdMinutesBox.Text = _project.DelayDisplayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
+        ShowDelayInWholeMinutesCheck.IsChecked = _project.ShowDelayInWholeMinutes;
+        UseMajorDelayDisplayCheck.IsChecked = _project.UseMajorDelayDisplay;
+        MajorDelayThresholdMinutesBox.Text = _project.MajorDelayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
         StationNameBox.Text = _project.StationName;
         NoticeTextBox.Text = _project.NoticeText;
         IncludePassingTrainsCheck.IsChecked = _project.IncludePassingTrains;
@@ -2701,7 +2704,12 @@ public partial class MainWindow : Window
         CaptureHistory();
         _project.DelayDisplayThresholdMinutes = int.TryParse(DelayThresholdMinutesBox.Text, out var minutes)
             ? Math.Clamp(minutes, 0, 1440) : 0;
+        _project.ShowDelayInWholeMinutes = ShowDelayInWholeMinutesCheck.IsChecked == true;
+        _project.UseMajorDelayDisplay = UseMajorDelayDisplayCheck.IsChecked == true;
+        _project.MajorDelayThresholdMinutes = int.TryParse(MajorDelayThresholdMinutesBox.Text, out var majorMinutes)
+            ? Math.Clamp(majorMinutes, 0, 1440) : 30;
         DelayThresholdMinutesBox.Text = _project.DelayDisplayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
+        MajorDelayThresholdMinutesBox.Text = _project.MajorDelayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
         RefreshPhaseOutput();
     }
 

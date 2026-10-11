@@ -461,8 +461,16 @@
           <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
             <TextBlock Text="遅延表示の閾値（分）" Foreground="White" VerticalAlignment="Center"/>
             <TextBox x:Name="DelayThresholdMinutesBox" Text="0" Width="55" Margin="7,0,5,0"/>
-            <Button Click="ApplyDelayThreshold_Click" Padding="7,3">適用</Button>
           </StackPanel>
+          <CheckBox x:Name="ShowDelayInWholeMinutesCheck" Content="遅延時分は分まで表示（秒を省略）"
+                    Foreground="White" IsChecked="True" Margin="0,6,0,0"/>
+          <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+            <CheckBox x:Name="UseMajorDelayDisplayCheck" Foreground="White" VerticalAlignment="Center"/>
+            <TextBlock Text="遅延が" Foreground="White" VerticalAlignment="Center" Margin="4,0,0,0"/>
+            <TextBox x:Name="MajorDelayThresholdMinutesBox" Text="30" Width="55" Margin="5,0"/>
+            <TextBlock Text="分以上は「大幅」と表示" Foreground="White" VerticalAlignment="Center"/>
+          </StackPanel>
+          <Button Click="ApplyDelayThreshold_Click" Padding="7,3" Margin="0,6,0,0">遅延表示設定を適用</Button>
           <TextBlock Text="閾値を超えた場合だけ遅延表示になります。列車の表示順には影響しません。"
                      Foreground="#AAAAAA" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
 

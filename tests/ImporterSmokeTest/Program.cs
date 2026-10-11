@@ -99,18 +99,31 @@ Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSo
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "約7分遅れ", "遅延セルの解決");
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.Notice }, informationProject, new TimeSpan(9, 0, 0)).StartsWith("本日も"), "案内セルの解決");
 informationProject.Departures[0].DelaySeconds = 95;
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "1分",
+    "遅延時分は既定で分まで表示");
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "約1分遅れ",
+    "遅延時は分までの遅延情報を表示");
+informationProject.ShowDelayInWholeMinutes = false;
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "1分35秒",
-    "秒単位の遅延時分を遅延時だけ表示");
-Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "約1分35秒遅れ",
-    "遅延時は遅延情報を表示");
+    "設定により秒単位の遅延時分も表示");
+informationProject.ShowDelayInWholeMinutes = true;
 informationProject.DelayDisplayThresholdMinutes = 2;
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "定刻" &&
        TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "" &&
        TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "10:00",
     "閾値を超過しない遅延を表示上は定刻扱い");
 informationProject.Departures[0].DelaySeconds = 121;
-Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "2分1秒",
-    "分単位の閾値を超えた秒単位遅延を表示");
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "2分",
+    "分単位の閾値を超えた遅延を分まで表示");
+informationProject.UseMajorDelayDisplay = true;
+informationProject.MajorDelayThresholdMinutes = 2;
+informationProject.DelayDisplayThresholdMinutes = 0;
+informationProject.Departures[0].DelaySeconds = 120;
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "大幅" &&
+       TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "大幅遅れ" &&
+       TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "大幅遅れ",
+    "設定時間と同値以上の遅延を大幅表示");
+informationProject.UseMajorDelayDisplay = false;
 informationProject.Departures[0].DelaySeconds = 0;
 informationProject.Departures[0].DelayMinutes = 0;
 informationProject.DelayDisplayThresholdMinutes = 0;
@@ -275,8 +288,9 @@ var legacyJson = """
 }
 """;
 var migrated = ProjectStore.Deserialize(legacyJson);
-Assert(migrated.Scenes[0].Frames.Count == 1 && migrated.Scenes[0].Frames[0].Tiles[0].TextRuns[0].Text == "旧データ",
-    "旧Tiles形式からフレーム・文字要素への移行");
+Assert(migrated.Scenes[0].Frames.Count == 1 && migrated.Scenes[0].Frames[0].Tiles[0].TextRuns[0].Text == "旧データ" &&
+       migrated.ShowDelayInWholeMinutes,
+    "旧Tiles形式からフレーム・文字要素への移行と分まで表示の既定値");
 var newJson = ProjectStore.Serialize(migrated);
 Assert(newJson.Contains("\"Frames\"") && !newJson.Contains("\"Tiles\": null"), "新フレーム形式での保存");
 

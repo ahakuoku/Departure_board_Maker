@@ -20,6 +20,12 @@ public sealed class BoardProject
     public int DepartureRowAdvanceSeconds { get; set; } = 5;
     /// <summary>この分数を超える遅延だけを表示上の遅延として扱う。運行順序には影響しない。</summary>
     public int DelayDisplayThresholdMinutes { get; set; }
+    /// <summary>遅延時分の秒部分を省略し、分までで表示する。</summary>
+    public bool ShowDelayInWholeMinutes { get; set; } = true;
+    /// <summary>一定以上の遅延時分を数値ではなく「大幅」と表示する。</summary>
+    public bool UseMajorDelayDisplay { get; set; }
+    /// <summary>「大幅」と表示し始める遅延時間（分）。この値以上を対象とする。</summary>
+    public int MajorDelayThresholdMinutes { get; set; } = 30;
     /// <summary>終電後に翌営業日の列車へ循環させない。</summary>
     public bool UseServiceDayBoundary { get; set; }
     /// <summary>営業日の切替時刻。切替前の時刻は前営業日の24時以降として扱う。</summary>

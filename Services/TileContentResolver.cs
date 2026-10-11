@@ -69,11 +69,11 @@ public static class TileContentResolver
             TileContentSource.FormationCars => departure.FormationCars > 0 ? departure.FormationCars.ToString() : "",
             TileContentSource.Remarks => departure.Remarks,
             TileContentSource.DelayStatus => IsDisplayDelay(project, departure)
-                ? $"約{FormatDelayDuration(departure.EffectiveDelaySeconds)}遅れ" : "定刻",
+                ? FormatDelayStatus(project, departure) : "定刻",
             TileContentSource.DelayDuration => IsDisplayDelay(project, departure)
-                ? FormatDelayDuration(departure.EffectiveDelaySeconds) : "",
+                ? FormatDelayDuration(project, departure) : "",
             TileContentSource.DelayOrDepartureTime => IsDisplayDelay(project, departure)
-                ? $"約{FormatDelayDuration(departure.EffectiveDelaySeconds)}遅れ"
+                ? FormatDelayStatus(project, departure)
                 : FormatClock(departure.DepartureTime),
             TileContentSource.DeparturePhase when project is not null => DeparturePhaseEngine.GetStatusText(project, departure, currentTime),
             TileContentSource.Summary => BuildSummary(project, departure, displayRule),
@@ -150,11 +150,11 @@ public static class TileContentResolver
         TileContentSource.FormationCars => departure.FormationCars > 0 ? departure.FormationCars.ToString() : "",
         TileContentSource.Remarks => departure.Remarks,
         TileContentSource.DelayStatus => IsDisplayDelay(project, departure)
-            ? $"約{FormatDelayDuration(departure.EffectiveDelaySeconds)}遅れ" : "定刻",
+            ? FormatDelayStatus(project, departure) : "定刻",
         TileContentSource.DelayDuration => IsDisplayDelay(project, departure)
-            ? FormatDelayDuration(departure.EffectiveDelaySeconds) : "",
+            ? FormatDelayDuration(project, departure) : "",
         TileContentSource.DelayOrDepartureTime => IsDisplayDelay(project, departure)
-            ? $"約{FormatDelayDuration(departure.EffectiveDelaySeconds)}遅れ"
+            ? FormatDelayStatus(project, departure)
             : FormatClock(departure.DepartureTime),
         TileContentSource.DeparturePhase when project is not null => DeparturePhaseEngine.GetStatusText(project, departure, currentTime),
         TileContentSource.Summary => BuildSummary(project, departure,
@@ -211,8 +211,25 @@ public static class TileContentResolver
         return remainder == 0 ? $"{minutes}分" : $"{minutes}分{remainder}秒";
     }
 
+    public static string FormatDelayDuration(BoardProject? project, Departure departure)
+    {
+        if (IsMajorDisplayDelay(project, departure)) return "大幅";
+        if (project?.ShowDelayInWholeMinutes == true)
+            return $"{departure.EffectiveDelaySeconds / 60}分";
+        return FormatDelayDuration(departure.EffectiveDelaySeconds);
+    }
+
+    public static string FormatDelayStatus(BoardProject? project, Departure departure) =>
+        IsMajorDisplayDelay(project, departure)
+            ? "大幅遅れ"
+            : $"約{FormatDelayDuration(project, departure)}遅れ";
+
     public static bool IsDisplayDelay(BoardProject? project, Departure departure) =>
         departure.EffectiveDelaySeconds > Math.Max(0, project?.DelayDisplayThresholdMinutes ?? 0) * 60;
+
+    public static bool IsMajorDisplayDelay(BoardProject? project, Departure departure) =>
+        project?.UseMajorDelayDisplay == true &&
+        departure.EffectiveDelaySeconds >= Math.Max(0, project.MajorDelayThresholdMinutes) * 60;
 
     public static string FormatClock(TimeSpan value)
     {

@@ -55,7 +55,7 @@ public static class DeparturePhaseEngine
     {
         var phase = GetActivePhase(project, departure, currentTime);
         if (phase is null) return TileContentResolver.IsDisplayDelay(project, departure)
-            ? $"約{TileContentResolver.FormatDelayDuration(departure.EffectiveDelaySeconds)}遅れ" : "定刻";
+            ? TileContentResolver.FormatDelayStatus(project, departure) : "定刻";
         var relative = GetRelativeSeconds(departure, currentTime, phase.TimeBasis);
         var seconds = (int)Math.Ceiling(Math.Abs(relative));
         var minutes = (int)Math.Ceiling(seconds / 60d);
