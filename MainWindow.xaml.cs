@@ -777,7 +777,7 @@ public partial class MainWindow : Window
         ApplyCellProperties(TemplateApplyScope.CurrentCellAllDisplays);
 
     private void ApplyToAllFrames_Click(object sender, RoutedEventArgs e) =>
-        ApplyCellProperties(TemplateApplyScope.AllFrames);
+        ApplyCellProperties(TemplateApplyScope.CellAllFrames);
 
     private void ApplyCellProperties(TemplateApplyScope applyScope)
     {
@@ -848,7 +848,9 @@ public partial class MainWindow : Window
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
         tile.UseTimeGlyphForegroundImages = TimeGlyphImagesCheck.IsChecked == true;
         tile.UseContentSpecificImages = ContentSpecificImagesCheck.IsChecked == true;
-        if (applyScope != TemplateApplyScope.None &&
+        var isTemplateBatch = applyScope is TemplateApplyScope.SameDisplayAllCells or
+            TemplateApplyScope.CurrentCellAllDisplays;
+        if (isTemplateBatch &&
             (ApplyPartBackgroundImageCheck.IsChecked == true || ApplyPartForegroundImageCheck.IsChecked == true))
         {
             tile.UseContentSpecificImages = true;
@@ -865,7 +867,7 @@ public partial class MainWindow : Window
             tile.ImagePath = string.IsNullOrWhiteSpace(ImagePathBox.Text) ? null : ImagePathBox.Text;
             tile.ForegroundImagePath = string.IsNullOrWhiteSpace(ForegroundImagePathBox.Text) ? null : ForegroundImagePathBox.Text;
         }
-        if (applyScope != TemplateApplyScope.None)
+        if (isTemplateBatch)
         {
             var applyParts = GetSelectedTemplateApplyParts();
             var applyBackground = ApplyPartBackgroundImageCheck.IsChecked == true;
@@ -878,14 +880,6 @@ public partial class MainWindow : Window
                     _project, run, _clock.Current.TimeOfDay, applyParts, frame);
                 ProjectStore.ApplyImagesToAllMatchingCells(_project, tile, run, _clock.Current.TimeOfDay,
                     backgroundPath, foregroundPath, applyBackground, applyForeground, frame);
-            }
-            else if (applyScope == TemplateApplyScope.AllFrames)
-            {
-                var scene = CurrentScene;
-                ProjectStore.ApplyTextTemplateToAllMatchingCells(
-                    _project, run, _clock.Current.TimeOfDay, applyParts, sceneScope: scene);
-                ProjectStore.ApplyImagesToAllMatchingCells(_project, tile, run, _clock.Current.TimeOfDay,
-                    backgroundPath, foregroundPath, applyBackground, applyForeground, sceneScope: scene);
             }
             else
             {
@@ -902,6 +896,8 @@ public partial class MainWindow : Window
         tile.ScrollSpeed = double.TryParse(ScrollSpeedBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var scrollSpeed) ? scrollSpeed : 60;
         tile.AnimationIntervalSeconds = TileAnimationEngine.GetIntervalSeconds(tile);
         tile.ScrollSpeed = TileAnimationEngine.GetScrollSpeed(tile);
+        if (applyScope == TemplateApplyScope.CellAllFrames && CurrentScene is { } scene)
+            ProjectStore.ApplyTileToAllFrames(scene, frame, tile);
         if (double.TryParse(RowHeightBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var rowHeight))
             for (var row = bounds.Row1; row <= bounds.Row2; row++) _project.RowHeights[row] = Math.Max(1, Math.Round(rowHeight));
         if (double.TryParse(ColumnWidthBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var columnWidth))
@@ -2688,7 +2684,7 @@ public partial class MainWindow : Window
         BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
         EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath,
         IReadOnlyList<FrameworkElement> ForegroundVisuals);
-    private enum TemplateApplyScope { None, SameDisplayAllCells, CurrentCellAllDisplays, AllFrames }
+    private enum TemplateApplyScope { None, SameDisplayAllCells, CurrentCellAllDisplays, CellAllFrames }
     private sealed record FrameRowOption(int Row, string Label);
     private sealed record FramePhaseOption(string Id, string Label);
     private sealed record BindingOption(TileContentSource Source, string Label);

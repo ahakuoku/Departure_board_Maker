@@ -132,7 +132,7 @@ internal static class Program
         unlink.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!string.IsNullOrEmpty(project.OudiaFilePath) || !project.Departures.Contains(retainedDeparture))
             throw new InvalidOperationException("OuDia紐付け解除時のパス消去または列車情報保持が正しくありません。");
-        Console.WriteLine("OK: 一括適用の3範囲ボタン、OuDia紐付け解除と列車情報保持");
+        Console.WriteLine("OK: テンプレート2範囲・同一セルの全フレーム適用、OuDia紐付け解除と列車情報保持");
     }
 
     private static void ValidateInlineMarkup()

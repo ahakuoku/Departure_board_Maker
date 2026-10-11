@@ -312,37 +312,69 @@ var fixedTextSource = new BoardTextRun
 };
 var fixedTextSameFrame = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "変更前" };
 var fixedTextOtherFrame = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "別フレーム固定文字" };
-var fixedTextPeriodicFrame = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "割込み固定文字" };
-var fixedTextOtherScene = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "別シーン固定文字" };
 var fixedTextFrame = new BoardFrame { Tiles =
 [
     new BoardTile { TextRuns = [fixedTextSource] },
     new BoardTile { TextRuns = [fixedTextSameFrame] }
 ] };
-var fixedTextScene = new BoardScene
-{
-    Frames =
-    [
-        fixedTextFrame,
-        new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextOtherFrame] }] }
-    ],
-    PeriodicFrames = [new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextPeriodicFrame] }] }]
-};
-var fixedTextProject = new BoardProject { Scenes =
+var fixedTextProject = new BoardProject { Scenes = [new BoardScene { Frames =
 [
-    fixedTextScene,
-    new BoardScene { Frames = [new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextOtherScene] }] }] }
-] };
+    fixedTextFrame,
+    new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextOtherFrame] }] }
+] }] };
 Assert(ProjectStore.ApplyTextTemplateToAllMatchingCells(fixedTextProject, fixedTextSource) == 1 &&
        fixedTextSameFrame.Text == "このフレーム専用" && fixedTextSameFrame.TextColor == "#FF00FFFF" &&
        fixedTextOtherFrame.Text == "別フレーム固定文字" && fixedTextOtherFrame.TextColor == "#FFFFA000",
     "固定文字と文字書式を現在の表示フレーム内だけへ適用");
-Assert(ProjectStore.ApplyTextTemplateToAllMatchingCells(fixedTextProject, fixedTextSource,
-           parts: TextTemplateApplyParts.All, sceneScope: fixedTextScene) == 3 &&
-       fixedTextOtherFrame.Text == "このフレーム専用" && fixedTextOtherFrame.TextColor == "#FF00FFFF" &&
-       fixedTextPeriodicFrame.Text == "このフレーム専用" && fixedTextPeriodicFrame.TextColor == "#FF00FFFF" &&
-       fixedTextOtherScene.Text == "別シーン固定文字" && fixedTextOtherScene.TextColor == "#FFFFA000",
-    "現在のシーンにある通常・定期割込みの全表示フレームへ適用");
+
+var allFramesSourceTile = new BoardTile
+{
+    Row = 1, Column = 1, RowSpan = 1, ColumnSpan = 2, Layer = 4,
+    BackgroundColor = "#FF123456", UseLedEffect = false,
+    ImagePath = @"D:\images\frame-background.png",
+    ForegroundImagePath = @"D:\images\frame-foreground.png",
+    AnimationType = TileAnimationType.Marquee, ScrollSpeed = 42,
+    TextRuns = [new BoardTextRun { Text = "全フレーム共通", FontFamily = "JF Dot jiskan24", FontSize = 30 }]
+};
+var allFramesSourceFrame = new BoardFrame { Tiles = [allFramesSourceTile] };
+var preservedOtherCell = new BoardTile { Row = 1, Column = 3, Text = "隣接セルは変更しない" };
+var allFramesTargetFrame = new BoardFrame
+{
+    Tiles =
+    [
+        preservedOtherCell,
+        new BoardTile { Row = 1, Column = 1, Text = "変更前1" },
+        new BoardTile { Row = 1, Column = 2, Text = "変更前2" }
+    ]
+};
+var allFramesPeriodicFrame = new BoardFrame
+    { Tiles = [new BoardTile { Row = 1, Column = 1, ColumnSpan = 2, Text = "割込み変更前" }] };
+var allFramesScene = new BoardScene
+{
+    Frames = [allFramesSourceFrame, allFramesTargetFrame], PeriodicFrames = [allFramesPeriodicFrame]
+};
+var untouchedOtherSceneTile = new BoardTile { Row = 1, Column = 1, Text = "別シーン" };
+var allFramesProject = new BoardProject
+{
+    Scenes =
+    [
+        allFramesScene,
+        new BoardScene { Frames = [new BoardFrame { Tiles = [untouchedOtherSceneTile] }] }
+    ]
+};
+ProjectStore.Normalize(allFramesProject);
+Assert(ProjectStore.ApplyTileToAllFrames(allFramesScene, allFramesSourceFrame, allFramesSourceTile) == 2,
+    "同一シーンの通常・定期割込みフレームへ選択セルを適用");
+var copiedNormalTile = allFramesTargetFrame.Tiles.Single(tile => tile.Row == 1 && tile.Column == 1);
+var copiedPeriodicTile = allFramesPeriodicFrame.Tiles.Single(tile => tile.Row == 1 && tile.Column == 1);
+Assert(copiedNormalTile.ColumnSpan == 2 && copiedNormalTile.Layer == 4 &&
+       copiedNormalTile.BackgroundColor == "#FF123456" && !copiedNormalTile.UseLedEffect &&
+       copiedNormalTile.AnimationType == TileAnimationType.Marquee && copiedNormalTile.ScrollSpeed == 42 &&
+       copiedNormalTile.TextRuns.Single().Text == "全フレーム共通" &&
+       copiedPeriodicTile.ColumnSpan == 2 && copiedPeriodicTile.ForegroundImagePath?.EndsWith("frame-foreground.png") == true &&
+       allFramesTargetFrame.Tiles.Contains(preservedOtherCell) && untouchedOtherSceneTile.Text == "別シーン" &&
+       !ReferenceEquals(copiedNormalTile.TextRuns[0], allFramesSourceTile.TextRuns[0]),
+    "同じ位置のセル全体だけを複製し、他セル・別シーン・複製元とは分離");
 
 var selectiveSource = new BoardTextRun
 {

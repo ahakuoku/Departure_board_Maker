@@ -148,7 +148,7 @@ public static class ProjectStore
 
     public static int ApplyTextTemplateToAllMatchingCells(BoardProject project, BoardTextRun source,
         TimeSpan? currentTime = null, TextTemplateApplyParts parts = TextTemplateApplyParts.All,
-        BoardFrame? frameScope = null, BoardScene? sceneScope = null)
+        BoardFrame? frameScope = null)
     {
         if (parts == TextTemplateApplyParts.None) return 0;
         var changed = 0;
@@ -164,7 +164,9 @@ public static class ProjectStore
         var applyPresentation = (parts & ~TextTemplateApplyParts.Template) != TextTemplateApplyParts.None;
         var sourcePresentation = ResolveTextPresentation(source, project, effectiveTime);
         var allFrames = project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).ToList();
-        var targetFrames = ResolveTargetFrames(allFrames, source, frameScope, sceneScope);
+        var resolvedFrameScope = frameScope ?? allFrames.FirstOrDefault(frame =>
+            frame.Tiles.Any(tile => tile.TextRuns.Any(run => ReferenceEquals(run, source))));
+        var targetFrames = resolvedFrameScope is null ? allFrames : [resolvedFrameScope];
         foreach (var tile in targetFrames.SelectMany(frame => frame.Tiles))
         {
             Normalize(tile);
@@ -251,7 +253,7 @@ public static class ProjectStore
 
     public static int ApplyImagesToAllMatchingCells(BoardProject project, BoardTile sourceTile,
         BoardTextRun sourceRun, TimeSpan currentTime, string backgroundPath, string foregroundPath,
-        bool applyBackground, bool applyForeground, BoardFrame? frameScope = null, BoardScene? sceneScope = null)
+        bool applyBackground, bool applyForeground, BoardFrame? frameScope = null)
     {
         if (!applyBackground && !applyForeground) return 0;
         var sourceTemplateKey = sourceRun.ContentSource == TileContentSource.StaticText
@@ -260,13 +262,8 @@ public static class ProjectStore
         if (string.IsNullOrEmpty(sourceTemplateKey)) return 0;
         var valueKey = TileImageResolver.GetValueKey(sourceRun.ContentSource, sourceTemplateKey);
         var allFrames = project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).ToList();
-        var targetFrames = sceneScope is not null
-            ? sceneScope.Frames.Concat(sceneScope.PeriodicFrames).ToList()
-            : frameScope is not null
-                ? [frameScope]
-                : allFrames.FirstOrDefault(frame => frame.Tiles.Contains(sourceTile)) is { } sourceFrame
-                    ? [sourceFrame]
-                    : allFrames;
+        var resolvedFrameScope = frameScope ?? allFrames.FirstOrDefault(frame => frame.Tiles.Contains(sourceTile));
+        var targetFrames = resolvedFrameScope is null ? allFrames : [resolvedFrameScope];
         var changed = 0;
         foreach (var targetTile in targetFrames.SelectMany(frame => frame.Tiles)
                      .Where(tile => !ReferenceEquals(tile, sourceTile) &&
@@ -281,15 +278,32 @@ public static class ProjectStore
         return changed;
     }
 
-    private static IReadOnlyList<BoardFrame> ResolveTargetFrames(IReadOnlyList<BoardFrame> allFrames,
-        BoardTextRun source, BoardFrame? frameScope, BoardScene? sceneScope)
+    public static int ApplyTileToAllFrames(BoardScene scene, BoardFrame sourceFrame, BoardTile sourceTile)
     {
-        if (sceneScope is not null)
-            return sceneScope.Frames.Concat(sceneScope.PeriodicFrames).ToList();
-        if (frameScope is not null) return [frameScope];
-        var sourceFrame = allFrames.FirstOrDefault(frame =>
-            frame.Tiles.Any(tile => tile.TextRuns.Any(run => ReferenceEquals(run, source))));
-        return sourceFrame is null ? allFrames : [sourceFrame];
+        Normalize(scene);
+        Normalize(sourceTile);
+        var row2 = sourceTile.Row + Math.Max(1, sourceTile.RowSpan) - 1;
+        var column2 = sourceTile.Column + Math.Max(1, sourceTile.ColumnSpan) - 1;
+        var changed = 0;
+        foreach (var frame in scene.Frames.Concat(scene.PeriodicFrames)
+                     .Where(frame => !ReferenceEquals(frame, sourceFrame)))
+        {
+            frame.Tiles.RemoveAll(tile =>
+                tile.Row <= row2 && tile.Row + Math.Max(1, tile.RowSpan) - 1 >= sourceTile.Row &&
+                tile.Column <= column2 && tile.Column + Math.Max(1, tile.ColumnSpan) - 1 >= sourceTile.Column);
+            frame.Tiles.Add(CloneTile(sourceTile));
+            changed++;
+        }
+        return changed;
+    }
+
+    private static BoardTile CloneTile(BoardTile tile)
+    {
+        var clone = JsonSerializer.Deserialize<BoardTile>(JsonSerializer.Serialize(tile, Options), Options)
+            ?? throw new InvalidDataException("セルを複製できませんでした。");
+        foreach (var run in clone.TextRuns) run.Id = Guid.NewGuid().ToString("N");
+        Normalize(clone);
+        return clone;
     }
 
     public static int ApplyImagesToAllValues(BoardProject project, BoardTile tile, BoardTextRun run,

@@ -202,8 +202,6 @@
                         ToolTip="現在の行先・種別などの表示設定を、同じ表示項目を持つ全セルへ登録します">同じ表示の全セルに適用</Button>
                 <Button x:Name="ApplyCellAllDisplaysButton" Click="ApplyCurrentCellToAllDisplays_Click" Padding="7,4" Margin="0,0,0,3"
                         ToolTip="現在の設定を、このセルで表示され得るすべての行先・種別などへ登録します">このセルの全表示に適用</Button>
-                <Button x:Name="ApplyAllFramesButton" Click="ApplyToAllFrames_Click" Padding="7,4" Margin="5,0,0,3"
-                        ToolTip="現在の設定を、このシーンの通常・定期割込みを含むすべての表示フレームへ適用します">すべての表示フレームに適用</Button>
               </WrapPanel>
               <CheckBox x:Name="BreakBeforeCheck" Content="この文字・情報の前で改行する" Foreground="White" Margin="0,0,0,7"/>
 
@@ -325,6 +323,8 @@
                 </StackPanel>
               </Grid>
               <Button Click="ApplyCellProperties_Click" Margin="0,10,0,0" Padding="8,5" FontWeight="Bold">セルへ適用</Button>
+              <Button x:Name="ApplyAllFramesButton" Click="ApplyToAllFrames_Click" Margin="0,5,0,0" Padding="8,5"
+                      ToolTip="選択セルの結合範囲・文字・画像・背景・LED・アニメーション設定を、現在のシーンの全フレームにある同じセルへ適用します">すべての表示フレームに適用</Button>
               <TextBlock Text="セルをクリックして選択。Shift+クリックで矩形範囲を選択できます。" Foreground="#AAAAAA" Margin="0,8,0,0" TextWrapping="Wrap"/>
             </StackPanel>
           </Border>
