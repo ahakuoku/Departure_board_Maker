@@ -122,7 +122,8 @@ public static class ProjectStore
     }
 
     public static int ApplyTextTemplateToAllMatchingCells(BoardProject project, BoardTextRun source,
-        TimeSpan? currentTime = null, TextTemplateApplyParts parts = TextTemplateApplyParts.All)
+        TimeSpan? currentTime = null, TextTemplateApplyParts parts = TextTemplateApplyParts.All,
+        BoardFrame? frameScope = null)
     {
         if (parts == TextTemplateApplyParts.None) return 0;
         var changed = 0;
@@ -136,7 +137,10 @@ public static class ProjectStore
         var sourceTemplate = sourceHasMappedTemplate ? mappedTemplate ?? "" : source.Text ?? "";
         var applyTemplate = parts.HasFlag(TextTemplateApplyParts.Template);
         var applyPresentation = (parts & ~TextTemplateApplyParts.Template) != TextTemplateApplyParts.None;
-        foreach (var tile in project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).SelectMany(frame => frame.Tiles))
+        var targetFrames = frameScope is null
+            ? project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames))
+            : [frameScope];
+        foreach (var tile in targetFrames.SelectMany(frame => frame.Tiles))
         {
             Normalize(tile);
             foreach (var target in tile.TextRuns.Where(target =>

@@ -754,7 +754,8 @@ public partial class MainWindow : Window
             if (ApplyPartSpacingCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.CharacterSpacing;
             if (ApplyPartAffixesCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.PrefixSuffix;
             if (ApplyPartBreakCheck.IsChecked == true) applyParts |= TextTemplateApplyParts.BreakBefore;
-            ProjectStore.ApplyTextTemplateToAllMatchingCells(_project, run, _clock.Current.TimeOfDay, applyParts);
+            ProjectStore.ApplyTextTemplateToAllMatchingCells(
+                _project, run, _clock.Current.TimeOfDay, applyParts, frame);
             ApplyTemplateToAllCellsCheck.IsChecked = false;
         }
         ProjectStore.SyncLegacyText(tile);
@@ -1219,17 +1220,37 @@ public partial class MainWindow : Window
         catch (Exception ex) { MessageBox.Show(ex.Message, "読み込みエラー", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
-    private async void SaveProject_Click(object sender, RoutedEventArgs e)
+    private async void SaveProject_Click(object sender, RoutedEventArgs e) => await SaveProjectAsync(saveAs: false);
+
+    private async void SaveProjectAs_Click(object sender, RoutedEventArgs e) => await SaveProjectAsync(saveAs: true);
+
+    private async Task<bool> SaveProjectAsync(bool saveAs)
     {
-        var path = _projectPath;
-        if (path is null)
+        var path = saveAs ? null : _projectPath;
+        if (string.IsNullOrWhiteSpace(path))
         {
-            var dialog = new SaveFileDialog { Filter = "発車標プロジェクト (*.dbs)|*.dbs", FileName = "board.dbs" };
-            if (dialog.ShowDialog() != true) return;
+            var dialog = new SaveFileDialog
+            {
+                Title = "発車標プロジェクトに名前を付けて保存",
+                Filter = "発車標プロジェクト (*.dbs)|*.dbs",
+                DefaultExt = ".dbs",
+                AddExtension = true,
+                FileName = string.IsNullOrWhiteSpace(_projectPath) ? "board.dbs" : Path.GetFileName(_projectPath)
+            };
+            if (dialog.ShowDialog() != true) return false;
             path = dialog.FileName;
         }
-        await ProjectStore.SaveAsync(path, _project);
-        _projectPath = path;
+        try
+        {
+            await ProjectStore.SaveAsync(path, _project);
+            _projectPath = path;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "保存エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
     }
 
     private async void ImportOudia_Click(object sender, RoutedEventArgs e)
@@ -2332,7 +2353,15 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (Keyboard.FocusedElement is TextBoxBase || (Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+        if (e.Key == Key.S)
+        {
+            if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) SaveProjectAs_Click(sender, e);
+            else SaveProject_Click(sender, e);
+            e.Handled = true;
+            return;
+        }
+        if (Keyboard.FocusedElement is TextBoxBase) return;
         if (e.Key == Key.Z && _undoHistory.Count > 0)
         {
             Undo_Click(sender, e);

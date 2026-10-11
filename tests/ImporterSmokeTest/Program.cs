@@ -243,6 +243,15 @@ var templateTarget = new BoardTextRun { ContentSource = TileContentSource.Destin
 var sameDestinationOtherTrain = new BoardTextRun { ContentSource = TileContentSource.Destination, DepartureOffset = 1, Text = "{value}" };
 var differentDestination = new BoardTextRun { ContentSource = TileContentSource.Destination, DepartureOffset = 2, Text = "{value}" };
 var differentSource = new BoardTextRun { ContentSource = TileContentSource.DepartureTime, Text = "{value}" };
+var otherFrameDestination = new BoardTextRun { ContentSource = TileContentSource.Destination, Text = "別フレーム" };
+var templateFrame = new BoardFrame { Tiles =
+[
+    new BoardTile { TextRuns = [templateSource] },
+    new BoardTile { TextRuns = [templateTarget] },
+    new BoardTile { TextRuns = [sameDestinationOtherTrain] },
+    new BoardTile { TextRuns = [differentDestination] },
+    new BoardTile { TextRuns = [differentSource] }
+] };
 var templateProject = new BoardProject
 {
     Departures =
@@ -251,16 +260,14 @@ var templateProject = new BoardProject
         new Departure { DepartureTime = TimeSpan.FromHours(2), Destination = "東京" },
         new Departure { DepartureTime = TimeSpan.FromHours(3), Destination = "大阪" }
     ],
-    Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles =
+    Scenes = [new BoardScene { Frames =
     [
-        new BoardTile { TextRuns = [templateSource] },
-        new BoardTile { TextRuns = [templateTarget] },
-        new BoardTile { TextRuns = [sameDestinationOtherTrain] },
-        new BoardTile { TextRuns = [differentDestination] },
-        new BoardTile { TextRuns = [differentSource] }
-    ] }] }]
+        templateFrame,
+        new BoardFrame { Name = "別の表示フレーム", Tiles = [new BoardTile { TextRuns = [otherFrameDestination] }] }
+    ] }]
 };
-var appliedTemplateCount = ProjectStore.ApplyTextTemplateToAllMatchingCells(templateProject, templateSource);
+var appliedTemplateCount = ProjectStore.ApplyTextTemplateToAllMatchingCells(
+    templateProject, templateSource, frameScope: templateFrame);
 Assert(appliedTemplateCount == 3 && templateTarget.ValueTemplates["東京"] == templateSource.Text && templateTarget.UseCustomText &&
        sameDestinationOtherTrain.ValueTemplates["東京"] == templateSource.Text &&
        differentDestination.ValueTemplates["東京"].Contains("#FF12AB34") &&
@@ -271,9 +278,10 @@ Assert(appliedTemplateCount == 3 && templateTarget.ValueTemplates["東京"] == t
        templateTarget.TextColor == "#FF12AB34" && templateTarget.Bold && templateTarget.CharacterSpacing == 2.5 &&
        templateTarget.DepartureOffset == 0 && sameDestinationOtherTrain.DepartureOffset == 1 &&
        differentDestination.DepartureOffset == 2 && differentDestination.TextColor == "#FFFFA000" &&
+       otherFrameDestination.ValueTemplates.Count == 0 && otherFrameDestination.Text == "別フレーム" &&
        TileContentResolver.Resolve(templateTarget, templateProject, TimeSpan.Zero).Contains("東京") &&
        TileContentResolver.Resolve(differentDestination, templateProject, TimeSpan.Zero) == "大阪",
-    "行先テンプレートと文字書式を全行先セルへ登録し、列車順は変更しない");
+    "行先テンプレートと文字書式を現在の表示フレーム内だけへ登録し、列車順は変更しない");
 templateProject.Departures[2].Destination = "東京";
 Assert(TileContentResolver.Resolve(differentDestination, templateProject, TimeSpan.Zero).Contains("東京"),
     "列車順が変わって同じ行先になった時にも一括適用済みテンプレートを使用");

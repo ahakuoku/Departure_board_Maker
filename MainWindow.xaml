@@ -14,7 +14,8 @@
     <ToolBar DockPanel.Dock="Top">
       <Button Click="NewProject_Click">新規</Button>
       <Button Click="OpenProject_Click">開く</Button>
-      <Button Click="SaveProject_Click">保存</Button>
+      <Button Click="SaveProject_Click" ToolTip="Ctrl+S">保存</Button>
+      <Button Click="SaveProjectAs_Click" ToolTip="Ctrl+Shift+S">名前を付けて保存</Button>
       <Button x:Name="UndoButton" Click="Undo_Click" IsEnabled="False">元に戻す</Button>
       <Button x:Name="RedoButton" Click="Redo_Click" IsEnabled="False">やり直す</Button>
       <Separator/>
