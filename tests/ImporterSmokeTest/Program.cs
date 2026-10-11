@@ -109,8 +109,12 @@ Assert(TileContentResolver.Resolve(new BoardTextRun { Text = "", Prefix = "前",
     "固定文字の本文が空の場合も前置文字・後置文字を表示しない");
 emptyDecoratedRun.UseCustomText = true;
 emptyDecoratedRun.Text = "運休";
+Assert(TileContentResolver.Resolve(emptyDecoratedRun, informationProject, new TimeSpan(9, 0, 0)) == "",
+    "元本文が空ならカスタム文字列があっても前置文字・後置文字を表示しない");
+informationProject.Departures[0].Remarks = "運転変更";
 Assert(TileContentResolver.Resolve(emptyDecoratedRun, informationProject, new TimeSpan(9, 0, 0)) == "【運休】",
-    "カスタム本文がある場合は前置文字・後置文字を表示");
+    "元本文がある場合はカスタム文字列と前置文字・後置文字を表示");
+informationProject.Departures[0].Remarks = "";
 informationProject.Departures[0].DelaySeconds = 95;
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "1分",
     "遅延時分は既定で分まで表示");

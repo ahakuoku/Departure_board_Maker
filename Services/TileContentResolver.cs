@@ -43,6 +43,9 @@ public static class TileContentResolver
         };
         if (projectValue is not null)
         {
+            // 動的項目の元本文が空なら、表示テンプレートや前後置文字だけを残さない。
+            // StaticText は入力文字列自体が本文なので、文字が入力されていれば通常どおり表示する。
+            if (projectValue.Length == 0) return "";
             var projectBody = Customize(projectValue, projectValue, contentSource, text, useCustomText, valueTemplates);
             return projectBody.Length == 0 ? "" : prefix + projectBody + suffix;
         }
@@ -82,7 +85,9 @@ public static class TileContentResolver
             TileContentSource.Summary => BuildSummary(project, departure, displayRule),
             _ => text ?? ""
         };
-        if (value.Length == 0 && !useCustomText) return "";
+        // 元の列車情報が空の場合は、カスタムテンプレートが固定文字を持っていても
+        // 前置文字・後置文字を含めて文字要素全体を表示しない。
+        if (value.Length == 0) return "";
         var templateKey = GetDepartureTemplateKey(contentSource, departure, project, currentTime, value);
         var effectiveSuffix = contentSource == TileContentSource.Platform && project?.ShowPlatformSuffix == false ? "" : suffix;
         var departureBody = Customize(value, templateKey, contentSource, text, useCustomText, valueTemplates);
