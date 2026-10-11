@@ -334,10 +334,7 @@ public partial class BoardPreviewControl : UserControl
             {
                 var visualTransform = visual.RenderTransform as TranslateTransform ?? new TranslateTransform();
                 visual.RenderTransform = visualTransform;
-                var visualClock = (AnimationClock)animation.CreateClock(true);
-                visualTransform.ApplyAnimationClock(TranslateTransform.XProperty, visualClock);
-                SeekAnimationClock(visualClock, elapsedSeconds,
-                    animation.Duration.HasTimeSpan ? animation.Duration.TimeSpan.TotalSeconds : 0, repeat);
+                visualTransform.ApplyAnimationClock(TranslateTransform.XProperty, clock);
             }
             SeekAnimationClock(clock, elapsedSeconds,
                 animation.Duration.HasTimeSpan ? animation.Duration.TimeSpan.TotalSeconds : 0, repeat);

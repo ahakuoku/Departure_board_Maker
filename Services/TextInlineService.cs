@@ -21,6 +21,7 @@ public static class TextInlineService
     {
         ProjectStore.Normalize(tile);
         var values = new List<string>();
+        var contentSignature = new List<string>();
         block.Inlines.Clear();
         block.ClearValue(TextBlock.LineHeightProperty);
         block.LineStackingStrategy = LineStackingStrategy.MaxHeight;
@@ -29,6 +30,7 @@ public static class TextInlineService
         foreach (var (run, runIndex) in tile.TextRuns.Select((run, index) => (run, index)))
         {
             var value = TileContentResolver.Resolve(run, project, currentTime);
+            contentSignature.Add(value);
             var presentation = ProjectStore.ResolveTextPresentation(run, project, currentTime);
             if (presentation.BreakBefore && block.Inlines.Count > 0)
             {
@@ -57,7 +59,8 @@ public static class TextInlineService
                     { BaselineAlignment = BaselineAlignment.Center });
                 continue;
             }
-            AddMarkupText(block, value, baseStyle, presentation.CharacterSpacingOverrides);
+            AddMarkupText(block, value, baseStyle, presentation.CharacterSpacingOverrides,
+                currentTime.TotalSeconds);
         }
         if (hasVerticalSpacing)
         {
@@ -65,7 +68,9 @@ public static class TextInlineService
             block.LineHeight = Math.Max(1, lineHeight);
         }
         var text = string.Concat(values);
-        block.Tag = text;
+        // 定期更新側も改行を除いた解決済み文字列を比較する。ここに表示用改行を含めると、
+        // BreakBeforeを使うセルが毎回「変更あり」になり、部分点滅が開始直後へ戻り続ける。
+        block.Tag = string.Concat(contentSignature);
         return text;
     }
 
@@ -77,7 +82,7 @@ public static class TextInlineService
         block.Inlines.Clear();
         AddMarkupText(block, value,
             new InlineStyle(new FontFamily(fontFamily), Math.Max(1, fontSize), foreground, fontWeight,
-                characterSpacing, 0), "");
+                characterSpacing, 0), "", 0);
         if (Math.Abs(verticalCharacterSpacing) > 0.001)
         {
             block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -104,22 +109,20 @@ public static class TextInlineService
             : new Rect(0, 0, width, height);
     }
 
-    public static DoubleAnimationUsingKeyFrames CreatePixelMarqueeAnimation(double from, double to,
+    public static PixelStepDoubleAnimation CreatePixelMarqueeAnimation(double from, double to,
         double pixelsPerSecond, bool repeat)
     {
         var start = Math.Ceiling(from);
         var end = Math.Floor(to);
         var steps = Math.Max(1, (int)Math.Ceiling(start - end));
         var speed = Math.Max(1, pixelsPerSecond);
-        var animation = new DoubleAnimationUsingKeyFrames
+        return new PixelStepDoubleAnimation
         {
+            From = start,
+            To = end,
             Duration = TimeSpan.FromSeconds(steps / speed),
             RepeatBehavior = repeat ? RepeatBehavior.Forever : new RepeatBehavior(1)
         };
-        for (var step = 0; step <= steps; step++)
-            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(start - step,
-                KeyTime.FromTimeSpan(TimeSpan.FromSeconds(step / speed))));
-        return animation;
     }
 
     private static void AccumulateDrawingBounds(Visual visual, Visual root, ref Rect bounds)
@@ -139,13 +142,14 @@ public static class TextInlineService
     }
 
     private static void AddMarkupText(TextBlock block, string value, InlineStyle baseStyle,
-        string legacySpacingOverrides)
+        string legacySpacingOverrides, double animationElapsedSeconds)
     {
         var overrides = legacySpacingOverrides.Replace('、', ',').Split(',', StringSplitOptions.None);
         var hasLegacyOverrides = !string.IsNullOrWhiteSpace(legacySpacingOverrides);
         var characterIndex = 0;
         foreach (var segment in ParseMarkup(value, baseStyle))
-            AddSegment(block, segment.Text, segment.Style, overrides, hasLegacyOverrides, ref characterIndex);
+            AddSegment(block, segment.Text, segment.Style, overrides, hasLegacyOverrides,
+                animationElapsedSeconds, ref characterIndex);
     }
 
     private static IEnumerable<StyledSegment> ParseMarkup(string text, InlineStyle baseStyle)
@@ -217,19 +221,20 @@ public static class TextInlineService
     }
 
     private static void AddSegment(TextBlock block, string text, InlineStyle style, string[] legacyOverrides,
-        bool hasLegacyOverrides, ref int characterIndex)
+        bool hasLegacyOverrides, double animationElapsedSeconds, ref int characterIndex)
     {
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         var lines = normalized.Split('\n');
         for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
         {
             if (lineIndex > 0) block.Inlines.Add(new LineBreak());
-            AddLine(block, lines[lineIndex], style, legacyOverrides, hasLegacyOverrides, ref characterIndex);
+            AddLine(block, lines[lineIndex], style, legacyOverrides, hasLegacyOverrides,
+                animationElapsedSeconds, ref characterIndex);
         }
     }
 
     private static void AddLine(TextBlock block, string text, InlineStyle style, string[] legacyOverrides,
-        bool hasLegacyOverrides, ref int characterIndex)
+        bool hasLegacyOverrides, double animationElapsedSeconds, ref int characterIndex)
     {
         if (!hasLegacyOverrides && Math.Abs(style.CharacterSpacing) < 0.001 &&
             style.BlinkIntervalSeconds <= 0)
@@ -271,7 +276,15 @@ public static class TextInlineService
                 blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
                 blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(interval)));
                 blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(0, KeyTime.FromTimeSpan(cycle)));
-                character.BeginAnimation(UIElement.OpacityProperty, blink);
+                var clock = (AnimationClock)blink.CreateClock(true);
+                character.ApplyAnimationClock(UIElement.OpacityProperty, clock);
+                if (clock.Controller is not null)
+                {
+                    var phase = ((animationElapsedSeconds % cycle.TotalSeconds) + cycle.TotalSeconds) %
+                                cycle.TotalSeconds;
+                    clock.Controller.SeekAlignedToLastTick(TimeSpan.FromSeconds(phase),
+                        TimeSeekOrigin.BeginTime);
+                }
             }
             block.Inlines.Add(new InlineUIContainer(character) { BaselineAlignment = BaselineAlignment.Baseline });
             characterIndex++;
@@ -284,4 +297,38 @@ public static class TextInlineService
     private sealed record InlineStyle(FontFamily FontFamily, double FontSize, Brush Foreground,
         FontWeight FontWeight, double CharacterSpacing, double BlinkIntervalSeconds);
     private sealed record StyledSegment(string Text, InlineStyle Style);
+}
+
+/// <summary>
+/// 経過時間から位置を直接求め、拡大前の整数pxへ丸めるスクロール。
+/// 1pxごとの大量のキーフレームを保持しないため、長文でも描画負荷が距離に比例しない。
+/// </summary>
+public sealed class PixelStepDoubleAnimation : DoubleAnimationBase
+{
+    public static readonly DependencyProperty FromProperty = DependencyProperty.Register(
+        nameof(From), typeof(double), typeof(PixelStepDoubleAnimation), new PropertyMetadata(0d));
+    public static readonly DependencyProperty ToProperty = DependencyProperty.Register(
+        nameof(To), typeof(double), typeof(PixelStepDoubleAnimation), new PropertyMetadata(0d));
+
+    public double From
+    {
+        get => (double)GetValue(FromProperty);
+        set => SetValue(FromProperty, value);
+    }
+
+    public double To
+    {
+        get => (double)GetValue(ToProperty);
+        set => SetValue(ToProperty, value);
+    }
+
+    protected override double GetCurrentValueCore(double defaultOriginValue,
+        double defaultDestinationValue, AnimationClock animationClock)
+    {
+        var progress = animationClock.CurrentProgress ?? 0;
+        var value = From + (To - From) * progress;
+        return To < From ? Math.Ceiling(value) : Math.Floor(value);
+    }
+
+    protected override Freezable CreateInstanceCore() => new PixelStepDoubleAnimation();
 }

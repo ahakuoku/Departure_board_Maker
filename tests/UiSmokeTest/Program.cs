@@ -221,6 +221,26 @@ internal static class Program
             characters.Any(character => character.Foreground is not SolidColorBrush brush || brush.Color != Color.FromRgb(255, 64, 0)))
             throw new InvalidOperationException("選択範囲のフォント・大きさ・色・太字・字間構文を描画できませんでした。");
 
+        var partialBlinkTile = new BoardTile
+        {
+            TextRuns =
+            [
+                new BoardTextRun { Text = "常時" },
+                new BoardTextRun { Text = "[blink=0.5]点滅[/blink]常時", BreakBefore = true }
+            ]
+        };
+        var partialBlinkBlock = new TextBlock();
+        TextInlineService.Populate(partialBlinkBlock, partialBlinkTile, project,
+            TimeSpan.FromSeconds(0.75), new EffectiveTileStyle("#FFFFA000", "#FF000000", 28, false, null, 1));
+        var blinkingCharacters = partialBlinkBlock.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()
+            .Select(inline => inline.Child).OfType<TextBlock>().ToList();
+        var steadyText = string.Concat(partialBlinkBlock.Inlines.OfType<System.Windows.Documents.Run>().Select(run => run.Text));
+        if (blinkingCharacters.Count != 2 || blinkingCharacters.Any(character => !character.HasAnimatedProperties) ||
+            blinkingCharacters.Any(character => character.Opacity > 0.01) || steadyText != "常時常時")
+            throw new InvalidOperationException("選択範囲だけを現在の点滅位相で点滅させられませんでした。");
+        if (!Equals(partialBlinkBlock.Tag, "常時[blink=0.5]点滅[/blink]常時"))
+            throw new InvalidOperationException("改行を含む部分点滅セルが定期更新で再作成されます。");
+
         var verticalBlock = new TextBlock();
         var verticalTile = new BoardTile
         {
@@ -260,14 +280,22 @@ internal static class Program
         if (ordinaryRun.Foreground is not SolidColorBrush ordinaryBrush || ordinaryBrush.Color != Colors.White)
             throw new InvalidOperationException("同一セルの別種別へ直前の種別色が漏れました。");
         var marquee = TextInlineService.CreatePixelMarqueeAnimation(200.4, -320.7, 60, true);
-        if (marquee.KeyFrames.Count == 0 || marquee.KeyFrames.Cast<System.Windows.Media.Animation.DoubleKeyFrame>().Any(frame =>
-                frame is not System.Windows.Media.Animation.DiscreteDoubleKeyFrame discrete ||
-                Math.Abs(discrete.Value - Math.Round(discrete.Value)) > 0.001))
-            throw new InvalidOperationException("スクロールが整数px単位になっていません。");
+        var marqueeClock = (System.Windows.Media.Animation.AnimationClock)marquee.CreateClock(true);
+        var marqueeTransform = new TranslateTransform();
+        var synchronizedForegroundTransform = new TranslateTransform();
+        marqueeTransform.ApplyAnimationClock(TranslateTransform.XProperty, marqueeClock);
+        synchronizedForegroundTransform.ApplyAnimationClock(TranslateTransform.XProperty, marqueeClock);
+        marqueeClock.Controller!.SeekAlignedToLastTick(TimeSpan.FromSeconds(1.234),
+            System.Windows.Media.Animation.TimeSeekOrigin.BeginTime);
+        if (Math.Abs(marqueeTransform.X - Math.Round(marqueeTransform.X)) > 0.001 ||
+            Math.Abs(marqueeTransform.X - synchronizedForegroundTransform.X) > 0.001 ||
+            Math.Abs(marquee.Duration.TimeSpan.TotalSeconds - 522d / 60) > 0.001)
+            throw new InvalidOperationException("軽量スクロールが整数px単位または指定速度になっていません。");
         Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・太字・字間・点滅）");
+        Console.WriteLine("OK: 改行を含む文字列の部分点滅と再描画時の点滅位相維持");
         Console.WriteLine("OK: 文字全体の縦字間");
         Console.WriteLine("OK: 同一セル内の列車種別ごとの文字色分離");
-        Console.WriteLine("OK: LEDスクロールの整数px移動");
+        Console.WriteLine("OK: キーフレームを大量生成しないLEDスクロールの整数px移動");
     }
 
     private static void ValidateSvgAndTimeGlyphImages()
