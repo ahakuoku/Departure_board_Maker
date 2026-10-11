@@ -25,6 +25,19 @@ Assert(departuresWithPassing.Count >= departures.Count && departuresWithPassing.
 Assert(departures.Any(item => item.TrainNumber == "101" && item.DepartureTime == new TimeSpan(0, 37, 0)),
     "従来の本線側列車も保持");
 Assert(departures.All(item => !string.IsNullOrWhiteSpace(item.SourceKey)), "OuDia列車の再読込用識別子");
+var firstNobori = small.Diagrams.First(item => item.Name == "平日ダイヤ").Trains
+    .First(train => train.Direction == "Nobori" && train.Number == "102");
+Assert(firstNobori.StationTimes[20].Departure == new TimeSpan(0, 28, 0) &&
+       firstNobori.StationTimes[13].Arrival == new TimeSpan(0, 48, 0) &&
+       firstNobori.StationTimes[24].Handling == 0,
+    "上りEkiJikokuを路線の物理駅順へ反転");
+var firstNoboriDeparture = small.GetDepartures("平日ダイヤ", 20, "Nobori", includePassing: true)
+    .Single(item => item.TrainNumber == "102");
+Assert(firstNoboriDeparture.DepartureTime == new TimeSpan(0, 28, 0) && firstNoboriDeparture.Destination == "団扇町",
+    "上り列車を正しい駅・時刻・行先で取得");
+Assert(small.GetDepartures("平日ダイヤ", 0, "Nobori", includePassing: true).Count == 0 &&
+       small.GetDepartures("平日ダイヤ", 37, "Kudari", includePassing: true).Count == 0,
+    "列車が存在しない方面へ反対方向の列車を混入しない");
 
 var branchStationIndex = Enumerable.Range(0, small.Stations.Count)
     .First(index => small.Stations[index].BranchCoreStationIndex is not null);

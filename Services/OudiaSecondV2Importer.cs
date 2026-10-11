@@ -50,6 +50,10 @@ public sealed class OudiaSecondV2Importer
             var cells = trainNode.Get("EkiJikoku").Split(',', StringSplitOptions.None)
                 .Select(ParseStationTime).ToList();
             while (cells.Count < stationCount) cells.Add(OudiaStationTime.Empty);
+            if (cells.Count > stationCount) cells.RemoveRange(stationCount, cells.Count - stationCount);
+            // OuDiaSecondのEkiJikokuは列車の進行方向順で保存される。
+            // NoboriはRosen内のEki配列と逆順なので、以降の処理で常に物理駅Indexを使えるよう戻す。
+            if (directionNode.Name == "Nobori") cells.Reverse();
             trains.Add(new OudiaTrain(directionNode.Name, trainNode.Get("Ressyabangou"),
                 trainNode.Get("Ressyamei"), trainNode.Get("Gousuu"), ParseInt(trainNode.Get("Syubetsu")), cells));
         }
