@@ -338,6 +338,15 @@ Assert(FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(1)
        FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(3))?.Name == "通常" &&
        FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(11))?.Name == "定期案内",
     "通常ループとは別枠の定期割込みフレーム");
+var delayedPeriodicScene = new BoardScene
+{
+    Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
+    PeriodicFrames = [new BoardFrame { Name = "遅延検出案内", DurationSeconds = 2, PeriodicIntervalSeconds = 10 }]
+};
+Assert(FrameSequenceEngine.GetActiveFrame(delayedPeriodicScene, TimeSpan.FromSeconds(1.9))?.Name == "遅延検出案内" &&
+       FrameSequenceEngine.GetActiveFrame(delayedPeriodicScene, TimeSpan.FromSeconds(2.5))?.Name == "遅延検出案内" &&
+       FrameSequenceEngine.GetActiveFrame(delayedPeriodicScene, TimeSpan.FromSeconds(4))?.Name == "通常",
+    "割込み周期の途中で検出しても検出時点から表示時間を確保");
 var priorityPhase = new DeparturePhaseRule
 {
     Id = "priority-phase", RelativeStartSeconds = -1, RelativeEndSeconds = 1, Platform1 = "1", Platform2 = "2"

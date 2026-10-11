@@ -13,6 +13,7 @@ public sealed record ActiveFrameTile(BoardFrame Frame, BoardTile Tile);
 public static class FrameSequenceEngine
 {
     private static readonly ConditionalWeakTable<BoardTile, MarqueeMeasureCache> MarqueeMeasureCaches = new();
+    private static readonly ConditionalWeakTable<BoardFrame, PeriodicRuntimeState> PeriodicRuntimeStates = new();
     public static BoardFrame? GetActiveFrame(BoardScene? scene, TimeSpan currentTime)
         => GetActiveFrame(scene, null, currentTime);
 
@@ -129,8 +130,34 @@ public static class FrameSequenceEngine
     private static bool IsPeriodicActive(BoardFrame frame, BoardProject? project, TimeSpan currentTime, double now)
     {
         var duration = GetDuration(frame, project, currentTime);
-        var interval = Math.Max(duration, frame.PeriodicIntervalSeconds);
-        return PositiveModulo(now, interval) < duration;
+        var interval = Math.Max(0.2, frame.PeriodicIntervalSeconds);
+        var cycle = (long)Math.Floor(now / interval);
+        var state = PeriodicRuntimeStates.GetOrCreateValue(frame);
+        lock (state)
+        {
+            if (state.IsActive)
+            {
+                var elapsed = PositiveModulo(now - state.StartSeconds, TimeSpan.FromDays(1).TotalSeconds);
+                if (elapsed < duration)
+                {
+                    // 表示中に次の周期へ入った場合、その周期からの二重起動は抑止する。
+                    state.LastHandledCycle = cycle;
+                    return true;
+                }
+                state.IsActive = false;
+                state.LastHandledCycle = cycle;
+                return false;
+            }
+
+            if (state.LastHandledCycle == cycle) return false;
+            // 時計上の割込み窓に入ったことを初めて観測した時点から、表示時間を丸ごと確保する。
+            var triggerWindow = Math.Min(interval, Math.Max(0.5, frame.DurationSeconds));
+            if (PositiveModulo(now, interval) >= triggerWindow) return false;
+            state.IsActive = true;
+            state.StartSeconds = now;
+            state.LastHandledCycle = cycle;
+            return true;
+        }
     }
 
     private static BoardFrame SelectFrom(IReadOnlyList<BoardFrame> frames, int start, BoardProject? project,
@@ -247,5 +274,12 @@ public static class FrameSequenceEngine
         public bool HasValue { get; set; }
         public int Signature { get; set; }
         public Rect Bounds { get; set; }
+    }
+
+    private sealed class PeriodicRuntimeState
+    {
+        public bool IsActive { get; set; }
+        public double StartSeconds { get; set; }
+        public long LastHandledCycle { get; set; } = long.MinValue;
     }
 }
