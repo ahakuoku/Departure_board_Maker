@@ -53,7 +53,11 @@ public static class ProjectStore
             rule.Platform1 ??= "";
             rule.Platform2 ??= "";
         }
-        foreach (var departure in project.Departures) departure.SourceKey ??= "";
+        foreach (var departure in project.Departures)
+        {
+            departure.SourceKey ??= "";
+            departure.Remarks ??= "";
+        }
         project.PassingDestinationText ??= "通過";
         project.MinimumConsecutivePassingCount = Math.Clamp(project.MinimumConsecutivePassingCount, 2, 99);
         project.LedScale = Math.Clamp(project.LedScale, 2, 16);

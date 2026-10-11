@@ -1697,6 +1697,34 @@ public partial class MainWindow : Window
         RefreshPhaseOutput();
     }
 
+    private void CopyRemarksToMatchingDepartures_Click(object sender, RoutedEventArgs e)
+    {
+        if (DepartureList.SelectedItem is not Departure source) return;
+        var attributes = DepartureMatchAttributes.None;
+        if (RemarksMatchTypeCheck.IsChecked == true) attributes |= DepartureMatchAttributes.TrainType;
+        if (RemarksMatchDestinationCheck.IsChecked == true) attributes |= DepartureMatchAttributes.Destination;
+        if (RemarksMatchPlatformCheck.IsChecked == true) attributes |= DepartureMatchAttributes.Platform;
+        if (RemarksMatchTrainNameCheck.IsChecked == true) attributes |= DepartureMatchAttributes.TrainName;
+        if (RemarksMatchPassCheck.IsChecked == true) attributes |= DepartureMatchAttributes.StopOrPass;
+        if (RemarksMatchRemarksCheck.IsChecked == true) attributes |= DepartureMatchAttributes.Remarks;
+        if (RemarksMatchFormationCheck.IsChecked == true) attributes |= DepartureMatchAttributes.FormationCars;
+        if (attributes == DepartureMatchAttributes.None)
+        {
+            MessageBox.Show("一致条件に使用する属性を1つ以上選択してください。", "列車備考のコピー",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        CaptureHistory();
+        var mode = RemarksMatchOrRadio.IsChecked == true ? DepartureMatchMode.Or : DepartureMatchMode.And;
+        var count = DepartureRemarksCopyService.CopyRemarks(_project.Departures, source,
+            DepartureRemarksBox.Text, attributes, mode);
+        DepartureList.Items.Refresh();
+        DepartureList.SelectedItem = source;
+        RefreshPhaseOutput();
+        MessageBox.Show($"選択列車を含む{count}本の列車へ備考をコピーしました。", "列車備考のコピー",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
     private void TypeDisplayRuleList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var rule = TypeDisplayRuleList.SelectedItem as TrainTypeDisplayRule;

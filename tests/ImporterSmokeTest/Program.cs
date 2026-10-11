@@ -25,6 +25,8 @@ Assert(departuresWithPassing.Count >= departures.Count && departuresWithPassing.
 Assert(departures.Any(item => item.TrainNumber == "101" && item.DepartureTime == new TimeSpan(0, 37, 0)),
     "従来の本線側列車も保持");
 Assert(departures.All(item => !string.IsNullOrWhiteSpace(item.SourceKey)), "OuDia列車の再読込用識別子");
+Assert(departures.All(item => item.PlatformStationIndex >= 0 && item.PlatformTrackIndex >= 0),
+    "OuDia列車の内部番線識別子");
 var firstNobori = small.Diagrams.First(item => item.Name == "平日ダイヤ").Trains
     .First(train => train.Direction == "Nobori" && train.Number == "102");
 Assert(firstNobori.StationTimes[20].Departure == new TimeSpan(0, 28, 0) &&
@@ -100,6 +102,7 @@ Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSo
 var detailedDeparture = new Departure
 {
     DepartureTime = new TimeSpan(10, 0, 0), Type = "回送", Destination = "車庫", Platform = "2",
+    PlatformStationIndex = 13, PlatformTrackIndex = 1,
     FormationCars = 10, Remarks = "当駅止まり", IsPassing = true
 };
 var displayProject = new BoardProject
@@ -175,6 +178,7 @@ displayProject.TrainTypeDisplayRules[0].HideTrain = true;
 Assert(!TileContentResolver.GetUpcoming(displayProject, TimeSpan.Zero).Any(), "指定種別を発車標から除外");
 var restoredDisplayProject = ProjectStore.Deserialize(ProjectStore.Serialize(displayProject));
 Assert(restoredDisplayProject.Departures[0].FormationCars == 10 && restoredDisplayProject.Departures[0].Remarks == "当駅止まり" &&
+       restoredDisplayProject.Departures[0].PlatformStationIndex == 13 && restoredDisplayProject.Departures[0].PlatformTrackIndex == 1 &&
        restoredDisplayProject.TrainTypeDisplayRules[0].HideTrain && restoredDisplayProject.PlatformFilter2 == "2番線" &&
        restoredDisplayProject.ShowPassingTextInDestination && restoredDisplayProject.HidePassingTrainType &&
        restoredDisplayProject.PassingDestinationText == "列車が通過します",
@@ -589,6 +593,98 @@ var priorityPeriodicScene = new BoardScene
 Assert(FrameSequenceEngine.GetActiveFrame(priorityPeriodicScene, TimeSpan.FromSeconds(1)) == highPriorityPeriodic &&
        FrameSequenceEngine.GetActiveFrame(priorityPeriodicScene, TimeSpan.FromSeconds(3))?.Name == "通常",
     "定期割込みの競合時は高優先度のみ表示し低優先度を繰り越さない");
+var emptyRemarksDeparture = new Departure
+{
+    DepartureTime = TimeSpan.FromHours(10), Type = "特急", Destination = "東京", Remarks = ""
+};
+var remarksPeriodic = new BoardFrame
+{
+    Name = "備考割込み", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 20,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Remarks }] }]
+};
+var fallbackPeriodic = new BoardFrame
+{
+    Name = "一般割込み", DurationSeconds = 2, PeriodicIntervalSeconds = 60, PeriodicPriority = 1,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { Text = "一般案内" }] }]
+};
+var remarksFallbackScene = new BoardScene
+{
+    Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],
+    PeriodicFrames = [remarksPeriodic, fallbackPeriodic]
+};
+var remarksFallbackProject = new BoardProject
+{
+    Departures = [emptyRemarksDeparture], Scenes = [remarksFallbackScene]
+};
+Assert(FrameSequenceEngine.GetActiveFrame(remarksFallbackScene, remarksFallbackProject,
+           TimeSpan.FromSeconds(1)) == fallbackPeriodic,
+    "備考が空欄の高優先度割込みを存在しないものとし、低優先度へフォールバック");
+emptyRemarksDeparture.Remarks = "運転変更";
+Assert(FrameSequenceEngine.GetActiveFrame(remarksFallbackScene, remarksFallbackProject,
+           TimeSpan.FromSeconds(61)) == remarksPeriodic,
+    "備考が入力された次周期で高優先度割込みを表示");
+var emptyOnlyRemarksFrame = new BoardFrame
+{
+    Name = "空備考のみ", DurationSeconds = 2, PeriodicIntervalSeconds = 60,
+    Tiles = [new BoardTile { TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Remarks }] }]
+};
+var emptyOnlyNormal = new BoardFrame { Name = "通常", DurationSeconds = 100 };
+var emptyOnlyScene = new BoardScene { Frames = [emptyOnlyNormal], PeriodicFrames = [emptyOnlyRemarksFrame] };
+var emptyOnlyProject = new BoardProject
+{
+    Departures = [new Departure { DepartureTime = TimeSpan.FromHours(10), Remarks = "" }], Scenes = [emptyOnlyScene]
+};
+Assert(FrameSequenceEngine.GetActiveFrame(emptyOnlyScene, emptyOnlyProject, TimeSpan.FromSeconds(1)) == emptyOnlyNormal,
+    "備考が空欄で他候補もない場合は割込みフレーム自体を表示しない");
+
+var remarksCopySource = new Departure
+{
+    SourceKey = "oudia-source", Type = "特急", Destination = "東京", Platform = "1番線", TrainName = "ひかり",
+    PlatformStationIndex = 13, PlatformTrackIndex = 0,
+    IsPassing = false, Remarks = "旧備考", FormationCars = 16
+};
+var remarksCopySame = new Departure
+{
+    SourceKey = "oudia-same", Type = "特急", Destination = "東京", Platform = "1", TrainName = "ひかり",
+    PlatformStationIndex = 13, PlatformTrackIndex = 0,
+    IsPassing = false, Remarks = "旧備考", FormationCars = 16
+};
+var remarksCopyDifferent = new Departure
+{
+    SourceKey = "oudia-different", Type = "特急", Destination = "東京", Platform = "1番線", TrainName = "ひかり",
+    PlatformStationIndex = 13, PlatformTrackIndex = 1,
+    IsPassing = false, Remarks = "旧備考", FormationCars = 16
+};
+const DepartureMatchAttributes allRemarksAttributes = DepartureMatchAttributes.TrainType |
+    DepartureMatchAttributes.Destination | DepartureMatchAttributes.Platform |
+    DepartureMatchAttributes.TrainName | DepartureMatchAttributes.StopOrPass |
+    DepartureMatchAttributes.Remarks | DepartureMatchAttributes.FormationCars;
+var remarksCopyDepartures = new[] { remarksCopySource, remarksCopySame, remarksCopyDifferent };
+Assert(DepartureRemarksCopyService.CopyRemarks(remarksCopyDepartures, remarksCopySource, "新備考",
+       allRemarksAttributes, DepartureMatchMode.And) == 2 &&
+       remarksCopySource.Remarks == "新備考" && remarksCopySame.Remarks == "新備考" &&
+       remarksCopyDifferent.Remarks == "旧備考",
+    "番線表示ではなく内部番線を含む7属性のAND一致で列車備考をコピー");
+var unknownPlatformSource = new Departure { Platform = "1" };
+var unknownPlatformTarget = new Departure { Platform = "1番線" };
+Assert(DepartureRemarksCopyService.Matches(unknownPlatformSource, unknownPlatformSource,
+           DepartureMatchAttributes.Platform, DepartureMatchMode.And) &&
+       DepartureRemarksCopyService.Matches(unknownPlatformSource, unknownPlatformTarget,
+           DepartureMatchAttributes.Platform, DepartureMatchMode.And),
+    "手入力列車は従来どおり番線表示文字列を正規化して一致判定");
+var legacyImportedPlatform = new Departure { SourceKey = "oudia-legacy", Platform = "1番線" };
+Assert(!DepartureRemarksCopyService.Matches(remarksCopySource, legacyImportedPlatform,
+           DepartureMatchAttributes.Platform, DepartureMatchMode.And),
+    "OuDia列車同士では内部番線がない場合も表示文字列へフォールバックしない");
+var orSource = new Departure { Type = "急行", Destination = "京都" };
+var orTypeMatch = new Departure { Type = "急行", Destination = "奈良" };
+var orDestinationMatch = new Departure { Type = "普通", Destination = "京都" };
+var orNoMatch = new Departure { Type = "普通", Destination = "奈良" };
+Assert(DepartureRemarksCopyService.CopyRemarks([orSource, orTypeMatch, orDestinationMatch, orNoMatch],
+           orSource, "OR一致", DepartureMatchAttributes.TrainType | DepartureMatchAttributes.Destination,
+           DepartureMatchMode.Or) == 3 && orTypeMatch.Remarks == "OR一致" &&
+       orDestinationMatch.Remarks == "OR一致" && orNoMatch.Remarks.Length == 0,
+    "選択属性のOR一致で列車備考をコピー");
 var advancingNormalA = new BoardFrame { Name = "割込み背後A", DurationSeconds = 1 };
 var advancingNormalB = new BoardFrame { Name = "割込み背後B", DurationSeconds = 1 };
 var rowPeriodic = new BoardFrame
@@ -896,6 +992,7 @@ Console.WriteLine("OK: 時刻分割前面画像・SVGパス・縦字間の保存
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");
 Console.WriteLine("OK: 同周期の定期割込み順次表示、競合時の優先度選択");
+Console.WriteLine("OK: 列車備考の7属性AND/ORコピー、空備考割込みのフォールバック");
 
 static void Assert(bool condition, string description)
 {

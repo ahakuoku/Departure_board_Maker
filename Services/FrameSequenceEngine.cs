@@ -120,8 +120,14 @@ public static class FrameSequenceEngine
     private static IndexedPeriodicFrame? SelectPeriodicFrame(IReadOnlyList<IndexedPeriodicFrame> frames,
         BoardProject? project, TimeSpan currentTime, double now)
     {
+        var availableFrames = frames.Where(item => IsPeriodicFrameAvailable(item.Frame, project, currentTime)).ToList();
+        foreach (var unavailable in frames.Where(item => availableFrames.All(candidate =>
+                     !ReferenceEquals(candidate.Frame, item.Frame))))
+            SuppressPeriodicFrame(unavailable.Frame, now);
+        if (availableFrames.Count == 0) return null;
+
         var scheduled = new List<IndexedPeriodicFrame>();
-        foreach (var intervalGroup in frames.GroupBy(item => new PeriodicRotationKey(
+        foreach (var intervalGroup in availableFrames.GroupBy(item => new PeriodicRotationKey(
                      item.Frame.PeriodicPriority, NormalizeInterval(item.Frame.PeriodicIntervalSeconds))))
         {
             var ordered = intervalGroup.OrderBy(item => item.Index).ToList();
@@ -133,7 +139,7 @@ public static class FrameSequenceEngine
 
         // スクロール完了待ちなどで次周期にまたがるフレームは、
         // 次のローテーションへ移る前に表示を完了させる。
-        foreach (var item in frames)
+        foreach (var item in availableFrames)
             if (IsPeriodicCurrentlyActive(item.Frame, project, currentTime, now) &&
                 scheduled.All(candidate => !ReferenceEquals(candidate.Frame, item.Frame)))
                 scheduled.Add(item);
@@ -153,6 +159,24 @@ public static class FrameSequenceEngine
         foreach (var candidate in scheduled.Where(item => !ReferenceEquals(item.Frame, selected.Frame)))
             SuppressPeriodicFrame(candidate.Frame, now);
         return selected;
+    }
+
+    private static bool IsPeriodicFrameAvailable(BoardFrame frame, BoardProject? project,
+        TimeSpan currentTime)
+    {
+        if (project is null) return true;
+        var remarksRuns = frame.Tiles.SelectMany(tile => tile.TextRuns)
+            .Where(run => run.ContentSource == TileContentSource.Remarks).ToList();
+        if (remarksRuns.Count == 0) return true;
+        var departures = TileContentResolver.GetUpcoming(project, currentTime).ToList();
+        return remarksRuns.Any(run =>
+        {
+            var departure = departures.ElementAtOrDefault(Math.Max(0, run.DepartureOffset));
+            if (departure is null ||
+                DeparturePhaseEngine.GetActivePhase(project, departure, currentTime)?.HideDeparture == true)
+                return false;
+            return !string.IsNullOrWhiteSpace(departure.Remarks);
+        });
     }
 
     private static long NormalizeInterval(double interval) =>

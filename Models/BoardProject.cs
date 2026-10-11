@@ -288,6 +288,10 @@ public sealed class Departure
     public string TrainNameNumber { get; set; } = "";
     public string Destination { get; set; } = "";
     public string Platform { get; set; } = "";
+    /// <summary>OuDia上で、この列車が発着する物理駅の内部インデックス。未設定は-1。</summary>
+    public int PlatformStationIndex { get; set; } = -1;
+    /// <summary>OuDia上の番線内部インデックス。未設定は-1。</summary>
+    public int PlatformTrackIndex { get; set; } = -1;
     public string Type { get; set; } = "";
     public int DelayMinutes { get; set; }
     public int FormationCars { get; set; }

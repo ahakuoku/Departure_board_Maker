@@ -109,6 +109,10 @@ internal static class Program
             ?? throw new InvalidOperationException("このセルの全表示適用ボタンが見つかりません。");
         if (main.FindName("PeriodicFramePriorityBox") is not TextBox)
             throw new InvalidOperationException("定期割込みの優先度入力欄が見つかりません。");
+        if (main.FindName("RemarksMatchAndRadio") is not RadioButton ||
+            main.FindName("RemarksMatchOrRadio") is not RadioButton ||
+            main.FindName("RemarksMatchFormationCheck") is not CheckBox)
+            throw new InvalidOperationException("列車備考コピーの属性・AND/OR選択UIが見つかりません。");
         if (!Equals(sameDisplay.Content, "同じ表示の全セルに適用") ||
             !Equals(allDisplays.Content, "このセルの全表示に適用"))
             throw new InvalidOperationException("表示テンプレートの適用範囲が2つのボタンに分かれていません。");

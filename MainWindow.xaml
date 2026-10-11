@@ -443,6 +443,25 @@
           </Grid>
           <CheckBox x:Name="DepartureIsPassingCheck" Content="通過列車として扱う" Foreground="White" Margin="0,5,0,0"/>
           <Button Click="ApplyDepartureDetails_Click" Padding="8,4" Margin="0,5,0,0">選択列車へ適用</Button>
+          <Border BorderBrush="#555" BorderThickness="1" Padding="7" Margin="0,7,0,0">
+            <StackPanel>
+              <TextBlock Text="備考を同じ属性の列車へコピー" Foreground="White" FontWeight="Bold"/>
+              <WrapPanel Margin="0,5,0,2">
+                <CheckBox x:Name="RemarksMatchTypeCheck" Content="種別" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox x:Name="RemarksMatchDestinationCheck" Content="行先" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox x:Name="RemarksMatchPlatformCheck" Content="番線" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox x:Name="RemarksMatchTrainNameCheck" Content="列車名" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox x:Name="RemarksMatchPassCheck" Content="停車／通過" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox x:Name="RemarksMatchRemarksCheck" Content="備考" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox x:Name="RemarksMatchFormationCheck" Content="編成両数" Foreground="White" Margin="0,0,8,3"/>
+              </WrapPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                <RadioButton x:Name="RemarksMatchAndRadio" GroupName="RemarksMatchMode" Content="AND（すべて一致）" Foreground="White" IsChecked="True" Margin="0,0,10,0"/>
+                <RadioButton x:Name="RemarksMatchOrRadio" GroupName="RemarksMatchMode" Content="OR（どれか一致）" Foreground="White"/>
+              </StackPanel>
+              <Button Click="CopyRemarksToMatchingDepartures_Click" Padding="8,4" Margin="0,6,0,0">条件に一致する列車へ備考をコピー</Button>
+            </StackPanel>
+          </Border>
 
           <TextBlock Text="列車種別ごとの表示設定" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
           <ListBox x:Name="TypeDisplayRuleList" Height="82" DisplayMemberPath="TrainType" SelectionChanged="TypeDisplayRuleList_SelectionChanged"/>

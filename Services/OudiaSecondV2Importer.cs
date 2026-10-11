@@ -230,7 +230,8 @@ public sealed record OudiaDocument(string FileType, string RouteName, IReadOnlyL
                 string.Join(",", stationIndices)), DepartureTime = eventTime.Value, ArrivalTime = arrivalTime,
             TrainNumber = train.Number, TrainName = train.Name, TrainNameNumber = train.NameNumber,
             Destination = Stations[destinationIndex].Name,
-            Platform = platform, Type = type, IsPassing = isPassing,
+            Platform = platform, PlatformStationIndex = departureVisit.Index,
+            PlatformTrackIndex = stationTime.TrackIndex, Type = type, IsPassing = isPassing,
             IsPassageTimeEstimated = isPassageTimeEstimated };
     }
 
