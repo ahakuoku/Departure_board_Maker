@@ -295,6 +295,27 @@ Assert(restoredTemplateTarget.ValueTemplates["東京"] == templateSource.Text &&
        restoredFutureDestination.ValueTemplates["東京"].Contains("[bold]"),
     "行先欄へ一括適用した表示テンプレートと文字書式の保存復元");
 
+var fixedTextSource = new BoardTextRun
+{
+    ContentSource = TileContentSource.StaticText, Text = "このフレーム専用", TextColor = "#FF00FFFF"
+};
+var fixedTextSameFrame = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "変更前" };
+var fixedTextOtherFrame = new BoardTextRun { ContentSource = TileContentSource.StaticText, Text = "別フレーム固定文字" };
+var fixedTextFrame = new BoardFrame { Tiles =
+[
+    new BoardTile { TextRuns = [fixedTextSource] },
+    new BoardTile { TextRuns = [fixedTextSameFrame] }
+] };
+var fixedTextProject = new BoardProject { Scenes = [new BoardScene { Frames =
+[
+    fixedTextFrame,
+    new BoardFrame { Tiles = [new BoardTile { TextRuns = [fixedTextOtherFrame] }] }
+] }] };
+Assert(ProjectStore.ApplyTextTemplateToAllMatchingCells(fixedTextProject, fixedTextSource) == 1 &&
+       fixedTextSameFrame.Text == "このフレーム専用" && fixedTextSameFrame.TextColor == "#FF00FFFF" &&
+       fixedTextOtherFrame.Text == "別フレーム固定文字" && fixedTextOtherFrame.TextColor == "#FFFFA000",
+    "固定文字と文字書式を現在の表示フレーム内だけへ適用");
+
 var selectiveSource = new BoardTextRun
 {
     ContentSource = TileContentSource.Destination, Text = "東京専用", UseCustomText = true,
@@ -473,6 +494,28 @@ Assert(FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(1)
        FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(3))?.Name == "通常" &&
        FrameSequenceEngine.GetActiveFrame(periodicScene, TimeSpan.FromSeconds(11))?.Name == "定期案内",
     "通常ループとは別枠の定期割込みフレーム");
+var frozenNormalA = new BoardFrame { Name = "割込み背後A", DurationSeconds = 1 };
+var frozenNormalB = new BoardFrame { Name = "割込み背後B", DurationSeconds = 1 };
+var rowPeriodic = new BoardFrame
+{
+    Name = "行指定割込み", TargetRow = 0, DurationSeconds = 3, PeriodicIntervalSeconds = 10
+};
+var frozenPeriodicScene = new BoardScene
+{
+    Frames = [frozenNormalA, frozenNormalB],
+    PeriodicFrames = [rowPeriodic]
+};
+var frozenAtStart = FrameSequenceEngine.GetActiveFrameSelections(
+    frozenPeriodicScene, null, TimeSpan.FromSeconds(0.2));
+var frozenAfterNormalBoundary = FrameSequenceEngine.GetActiveFrameSelections(
+    frozenPeriodicScene, null, TimeSpan.FromSeconds(1.2));
+Assert(frozenAtStart.Any(item => item.Frame == frozenNormalA) &&
+       frozenAtStart.Any(item => item.Frame == rowPeriodic) &&
+       frozenAfterNormalBoundary.Any(item => item.Frame == frozenNormalA) &&
+       frozenAfterNormalBoundary.Any(item => item.Frame == rowPeriodic) &&
+       string.Join("|", frozenAtStart.Select(item => $"{item.TargetRow}:{item.Frame.Id}")) ==
+       string.Join("|", frozenAfterNormalBoundary.Select(item => $"{item.TargetRow}:{item.Frame.Id}")),
+    "行指定の定期割込み中は背後フレームを固定して再表示を防止");
 var delayedPeriodicScene = new BoardScene
 {
     Frames = [new BoardFrame { Name = "通常", DurationSeconds = 100 }],

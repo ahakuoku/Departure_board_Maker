@@ -81,12 +81,27 @@ public static class FrameSequenceEngine
         }
         else if (project is null || DeparturePhaseEngine.GetSceneOverride(project, currentTime) is null)
         {
+            var forcedSelections = new List<(int TargetRow, BoardFrame Frame)>();
             foreach (var group in scene.PeriodicFrames.GroupBy(frame => frame.TargetRow))
             {
                 var forced = group.FirstOrDefault(frame => IsPeriodicActive(frame, project, currentTime, now));
                 if (forced is null) continue;
-                if (group.Key < 0) selections.Clear();
-                selections[group.Key] = forced;
+                forcedSelections.Add((group.Key, forced));
+            }
+            if (forcedSelections.Count > 0)
+            {
+                // 行指定の割込み中に背後の通常フレームが切り替わると、画面全体が再構築されて
+                // 割込み側のスクロールや点滅まで先頭へ戻ってしまう。開始時の通常構成を保持する。
+                var frozenBases = forcedSelections
+                    .Select(forced => GetOrCapturePeriodicBaseSelections(forced.Frame, selections)).ToList();
+                var frozenBase = frozenBases[0];
+                selections.Clear();
+                foreach (var pair in frozenBase) selections[pair.Key] = pair.Value;
+                foreach (var forced in forcedSelections)
+                {
+                    if (forced.TargetRow < 0) selections.Clear();
+                    selections[forced.TargetRow] = forced.Frame;
+                }
             }
         }
 
@@ -146,6 +161,7 @@ public static class FrameSequenceEngine
                 }
                 state.IsActive = false;
                 state.LastHandledCycle = cycle;
+                state.BaseSelections = null;
                 return false;
             }
 
@@ -156,7 +172,19 @@ public static class FrameSequenceEngine
             state.IsActive = true;
             state.StartSeconds = now;
             state.LastHandledCycle = cycle;
+            state.BaseSelections = null;
             return true;
+        }
+    }
+
+    private static Dictionary<int, BoardFrame> GetOrCapturePeriodicBaseSelections(
+        BoardFrame frame, IReadOnlyDictionary<int, BoardFrame> currentSelections)
+    {
+        var state = PeriodicRuntimeStates.GetOrCreateValue(frame);
+        lock (state)
+        {
+            state.BaseSelections ??= currentSelections.ToDictionary(pair => pair.Key, pair => pair.Value);
+            return state.BaseSelections.ToDictionary(pair => pair.Key, pair => pair.Value);
         }
     }
 
@@ -281,5 +309,6 @@ public static class FrameSequenceEngine
         public bool IsActive { get; set; }
         public double StartSeconds { get; set; }
         public long LastHandledCycle { get; set; } = long.MinValue;
+        public Dictionary<int, BoardFrame>? BaseSelections { get; set; }
     }
 }

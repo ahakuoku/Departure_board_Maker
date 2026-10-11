@@ -137,9 +137,10 @@ public static class ProjectStore
         var sourceTemplate = sourceHasMappedTemplate ? mappedTemplate ?? "" : source.Text ?? "";
         var applyTemplate = parts.HasFlag(TextTemplateApplyParts.Template);
         var applyPresentation = (parts & ~TextTemplateApplyParts.Template) != TextTemplateApplyParts.None;
-        var targetFrames = frameScope is null
-            ? project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames))
-            : [frameScope];
+        var allFrames = project.Scenes.SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames)).ToList();
+        var resolvedFrameScope = frameScope ?? allFrames.FirstOrDefault(frame =>
+            frame.Tiles.Any(tile => tile.TextRuns.Any(run => ReferenceEquals(run, source))));
+        var targetFrames = resolvedFrameScope is null ? allFrames : [resolvedFrameScope];
         foreach (var tile in targetFrames.SelectMany(frame => frame.Tiles))
         {
             Normalize(tile);
