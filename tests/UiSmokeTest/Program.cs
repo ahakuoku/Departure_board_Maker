@@ -138,6 +138,35 @@ internal static class Program
 
     private static void ValidateCellAddressSelection(MainWindow main)
     {
+        var projectField = typeof(MainWindow).GetField("_project",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("プロジェクト状態を確認できません。");
+        var project = (BoardProject)projectField.GetValue(main)!;
+        project.RowHeights[0] = 1;
+        project.ColumnWidths[0] = 1;
+        var render = typeof(MainWindow).GetMethod("RenderCurrentScene",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("編集画面を再描画できません。");
+        render.Invoke(main, null);
+        main.UpdateLayout();
+        var board = main.FindName("BoardGrid") as Grid
+            ?? throw new InvalidOperationException("発車標グリッドが見つかりません。");
+        if (board.RowDefinitions[0].ActualHeight < 15.5 || board.ColumnDefinitions[0].ActualWidth < 15.5)
+            throw new InvalidOperationException("極小セルの編集用クリック領域が確保されていません。");
+        if (project.RowHeights[0] != 1 || project.ColumnWidths[0] != 1)
+            throw new InvalidOperationException("編集用クリック領域によって保存寸法が変更されました。");
+        var editingField = typeof(MainWindow).GetField("_isEditing",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("編集状態を確認できません。");
+        editingField.SetValue(main, false);
+        render.Invoke(main, null);
+        main.UpdateLayout();
+        if (board.RowDefinitions[0].ActualHeight > 1.5 || board.ColumnDefinitions[0].ActualWidth > 1.5)
+            throw new InvalidOperationException("プレビューでも極小セルが編集用サイズへ拡大されています。");
+        editingField.SetValue(main, true);
+        render.Invoke(main, null);
+        main.UpdateLayout();
+
         var row = main.FindName("CellRowSelectorBox") as TextBox
             ?? throw new InvalidOperationException("セル指定の行入力欄が見つかりません。");
         var column = main.FindName("CellColumnSelectorBox") as TextBox
@@ -151,7 +180,7 @@ internal static class Program
         select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (selection.Text != "1行 1列")
             throw new InvalidOperationException("行・列番号を指定してセルを選択できませんでした。");
-        Console.WriteLine("OK: 極小セル向けの行・列番号による直接選択");
+        Console.WriteLine("OK: 極小セルの編集用クリック領域と行・列番号による直接選択");
     }
 
     private static void ValidateInlineMarkup()

@@ -18,6 +18,7 @@ namespace DepartureBoardSimulator;
 public partial class MainWindow : Window
 {
     private const double SmallCellSelectionThreshold = 12;
+    private const double MinimumEditableCellScreenSize = 16;
     private BoardProject _project = CreateStarterProject();
     private readonly SimulationClock _clock = new();
     private readonly DispatcherTimer _timer;
@@ -94,6 +95,8 @@ public partial class MainWindow : Window
     private bool _loadingOudiaControls;
     private bool _simulationTimeInputDirty;
     private bool _updatingSimulationTimeText;
+    private double[]? _rowDefinitionSizesBeforeDrag;
+    private double[]? _columnDefinitionSizesBeforeDrag;
 
     public MainWindow()
     {
@@ -236,10 +239,18 @@ public partial class MainWindow : Window
         BoardGrid.ColumnDefinitions.Clear();
         EnsureDimensions();
 
+        var minimumEditHeight = MinimumEditableCellScreenSize / Math.Max(0.01, BoardScaleTransform.ScaleY);
+        var minimumEditWidth = MinimumEditableCellScreenSize / Math.Max(0.01, BoardScaleTransform.ScaleX);
         for (var row = 0; row < _project.Rows; row++)
-            BoardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(_project.RowHeights[row]), MinHeight = 1 });
+        {
+            var height = _isEditing ? Math.Max(_project.RowHeights[row], minimumEditHeight) : _project.RowHeights[row];
+            BoardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(height), MinHeight = 1 });
+        }
         for (var column = 0; column < _project.Columns; column++)
-            BoardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths[column]), MinWidth = 1 });
+        {
+            var width = _isEditing ? Math.Max(_project.ColumnWidths[column], minimumEditWidth) : _project.ColumnWidths[column];
+            BoardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width), MinWidth = 1 });
+        }
 
         if (_isEditing)
         {
@@ -716,12 +727,34 @@ public partial class MainWindow : Window
     private void GridSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
     {
         for (var row = 0; row < _project.Rows; row++)
-            _project.RowHeights[row] = Math.Max(1, Math.Round(BoardGrid.RowDefinitions[row].ActualHeight));
+            if (_rowDefinitionSizesBeforeDrag is null || row >= _rowDefinitionSizesBeforeDrag.Length ||
+                Math.Abs(BoardGrid.RowDefinitions[row].ActualHeight - _rowDefinitionSizesBeforeDrag[row]) > 0.01)
+            {
+                var previousDisplaySize = _rowDefinitionSizesBeforeDrag?[row] ?? _project.RowHeights[row];
+                var delta = BoardGrid.RowDefinitions[row].ActualHeight - previousDisplaySize;
+                _project.RowHeights[row] = Math.Max(1, Math.Round(_project.RowHeights[row] + delta));
+            }
         for (var column = 0; column < _project.Columns; column++)
-            _project.ColumnWidths[column] = Math.Max(1, Math.Round(BoardGrid.ColumnDefinitions[column].ActualWidth));
+            if (_columnDefinitionSizesBeforeDrag is null || column >= _columnDefinitionSizesBeforeDrag.Length ||
+                Math.Abs(BoardGrid.ColumnDefinitions[column].ActualWidth - _columnDefinitionSizesBeforeDrag[column]) > 0.01)
+            {
+                var previousDisplaySize = _columnDefinitionSizesBeforeDrag?[column] ?? _project.ColumnWidths[column];
+                var delta = BoardGrid.ColumnDefinitions[column].ActualWidth - previousDisplaySize;
+                _project.ColumnWidths[column] = Math.Max(1, Math.Round(_project.ColumnWidths[column] + delta));
+            }
+        _rowDefinitionSizesBeforeDrag = null;
+        _columnDefinitionSizesBeforeDrag = null;
+        UpdateCellEditor();
+        RenderCurrentScene();
     }
 
-    private void GridSplitter_DragStarted(object sender, DragStartedEventArgs e) => CaptureHistory();
+    private void GridSplitter_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        CaptureHistory();
+        BoardGrid.UpdateLayout();
+        _rowDefinitionSizesBeforeDrag = BoardGrid.RowDefinitions.Select(definition => definition.ActualHeight).ToArray();
+        _columnDefinitionSizesBeforeDrag = BoardGrid.ColumnDefinitions.Select(definition => definition.ActualWidth).ToArray();
+    }
 
     private void Cell_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -1424,6 +1457,7 @@ public partial class MainWindow : Window
         BoardScaleTransform.ScaleX = effectiveZoom;
         BoardScaleTransform.ScaleY = effectiveZoom;
         ZoomText.Text = $"{newZoom * 100:0}%";
+        if (_isEditing) RenderCurrentScene();
         BoardGrid.UpdateLayout();
         Dispatcher.BeginInvoke(() =>
         {
