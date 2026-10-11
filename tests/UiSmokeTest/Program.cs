@@ -238,6 +238,8 @@ internal static class Program
         if (blinkingCharacters.Count != 2 || blinkingCharacters.Any(character => !character.HasAnimatedProperties) ||
             blinkingCharacters.Any(character => character.Opacity > 0.01) || steadyText != "常時常時")
             throw new InvalidOperationException("選択範囲だけを現在の点滅位相で点滅させられませんでした。");
+        if (!TextInlineService.HasAnimatedInline(partialBlinkBlock))
+            throw new InvalidOperationException("部分点滅をアニメーション要素として検出できませんでした。");
         if (!Equals(partialBlinkBlock.Tag, "常時[blink=0.5]点滅[/blink]常時"))
             throw new InvalidOperationException("改行を含む部分点滅セルが定期更新で再作成されます。");
 
@@ -333,7 +335,11 @@ internal static class Program
             var layer = new Grid();
             layer.Children.Add(image);
             LedMaskService.ApplyCellMask(project, tile, layer);
-            if (layer.OpacityMask is null || RenderOptions.GetBitmapScalingMode(image) != BitmapScalingMode.NearestNeighbor)
+            var animatedLayer = new Grid();
+            LedMaskService.ApplyCellMask(project, tile, animatedLayer, cacheComposite: false);
+            if (layer.OpacityMask is null || layer.CacheMode is not BitmapCache ||
+                animatedLayer.OpacityMask is null || animatedLayer.CacheMode is not null ||
+                RenderOptions.GetBitmapScalingMode(image) != BitmapScalingMode.NearestNeighbor)
                 throw new InvalidOperationException("SVGにLEDマスクと最近傍拡大を適用できませんでした。");
             Console.WriteLine("OK: SVGの論理解像度変換・LEDマスク併用・時刻分割画像");
         }

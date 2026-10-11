@@ -128,7 +128,9 @@ public partial class BoardPreviewControl : UserControl
                 StartAlternating(primary.Root, alternate.Root, animationInterval, animationElapsed);
                 break;
         }
-        LedMaskService.ApplyCellMask(_project!, tile, layers);
+        var cacheComposite = animationType == TileAnimationType.None &&
+                             !TextInlineService.HasAnimatedInline(primary.Text);
+        LedMaskService.ApplyCellMask(_project!, tile, layers, cacheComposite);
         border.Child = layers;
         if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, background, primary.Root,
             primary.Text, frame, animationType, animationInterval, frame.WaitForMarqueeCompletion, style,

@@ -39,7 +39,8 @@ public static class LedMaskService
         RenderOptions.SetEdgeMode(visual, EdgeMode.Aliased);
     }
 
-    public static void ApplyCellMask(BoardProject project, BoardTile tile, FrameworkElement visual)
+    public static void ApplyCellMask(BoardProject project, BoardTile tile, FrameworkElement visual,
+        bool cacheComposite = true)
     {
         if (!project.LedModeEnabled || !tile.UseLedEffect)
         {
@@ -51,12 +52,14 @@ public static class LedMaskService
         visual.OpacityMask = DotBrushCache.GetOrAdd(diameter, CreateDotBrush);
         // 文字／画像とドットマスクを同じ等倍キャッシュへ合成してから拡大する。
         // 親Viewboxが非整数倍率でも、両者が別々に再サンプリングされないため位相はずれない。
-        visual.CacheMode = new BitmapCache
-        {
-            RenderAtScale = 1,
-            EnableClearType = false,
-            SnapsToDevicePixels = true
-        };
+        visual.CacheMode = cacheComposite
+            ? new BitmapCache
+            {
+                RenderAtScale = 1,
+                EnableClearType = false,
+                SnapsToDevicePixels = true
+            }
+            : null;
         visual.SnapsToDevicePixels = true;
         visual.UseLayoutRounding = true;
         RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.NearestNeighbor);

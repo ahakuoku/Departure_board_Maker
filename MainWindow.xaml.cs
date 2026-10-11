@@ -369,7 +369,9 @@ public partial class MainWindow : Window
             }
         }
 
-        LedMaskService.ApplyCellMask(_project, tile, layers);
+        var cacheComposite = (_isEditing || animationType == TileAnimationType.None) &&
+                             !TextInlineService.HasAnimatedInline(primary.Text);
+        LedMaskService.ApplyCellMask(_project, tile, layers, cacheComposite);
 
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)

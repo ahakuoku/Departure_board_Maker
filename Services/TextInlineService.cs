@@ -125,6 +125,10 @@ public static class TextInlineService
         };
     }
 
+    public static bool HasAnimatedInline(TextBlock? block) => block?.Inlines
+        .OfType<InlineUIContainer>()
+        .Any(inline => inline.Child is UIElement { HasAnimatedProperties: true }) == true;
+
     private static void AccumulateDrawingBounds(Visual visual, Visual root, ref Rect bounds)
     {
         var drawingBounds = VisualTreeHelper.GetDrawing(visual)?.Bounds ?? Rect.Empty;
