@@ -406,6 +406,51 @@ Assert(restoredTemplateTarget.ValueTemplates["東京"] == templateSource.Text &&
        restoredFutureDestination.ValuePresentations["東京"].Bold,
     "行先欄へ一括適用した表示テンプレートと文字書式の保存復元");
 
+var stationPresentationRun = new BoardTextRun
+{
+    ContentSource = TileContentSource.StationName,
+    Text = "{value}",
+    UseCustomText = true,
+    FontFamily = "Yu Gothic UI",
+    FontSize = 20,
+    TextColor = "#FFFFFFFF",
+    ValueTemplates = new Dictionary<string, string>
+    {
+        ["東京"] = "駅名:{value}",
+        ["大阪"] = "大阪用:{value}"
+    },
+    ValuePresentations = new Dictionary<string, BoardTextPresentation>
+    {
+        ["東京"] = new()
+        {
+            Prefix = "駅名 ", Suffix = " 駅", FontFamily = "JF Dot jiskan24", FontSize = 36,
+            TextColor = "#FF12AB34", Bold = true, CharacterSpacing = 2, VerticalCharacterSpacing = 3
+        },
+        ["大阪"] = new() { FontFamily = "Meiryo", FontSize = 18, TextColor = "#FFFF0000" }
+    }
+};
+var stationPresentationProject = new BoardProject
+{
+    OudiaStationName = "東京", StationName = "東京",
+    Scenes = [new BoardScene { Frames = [new BoardFrame
+        { Tiles = [new BoardTile { TextRuns = [stationPresentationRun] }] }] }]
+};
+ProjectStore.Normalize(stationPresentationProject);
+stationPresentationProject.StationName = "大阪";
+var sharedStationPresentation = ProjectStore.ResolveTextPresentation(
+    stationPresentationRun, stationPresentationProject, TimeSpan.Zero);
+var sharedStationText = TileContentResolver.Resolve(
+    stationPresentationRun, stationPresentationProject, TimeSpan.Zero);
+Assert(stationPresentationRun.ValueTemplates.Count == 0 && stationPresentationRun.Text == "駅名:{value}" &&
+       stationPresentationRun.UseCustomText && sharedStationText.Contains("駅名:大阪") &&
+       !sharedStationText.Contains("大阪用") && stationPresentationRun.ValuePresentations.Count == 0 &&
+       sharedStationPresentation.FontFamily == "JF Dot jiskan24" &&
+       sharedStationPresentation.FontSize == 36 && sharedStationPresentation.TextColor == "#FF12AB34" &&
+       sharedStationPresentation.Bold && sharedStationPresentation.Prefix == "駅名 " &&
+       sharedStationPresentation.Suffix == " 駅" && sharedStationPresentation.CharacterSpacing == 2 &&
+       sharedStationPresentation.VerticalCharacterSpacing == 3,
+    "OuDia駅名の表示テンプレートと書式一式を現在駅から全駅共通へ移行");
+
 var fixedTextSource = new BoardTextRun
 {
     ContentSource = TileContentSource.StaticText, Text = "このフレーム専用", TextColor = "#FF00FFFF"

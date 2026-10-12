@@ -1029,7 +1029,8 @@ public partial class MainWindow : Window
         var templateKey = TileContentResolver.GetTemplateKey(run, _project, _clock.Current.TimeOfDay);
         var useCustomText = UseCustomTextCheck.IsChecked == true;
         run.Text = StaticTextBox.Text;
-        if (run.ContentSource != TileContentSource.StaticText && !string.IsNullOrEmpty(templateKey))
+        if (ProjectStore.UsesValueSpecificTemplate(run.ContentSource) &&
+            !string.IsNullOrEmpty(templateKey))
         {
             if (useCustomText) run.ValueTemplates[templateKey] = StaticTextBox.Text;
             else run.ValueTemplates.Remove(templateKey);
@@ -1038,6 +1039,8 @@ public partial class MainWindow : Window
         else
         {
             run.UseCustomText = useCustomText;
+            if (run.ContentSource == TileContentSource.StationName)
+                run.ValueTemplates.Clear();
         }
         run.BreakBefore = BreakBeforeCheck.IsChecked == true;
         run.Prefix = PrefixBox.Text;
@@ -1053,11 +1056,17 @@ public partial class MainWindow : Window
             ? Math.Clamp(verticalSpacing, -100, 100) : 0;
         // 旧版のカンマ区切り指定は、選択範囲へ挿入する書式構文へ置き換える。
         run.CharacterSpacingOverrides = "";
-        if (run.ContentSource != TileContentSource.StaticText && !string.IsNullOrEmpty(templateKey))
+        if (ProjectStore.UsesValueSpecificPresentation(run.ContentSource) &&
+            !string.IsNullOrEmpty(templateKey))
         {
             run.ValuePresentations[templateKey] = ProjectStore.CaptureTextPresentation(run);
             // 動的な値の書式は値別マップへ保存し、セルの基本書式へ漏らさない。
             ProjectStore.ApplyTextPresentation(run, basePresentation);
+        }
+        else if (run.ContentSource == TileContentSource.StationName)
+        {
+            // 表示文字列のテンプレートは駅別にできるが、文字書式は全駅で共通にする。
+            run.ValuePresentations.Clear();
         }
         if (!run.UseCustomText && run.ContentSource == TileContentSource.Notice)
         {

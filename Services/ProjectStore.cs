@@ -77,6 +77,7 @@ public static class ProjectStore
         for (var index = 0; index < project.ColumnWidths.Count; index++)
             project.ColumnWidths[index] = Math.Max(1, Math.Round(project.ColumnWidths[index], MidpointRounding.AwayFromZero));
         foreach (var scene in project.Scenes) Normalize(scene);
+        MigrateStationNameTemplatesAndPresentations(project);
     }
 
     public static void Normalize(BoardScene scene)
@@ -377,10 +378,50 @@ public static class ProjectStore
         BoardTextRun run, BoardProject project, TimeSpan currentTime)
     {
         run.ValuePresentations ??= [];
+        if (!UsesValueSpecificPresentation(run.ContentSource))
+            return CaptureTextPresentation(run);
         var key = TileContentResolver.GetTemplateKey(run, project, currentTime);
         return !string.IsNullOrEmpty(key) && run.ValuePresentations.TryGetValue(key, out var presentation)
             ? presentation
             : CaptureTextPresentation(run);
+    }
+
+    /// <summary>駅名の書式はOuDiaの駅ごとに分けず、セル共通の書式として扱う。</summary>
+    public static bool UsesValueSpecificPresentation(TileContentSource source) =>
+        source is not TileContentSource.StaticText and not TileContentSource.StationName;
+
+    /// <summary>駅名の表示文字列テンプレートも駅ごとに分けず、セル共通として扱う。</summary>
+    public static bool UsesValueSpecificTemplate(TileContentSource source) =>
+        source is not TileContentSource.StaticText and not TileContentSource.StationName;
+
+    private static void MigrateStationNameTemplatesAndPresentations(BoardProject project)
+    {
+        foreach (var run in project.Scenes
+                     .SelectMany(scene => scene.Frames.Concat(scene.PeriodicFrames))
+                     .SelectMany(frame => frame.Tiles)
+                     .SelectMany(tile => tile.TextRuns)
+                     .Where(run => run.ContentSource == TileContentSource.StationName))
+        {
+            if (run.ValueTemplates.Count > 0)
+            {
+                var template = !string.IsNullOrEmpty(project.OudiaStationName) &&
+                               run.ValueTemplates.TryGetValue(project.OudiaStationName, out var currentTemplate)
+                    ? currentTemplate
+                    : run.ValueTemplates.Values.First();
+                run.Text = template;
+                run.UseCustomText = true;
+                run.ValueTemplates.Clear();
+            }
+            if (run.ValuePresentations.Count > 0)
+            {
+                var presentation = !string.IsNullOrEmpty(project.OudiaStationName) &&
+                                   run.ValuePresentations.TryGetValue(project.OudiaStationName, out var currentPresentation)
+                    ? currentPresentation
+                    : run.ValuePresentations.Values.First();
+                ApplyTextPresentation(run, presentation);
+                run.ValuePresentations.Clear();
+            }
+        }
     }
 
     public static void ApplyTextPresentation(BoardTextRun target, BoardTextPresentation presentation)
