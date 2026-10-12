@@ -361,16 +361,26 @@ public partial class MainWindow : Window
             ClipToBounds = _isEditing
         };
         border.MouseLeftButtonDown += Cell_MouseLeftButtonDown;
-        var layers = new Grid();
+        var layers = new Grid
+        {
+            SnapsToDevicePixels = _project.LedModeEnabled && tile.UseLedEffect,
+            UseLayoutRounding = _project.LedModeEnabled && tile.UseLedEffect
+        };
         var animationType = style.AnimationOverride ?? tile.AnimationType;
+        var normalForegroundImagePath = TileImageResolver.ResolveForegroundPath(
+            tile, _project, _clock.Current.TimeOfDay);
         var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile, animationType,
-            TileImageResolver.ResolveForegroundPath(tile, _project, _clock.Current.TimeOfDay));
-        var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, null, foregroundImagePath, style, ensureTextBlock: !_isEditing);
+            normalForegroundImagePath);
+        var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, null, foregroundImagePath, style,
+            ensureTextBlock: !_isEditing,
+            forceWholeForegroundReplacement: !string.Equals(foregroundImagePath,
+                normalForegroundImagePath, StringComparison.OrdinalIgnoreCase));
         layers.Children.Add(primary.Root);
         var secondaryForegrounds = new List<FrameworkElement>();
         var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
                                 BlinkStateAnimationService.HasCustomStates(tile);
-        if (customBlinkStates && CreateTileImage(tile.AnimationState2ForegroundImagePath, tile) is { } secondForeground)
+        if (customBlinkStates && ForegroundImageContentService.CreateStandaloneImage(
+                tile.AnimationState2ForegroundImagePath, _project, tile) is { } secondForeground)
         {
             secondForeground.Opacity = 0;
             primary.Root.Children.Add(secondForeground);
@@ -385,6 +395,13 @@ public partial class MainWindow : Window
             animationElapsed = _clock.Current.TimeOfDay.TotalSeconds;
         border.ClipToBounds = _isEditing;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
+        if (!_isEditing && animationType != TileAnimationType.Marquee)
+        {
+            if (primary.Text is not null)
+                LedMaskService.SnapContentOrigin(_project, tile, primary.Text, primary.Root);
+            foreach (var foreground in secondaryForegrounds)
+                LedMaskService.SnapContentOrigin(_project, tile, foreground, primary.Root);
+        }
         // 交互表示は第二レイヤーも持つため、従来どおり親レイヤー側でまとめてマスクする。
         var preMaskAnimatedContent = animationType != TileAnimationType.Alternate &&
             (hasInlineAnimation || !_isEditing && animationType is
@@ -425,6 +442,8 @@ public partial class MainWindow : Window
                 case TileAnimationType.Alternate:
                     var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
                     layers.Children.Add(alternate.Root);
+                    if (alternate.Text is not null)
+                        LedMaskService.SnapContentOrigin(_project, tile, alternate.Text, alternate.Root);
                     StartAlternating(primary.Root, alternate.Root, animationInterval, animationElapsed);
                 break;
             }
@@ -444,9 +463,14 @@ public partial class MainWindow : Window
     }
 
     private ContentLayer CreateContentLayer(BoardTile tile, TimeSpan currentTime, string? imagePath, string? foregroundImagePath,
-        EffectiveTileStyle style, bool ensureTextBlock = false)
+        EffectiveTileStyle style, bool ensureTextBlock = false,
+        bool forceWholeForegroundReplacement = false)
     {
-        var root = new Grid();
+        var root = new Grid
+        {
+            SnapsToDevicePixels = _project.LedModeEnabled && tile.UseLedEffect,
+            UseLayoutRounding = _project.LedModeEnabled && tile.UseLedEffect
+        };
         if (CreateTileImage(imagePath, tile) is { } image) root.Children.Add(image);
 
         TimeGlyphImageService.TryResolve(tile, _project, currentTime, out var timeImageRun, out var timeImagePaths);
@@ -464,10 +488,14 @@ public partial class MainWindow : Window
                 Margin = new Thickness(0),
                 Padding = new Thickness(8, 6, 8, 8)
             };
+            var foregroundReplacement = ForegroundImageContentService.CreateReplacementFactory(
+                _project, tile, currentTime, foregroundImagePath, forceWholeForegroundReplacement);
             TextInlineService.Populate(textBlock, tile, _project, currentTime, style,
-                run => ReferenceEquals(run, timeImageRun)
+                run => foregroundReplacement(run) ?? (ReferenceEquals(run, timeImageRun)
                     ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
-                    : null);
+                    : null));
+            if (ForegroundImageContentService.ContainsOnlyForegroundImage(textBlock))
+                textBlock.Padding = new Thickness(0);
             LedMaskService.ApplySourcePixelRasterization(_project, tile, textBlock);
             if (_isEditing)
                 root.Children.Add(new Viewbox
@@ -478,13 +506,7 @@ public partial class MainWindow : Window
             else
                 root.Children.Add(textBlock);
         }
-        var foregroundVisuals = new List<FrameworkElement>();
-        if (CreateTileImage(foregroundImagePath, tile) is { } foreground)
-        {
-            root.Children.Add(foreground);
-            foregroundVisuals.Add(foreground);
-        }
-        return new ContentLayer(root, textBlock, foregroundVisuals);
+        return new ContentLayer(root, textBlock, []);
     }
 
     private ContentLayer CreateLegacyContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style)
@@ -502,7 +524,7 @@ public partial class MainWindow : Window
         var defaultRun = tile.TextRuns.FirstOrDefault();
         TextInlineService.PopulateLiteral(block, text, defaultRun?.FontFamily ?? "Yu Gothic UI", style.FontSize,
             block.Foreground, block.FontWeight, defaultRun?.CharacterSpacing ?? 0,
-            defaultRun?.VerticalCharacterSpacing ?? 0);
+            defaultRun?.VerticalCharacterSpacing ?? 0, _project.LedModeEnabled && tile.UseLedEffect);
         LedMaskService.ApplySourcePixelRasterization(_project, tile, block);
         root.Children.Add(block);
         return new ContentLayer(root, block, []);
@@ -510,7 +532,22 @@ public partial class MainWindow : Window
 
     private void PopulateRuns(TextBlock block, BoardTile tile, TimeSpan currentTime, EffectiveTileStyle style)
     {
-        TextInlineService.Populate(block, tile, _project, currentTime, style);
+        TimeGlyphImageService.TryResolve(tile, _project, currentTime, out var timeImageRun,
+            out var timeImagePaths);
+        var animationType = style.AnimationOverride ?? tile.AnimationType;
+        var normalForegroundPath = TileImageResolver.ResolveForegroundPath(tile, _project, currentTime);
+        var foregroundPath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(
+            tile, animationType, normalForegroundPath);
+        var foregroundReplacement = ForegroundImageContentService.CreateReplacementFactory(
+            _project, tile, currentTime, foregroundPath,
+            !string.Equals(foregroundPath, normalForegroundPath, StringComparison.OrdinalIgnoreCase));
+        TextInlineService.Populate(block, tile, _project, currentTime, style,
+            run => foregroundReplacement(run) ?? (ReferenceEquals(run, timeImageRun)
+                ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
+                : null));
+        block.Padding = ForegroundImageContentService.ContainsOnlyForegroundImage(block)
+            ? new Thickness(0)
+            : new Thickness(8, 6, 8, 8);
     }
 
     private Image? CreateTileImage(string? imagePath, BoardTile tile)
@@ -709,6 +746,8 @@ public partial class MainWindow : Window
             {
                 PopulateRuns(visual.Text, tile, now, style);
                 LedMaskService.ApplySourcePixelRasterization(_project, tile, visual.Text);
+                if (animationType != TileAnimationType.Marquee)
+                    LedMaskService.SnapContentOrigin(_project, tile, visual.Text, visual.Root);
                 _previewTileVisuals[tile] = visual with { Style = style };
             }
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)

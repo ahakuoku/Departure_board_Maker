@@ -44,6 +44,7 @@ internal static class Program
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         ValidateInlineMarkup();
+        ValidateLedPixelAlignmentAndForegroundReplacement();
         ValidateBlinkStateStyles();
         ValidateSvgAndTimeGlyphImages();
         ValidateMarqueeWaitDuration();
@@ -59,7 +60,8 @@ internal static class Program
         ValidateCellAddressSelection(main);
 
         var installedFonts = Fonts.SystemFontFamilies.Select(font => font.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var testFonts = new[] { "Yu Gothic UI", "JF Dot jiskan24", "JF Dot jiskan16" };
+        var testFonts = new[]
+            { "Yu Gothic UI", "HGDot_GothicB24-23", "JF Dot jiskan24", "JF Dot jiskan16" };
         foreach (var font in testFonts.Where(installedFonts.Contains))
         {
             var outputPath = Path.Combine(Path.GetTempPath(),
@@ -393,6 +395,105 @@ internal static class Program
         Console.WriteLine("OK: 点滅2状態の文字色・背景色・前面画像、文字揃え、フレーム間アニメーション継続");
     }
 
+    private static void ValidateLedPixelAlignmentAndForegroundReplacement()
+    {
+        var ledProject = new BoardProject { LedModeEnabled = true };
+        var spacingTile = new BoardTile
+        {
+            UseLedEffect = true,
+            TextRuns =
+            [
+                new BoardTextRun
+                {
+                    Text = "宮内湖東", FontFamily = "HGDot_GothicB24-23", FontSize = 25,
+                    CharacterSpacing = -1
+                }
+            ]
+        };
+        var spacingBlock = new TextBlock();
+        TextInlineService.Populate(spacingBlock, spacingTile, ledProject, TimeSpan.Zero,
+            new EffectiveTileStyle("#FFFFFFFF", "#FF000000", 25, false));
+        spacingBlock.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        spacingBlock.Arrange(new Rect(0, 0, Math.Ceiling(spacingBlock.DesiredSize.Width),
+            Math.Ceiling(spacingBlock.DesiredSize.Height)));
+        var characters = spacingBlock.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()
+            .Select(inline => inline.Child).OfType<TextBlock>().ToList();
+        if (characters.Count != 4 || characters.Any(character =>
+                Math.Abs(character.Width - Math.Round(character.Width)) > 0.001 ||
+                Math.Abs(character.Margin.Right - Math.Round(character.Margin.Right)) > 0.001))
+            throw new InvalidOperationException("LED文字の字幅・カーニングが論理1pxへ揃っていません。");
+        var centeredHost = new Grid { Width = 144, Height = 24 };
+        var centeredContent = new Border
+        {
+            Width = 81, Height = 23,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        centeredHost.Children.Add(centeredContent);
+        centeredHost.Measure(new Size(144, 24));
+        centeredHost.Arrange(new Rect(0, 0, 144, 24));
+        LedMaskService.SnapContentOrigin(ledProject, spacingTile, centeredContent, centeredHost);
+        var centeredOrigin = centeredContent.TranslatePoint(new Point(0, 0), centeredHost);
+        var originCorrection = centeredContent.RenderTransform as TranslateTransform;
+        var correctedX = centeredOrigin.X + (originCorrection?.X ?? 0);
+        var correctedY = centeredOrigin.Y + (originCorrection?.Y ?? 0);
+        if (Math.Abs(correctedX - Math.Round(correctedX)) > 0.001 ||
+            Math.Abs(correctedY - Math.Round(correctedY)) > 0.001)
+            throw new InvalidOperationException(
+                $"中央揃えの文字原点がLEDの論理1pxへ揃っていません。origin={centeredOrigin}, " +
+                $"transform={centeredContent.RenderTransform}");
+
+        var directory = Path.Combine(Path.GetTempPath(), $"departure-board-foreground-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var imagePath = Path.Combine(directory, "type.svg");
+            File.WriteAllText(imagePath,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"24\"><text x=\"0\" y=\"20\">普通</text></svg>");
+            var destinationRun = new BoardTextRun
+                { ContentSource = TileContentSource.Destination, Text = "{value}", UseCustomText = true };
+            var suffixRun = new BoardTextRun { Text = " 接続" };
+            var imageTile = new BoardTile
+            {
+                UseLedEffect = true,
+                UseContentSpecificImages = true,
+                TextRuns = [destinationRun, suffixRun]
+            };
+            var imageProject = new BoardProject
+            {
+                LedModeEnabled = true,
+                Departures = [new Departure { DepartureTime = TimeSpan.FromHours(1), Destination = "新府" }]
+            };
+            imageTile.ForegroundImagePathsByValue[
+                TileImageResolver.GetValueKey(destinationRun, imageProject, TimeSpan.Zero)] = imagePath;
+            var replacement = ForegroundImageContentService.CreateReplacementFactory(
+                imageProject, imageTile, TimeSpan.Zero,
+                TileImageResolver.ResolveForegroundPath(imageTile, imageProject, TimeSpan.Zero));
+            var imageBlock = new TextBlock();
+            TextInlineService.Populate(imageBlock, imageTile, imageProject, TimeSpan.Zero,
+                new EffectiveTileStyle("#FFFFFFFF", "#FF000000", 24, false), replacement);
+            var inlineImages = imageBlock.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()
+                .Select(inline => inline.Child).OfType<Image>().ToList();
+            var remainingText = string.Concat(imageBlock.Inlines.Select(inline => inline switch
+            {
+                System.Windows.Documents.Run run => run.Text,
+                System.Windows.Documents.InlineUIContainer { Child: TextBlock character } => character.Text,
+                _ => ""
+            }));
+            if (inlineImages.Count != 1 || Math.Abs(inlineImages[0].Width - 64) > 0.001 ||
+                Math.Abs(inlineImages[0].Height - 24) > 0.001 || remainingText != " 接続")
+                throw new InvalidOperationException(
+                    $"前面画像を対応文字列の代替として配置できませんでした。images={inlineImages.Count}, " +
+                    $"size={(inlineImages.Count > 0 ? $"{inlineImages[0].Width}x{inlineImages[0].Height}" : "-")}, " +
+                    $"text={remainingText}");
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+        Console.WriteLine("OK: LED文字のカーニングを論理1pxへ固定、前面画像を文字列として配置");
+    }
+
     private static void ValidateSvgAndTimeGlyphImages()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"departure-board-svg-{Guid.NewGuid():N}");
@@ -477,7 +578,18 @@ internal static class Program
             LedScale = 8,
             LedDotDiameter = project.LedDotDiameter
         };
-        var tile = new BoardTile { UseLedEffect = true };
+        var tile = new BoardTile
+        {
+            UseLedEffect = true,
+            TextRuns =
+            [
+                new BoardTextRun
+                {
+                    Text = "鵜渡宮 仏鉄新府", FontFamily = fontFamily, FontSize = 25,
+                    TextColor = "#FFFFA000", CharacterSpacing = -1
+                }
+            ]
+        };
         var source = new Grid
         {
             Width = 160,
@@ -487,16 +599,14 @@ internal static class Program
         };
         var text = new TextBlock
         {
-            Text = "通過 18:27",
             Foreground = Brushes.Orange,
-            FontFamily = new FontFamily(fontFamily),
-            FontSize = 24,
-            FontWeight = FontWeights.Normal,
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.NoWrap
         };
+        TextInlineService.Populate(text, tile, renderProject, TimeSpan.Zero,
+            new EffectiveTileStyle("#FFFFA000", "#FF000000", 25, false));
         LedMaskService.ApplySourcePixelRasterization(renderProject, tile, text);
         source.Children.Add(text);
         LedMaskService.ApplyCellMask(renderProject, tile, source);
@@ -505,6 +615,7 @@ internal static class Program
         host.Measure(new Size(host.Width, host.Height));
         host.Arrange(new Rect(0, 0, host.Width, host.Height));
         host.UpdateLayout();
+        LedMaskService.SnapContentOrigin(renderProject, tile, text, source);
 
         var bitmap = new RenderTargetBitmap((int)host.Width, (int)host.Height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(host);

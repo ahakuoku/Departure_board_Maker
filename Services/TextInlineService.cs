@@ -60,7 +60,7 @@ public static class TextInlineService
                 continue;
             }
             AddMarkupText(block, value, baseStyle, presentation.CharacterSpacingOverrides,
-                currentTime.TotalSeconds);
+                currentTime.TotalSeconds, project.LedModeEnabled && tile.UseLedEffect);
         }
         if (hasVerticalSpacing)
         {
@@ -76,13 +76,13 @@ public static class TextInlineService
 
     public static void PopulateLiteral(TextBlock block, string? text, string fontFamily, double fontSize,
         Brush foreground, FontWeight fontWeight, double characterSpacing = 0,
-        double verticalCharacterSpacing = 0)
+        double verticalCharacterSpacing = 0, bool snapToLogicalPixels = false)
     {
         var value = text ?? "";
         block.Inlines.Clear();
         AddMarkupText(block, value,
             new InlineStyle(new FontFamily(fontFamily), Math.Max(1, fontSize), foreground, fontWeight,
-                characterSpacing, 0), "", 0);
+                characterSpacing, 0), "", 0, snapToLogicalPixels);
         if (Math.Abs(verticalCharacterSpacing) > 0.001)
         {
             block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -146,14 +146,14 @@ public static class TextInlineService
     }
 
     private static void AddMarkupText(TextBlock block, string value, InlineStyle baseStyle,
-        string legacySpacingOverrides, double animationElapsedSeconds)
+        string legacySpacingOverrides, double animationElapsedSeconds, bool snapToLogicalPixels)
     {
         var overrides = legacySpacingOverrides.Replace('、', ',').Split(',', StringSplitOptions.None);
         var hasLegacyOverrides = !string.IsNullOrWhiteSpace(legacySpacingOverrides);
         var characterIndex = 0;
         foreach (var segment in ParseMarkup(value, baseStyle))
             AddSegment(block, segment.Text, segment.Style, overrides, hasLegacyOverrides,
-                animationElapsedSeconds, ref characterIndex);
+                animationElapsedSeconds, snapToLogicalPixels, ref characterIndex);
     }
 
     private static IEnumerable<StyledSegment> ParseMarkup(string text, InlineStyle baseStyle)
@@ -225,7 +225,8 @@ public static class TextInlineService
     }
 
     private static void AddSegment(TextBlock block, string text, InlineStyle style, string[] legacyOverrides,
-        bool hasLegacyOverrides, double animationElapsedSeconds, ref int characterIndex)
+        bool hasLegacyOverrides, double animationElapsedSeconds, bool snapToLogicalPixels,
+        ref int characterIndex)
     {
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
         var lines = normalized.Split('\n');
@@ -233,12 +234,13 @@ public static class TextInlineService
         {
             if (lineIndex > 0) block.Inlines.Add(new LineBreak());
             AddLine(block, lines[lineIndex], style, legacyOverrides, hasLegacyOverrides,
-                animationElapsedSeconds, ref characterIndex);
+                animationElapsedSeconds, snapToLogicalPixels, ref characterIndex);
         }
     }
 
     private static void AddLine(TextBlock block, string text, InlineStyle style, string[] legacyOverrides,
-        bool hasLegacyOverrides, double animationElapsedSeconds, ref int characterIndex)
+        bool hasLegacyOverrides, double animationElapsedSeconds, bool snapToLogicalPixels,
+        ref int characterIndex)
     {
         if (!hasLegacyOverrides && Math.Abs(style.CharacterSpacing) < 0.001 &&
             style.BlinkIntervalSeconds <= 0)
@@ -260,6 +262,8 @@ public static class TextInlineService
             if (hasLegacyOverrides && characterIndex < legacyOverrides.Length &&
                 double.TryParse(legacyOverrides[characterIndex], NumberStyles.Float, CultureInfo.InvariantCulture, out var custom))
                 spacing = Math.Clamp(custom, -100, 100);
+            if (snapToLogicalPixels)
+                spacing = Math.Round(spacing, MidpointRounding.AwayFromZero);
             var character = new TextBlock
             {
                 Text = enumerator.GetTextElement(),
@@ -269,8 +273,19 @@ public static class TextInlineService
                 FontWeight = style.FontWeight,
                 Padding = new Thickness(0),
                 Margin = new Thickness(0, 0, spacing, 0),
-                TextWrapping = TextWrapping.NoWrap
+                TextWrapping = TextWrapping.NoWrap,
+                SnapsToDevicePixels = snapToLogicalPixels,
+                UseLayoutRounding = snapToLogicalPixels
             };
+            if (snapToLogicalPixels)
+            {
+                TextOptions.SetTextRenderingMode(character, TextRenderingMode.Aliased);
+                TextOptions.SetTextFormattingMode(character, TextFormattingMode.Display);
+                character.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                // 文字ごとの小数幅を累積させない。各字形の送り幅を拡大前の整数pxで
+                // 確定することで、後続文字とLEDドットの位相を常に一致させる。
+                character.Width = Math.Max(1, Math.Ceiling(character.DesiredSize.Width));
+            }
             if (style.BlinkIntervalSeconds > 0)
             {
                 var interval = TimeSpan.FromSeconds(style.BlinkIntervalSeconds);

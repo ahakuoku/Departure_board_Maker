@@ -39,6 +39,12 @@ public static class BlinkStateAnimationService
                 var brush = new SolidColorBrush(first);
                 ApplySharedTextBrush(text, brush);
                 AnimateColor(brush, first, second, interval, discrete, elapsedSeconds);
+                // 前面画像は文字runの代替としてTextBlock内に置かれる。文字色だけを
+                // アニメーションする場合でも、2状態画像は従来どおり相互に切り替える。
+                if (!string.IsNullOrWhiteSpace(tile.AnimationState1ForegroundImagePath) ||
+                    !string.IsNullOrWhiteSpace(tile.AnimationState2ForegroundImagePath))
+                    foreach (var image in GetInlineImages(text))
+                        AnimateOpacity(image, 1, 0, interval, discrete, elapsedSeconds);
             }
             else
             {
@@ -68,6 +74,11 @@ public static class BlinkStateAnimationService
         block.Foreground = brush;
         foreach (var inline in block.Inlines) ApplySharedTextBrush(inline, brush);
     }
+
+    private static IEnumerable<UIElement> GetInlineImages(TextBlock block) => block.Inlines
+        .OfType<InlineUIContainer>()
+        .Select(inline => inline.Child)
+        .OfType<Image>();
 
     private static void ApplySharedTextBrush(Inline inline, Brush brush)
     {

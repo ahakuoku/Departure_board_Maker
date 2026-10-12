@@ -42,6 +42,22 @@ public static class TileImageResolver
         ResolveForRun(tile.ForegroundImagePath, tile.ForegroundImagePathsByValue,
             tile.ForegroundImagePathsByContent, tile, run, project, currentTime);
 
+    /// <summary>
+    /// 指定した文字列に直接割り当てられた前面画像を取得する。
+    /// 戻り値は割り当て自体の有無を表し、空パスは「この値では画像を使わない」を表す。
+    /// </summary>
+    public static bool TryResolveMappedForegroundPath(BoardTile tile, BoardTextRun run,
+        BoardProject project, TimeSpan currentTime, out string? path)
+    {
+        path = null;
+        if (!tile.UseContentSpecificImages || tile.ForegroundImagePathsByValue is null ||
+            !tile.ForegroundImagePathsByValue.TryGetValue(GetValueKey(run, project, currentTime),
+                out var mapped))
+            return false;
+        path = EmptyToNull(mapped);
+        return true;
+    }
+
     public static string GetValueKey(BoardTextRun run, BoardProject project, TimeSpan currentTime) =>
         GetValueKey(run.ContentSource, run.ContentSource == TileContentSource.StaticText
             ? TileContentResolver.Resolve(run, project, currentTime)

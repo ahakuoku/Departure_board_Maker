@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Collections.Concurrent;
+using System.Windows.Threading;
 using DepartureBoardSimulator.Models;
 
 namespace DepartureBoardSimulator.Services;
@@ -82,6 +83,38 @@ public static class LedMaskService
         // 文字は生成時に等倍ラスタライズ済み。ここでは画像のレイアウト寸法を変えず、
         // マスク込みの描画結果だけを一度キャッシュして移動できる状態にする。
         ApplyCellMask(project, tile, visual);
+    }
+
+    /// <summary>
+    /// 中央／右揃えで生じる0.5px単位の配置を、セル内の論理整数pxへ補正する。
+    /// 文字幅だけでなく表示原点も揃えないと、LEDマスクとの位相が1pxずれて見える。
+    /// </summary>
+    public static void SnapContentOrigin(BoardProject project, BoardTile tile,
+        FrameworkElement visual, UIElement ancestor)
+    {
+        if (!project.LedModeEnabled || !tile.UseLedEffect) return;
+
+        void Snap()
+        {
+            if (!visual.IsArrangeValid || !ancestor.IsAncestorOf(visual)) return;
+            // 再解決前の補正値を含めず、現在のレイアウト座標から毎回計算し直す。
+            visual.RenderTransform = null;
+            var origin = visual.TranslatePoint(new Point(0, 0), ancestor);
+            var snappedX = Math.Round(origin.X, MidpointRounding.AwayFromZero);
+            var snappedY = Math.Round(origin.Y, MidpointRounding.AwayFromZero);
+            var offsetX = snappedX - origin.X;
+            var offsetY = snappedY - origin.Y;
+            if (Math.Abs(offsetX) < 0.001 && Math.Abs(offsetY) < 0.001)
+            {
+                visual.RenderTransform = null;
+                return;
+            }
+            visual.RenderTransform = new TranslateTransform(offsetX, offsetY);
+        }
+
+        if (visual.IsArrangeValid && ancestor.IsAncestorOf(visual)) Snap();
+        else if (!visual.IsLoaded) visual.Loaded += (_, _) => Snap();
+        else visual.Dispatcher.BeginInvoke(Snap, DispatcherPriority.Loaded);
     }
 
     private static DrawingBrush CreateDotBrush(double diameter)
