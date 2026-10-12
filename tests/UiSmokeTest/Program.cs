@@ -266,6 +266,33 @@ internal static class Program
         if (!Equals(partialBlinkBlock.Tag, "常時[blink=0.5]点滅[/blink]常時"))
             throw new InvalidOperationException("改行を含む部分点滅セルが定期更新で再作成されます。");
 
+        var emptyAffixProject = new BoardProject
+        {
+            Departures = [new Departure { DepartureTime = TimeSpan.FromHours(1), Remarks = "" }]
+        };
+        var emptyAffixTile = new BoardTile
+        {
+            TextRuns =
+            [
+                new BoardTextRun
+                {
+                    ContentSource = TileContentSource.Remarks,
+                    UseCustomText = true,
+                    Text = "カスタム本文",
+                    Prefix = "前置",
+                    Suffix = "後置"
+                }
+            ]
+        };
+        var emptyAffixBlock = new TextBlock();
+        var emptyAffixText = TextInlineService.Populate(emptyAffixBlock, emptyAffixTile, emptyAffixProject,
+            TimeSpan.Zero, new EffectiveTileStyle("#FFFFFFFF", "#FF000000", 28, false, null, 1));
+        var renderedEmptyAffixText = string.Concat(emptyAffixBlock.Inlines
+            .OfType<System.Windows.Documents.Run>().Select(run => run.Text));
+        if (emptyAffixText.Length != 0 || renderedEmptyAffixText.Length != 0 ||
+            !Equals(emptyAffixBlock.Tag, ""))
+            throw new InvalidOperationException("元本文が空なのにカスタム本文または前置・後置文字が描画されました。");
+
         var verticalBlock = new TextBlock();
         var verticalTile = new BoardTile
         {
@@ -318,6 +345,7 @@ internal static class Program
             throw new InvalidOperationException("軽量スクロールが整数px単位または指定速度になっていません。");
         Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・太字・字間・点滅）");
         Console.WriteLine("OK: 改行を含む文字列の部分点滅と再描画時の点滅位相維持");
+        Console.WriteLine("OK: 空本文のカスタム表示・前置文字・後置文字の非表示");
         Console.WriteLine("OK: 文字全体の縦字間");
         Console.WriteLine("OK: 同一セル内の列車種別ごとの文字色分離");
         Console.WriteLine("OK: キーフレームを大量生成しないLEDスクロールの整数px移動");
