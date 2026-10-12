@@ -130,13 +130,14 @@ Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSo
     "通過列車の遅延時分は空欄表示");
 informationProject.Departures[0].IsPassing = false;
 informationProject.DelayDisplayThresholdMinutes = 2;
+informationProject.Departures[0].DelaySeconds = 119;
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "定刻" &&
        TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "" &&
        TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "10:00",
-    "閾値を超過しない遅延を表示上は定刻扱い");
-informationProject.Departures[0].DelaySeconds = 121;
+    "閾値未満の遅延を表示上は定刻扱い");
+informationProject.Departures[0].DelaySeconds = 120;
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "2分",
-    "分単位の閾値を超えた遅延を分まで表示");
+    "分単位の閾値と同値の遅延を遅延扱いで表示");
 informationProject.UseMajorDelayDisplay = true;
 informationProject.MajorDelayThresholdMinutes = 2;
 informationProject.DelayDisplayThresholdMinutes = 0;

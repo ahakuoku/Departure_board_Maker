@@ -18,7 +18,7 @@ public sealed class BoardProject
     public List<DeparturePhaseRule> DeparturePhaseRules { get; set; } = [];
     public List<Departure> Departures { get; set; } = [];
     public int DepartureRowAdvanceSeconds { get; set; } = 5;
-    /// <summary>この分数を超える遅延だけを表示上の遅延として扱う。運行順序には影響しない。</summary>
+    /// <summary>この分数以上の遅延だけを表示上の遅延として扱う。運行順序には影響しない。</summary>
     public int DelayDisplayThresholdMinutes { get; set; }
     /// <summary>遅延時分の秒部分を省略し、分までで表示する。</summary>
     public bool ShowDelayInWholeMinutes { get; set; } = true;

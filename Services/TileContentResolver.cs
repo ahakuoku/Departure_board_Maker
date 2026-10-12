@@ -233,8 +233,12 @@ public static class TileContentResolver
             ? "大幅遅れ"
             : $"約{FormatDelayDuration(project, departure)}遅れ";
 
-    public static bool IsDisplayDelay(BoardProject? project, Departure departure) =>
-        departure.EffectiveDelaySeconds > Math.Max(0, project?.DelayDisplayThresholdMinutes ?? 0) * 60;
+    public static bool IsDisplayDelay(BoardProject? project, Departure departure)
+    {
+        var delaySeconds = departure.EffectiveDelaySeconds;
+        return delaySeconds > 0 &&
+               delaySeconds >= Math.Max(0, project?.DelayDisplayThresholdMinutes ?? 0) * 60;
+    }
 
     public static bool IsMajorDisplayDelay(BoardProject? project, Departure departure) =>
         project?.UseMajorDelayDisplay == true &&

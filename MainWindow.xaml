@@ -471,7 +471,7 @@
             <TextBlock Text="分以上は「大幅」と表示" Foreground="White" VerticalAlignment="Center"/>
           </StackPanel>
           <Button Click="ApplyDelayThreshold_Click" Padding="7,3" Margin="0,6,0,0">遅延表示設定を適用</Button>
-          <TextBlock Text="閾値を超えた場合だけ遅延表示になります。列車の表示順には影響しません。"
+          <TextBlock Text="閾値以上の場合に遅延表示になります。列車の表示順には影響しません。"
                      Foreground="#AAAAAA" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
 
           <TextBlock Text="列車ごとの内容編集" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
