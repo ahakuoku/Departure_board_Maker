@@ -156,6 +156,10 @@ public sealed class BoardFrame
     public int PeriodicPriority { get; set; }
     /// <summary>-1 は全行、0 以上はその行だけをこのフレームで差し替える。</summary>
     public int TargetRow { get; set; } = -1;
+    /// <summary>行指定の割り込み中、対象行以降の通常表示を1行下へ送る。</summary>
+    public bool ShiftRowsDownOnInterrupt { get; set; }
+    /// <summary>割り込み対象行から何行分の通常表示を繰り下げるか。</summary>
+    public int ShiftRowsDownCount { get; set; } = 1;
     public bool WaitForMarqueeCompletion { get; set; }
     public string RequiredPhaseRuleId { get; set; } = "";
     /// <summary>このフレーム終了を基準に同期させる行。-1 は同期なし。</summary>

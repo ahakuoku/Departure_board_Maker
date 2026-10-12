@@ -63,47 +63,49 @@ public partial class BoardPreviewControl : UserControl
             PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths.ElementAtOrDefault(column) is > 0 and var width ? width : 180) });
 
         var activeTiles = FrameSequenceEngine.GetActiveTiles(_scene, _project, currentTime)
-            .Where(item => item.Tile.Row >= 0 && item.Tile.Row < _project.Rows &&
+            .Where(item => item.LayoutRow >= 0 && item.LayoutRow < _project.Rows &&
                            item.Tile.Column >= 0 && item.Tile.Column < _project.Columns)
             .OrderBy(item => item.Tile.Layer).ToList();
         var backgrounds = new Dictionary<BoardTile, Border>();
         foreach (var item in activeTiles)
         {
             var tile = item.Tile;
-            var background = CreateTileBackground(tile, currentTime);
+            var background = CreateTileBackground(tile, currentTime, item.LayoutRow);
             backgrounds[tile] = background;
-            PlaceTile(background, tile);
+            PlaceTile(background, tile, item.LayoutRow);
             Panel.SetZIndex(background, tile.Layer);
             PreviewGrid.Children.Add(background);
         }
         foreach (var item in activeTiles)
         {
             var tile = item.Tile;
-            var visual = CreateTile(tile, currentTime, backgrounds[tile], item.Frame);
-            PlaceTile(visual, tile);
+            var visual = CreateTile(tile, currentTime, backgrounds[tile], item.Frame, item.LayoutRow);
+            PlaceTile(visual, tile, item.LayoutRow);
             Panel.SetZIndex(visual, 10000 + tile.Layer);
             PreviewGrid.Children.Add(visual);
         }
     }
 
-    private void PlaceTile(UIElement visual, BoardTile tile)
+    private void PlaceTile(UIElement visual, BoardTile tile, int displayRow)
     {
-        Grid.SetRow(visual, tile.Row);
+        Grid.SetRow(visual, displayRow);
         Grid.SetColumn(visual, tile.Column);
-        Grid.SetRowSpan(visual, Math.Min(tile.RowSpan, _project!.Rows - tile.Row));
+        Grid.SetRowSpan(visual, Math.Min(tile.RowSpan, _project!.Rows - displayRow));
         Grid.SetColumnSpan(visual, Math.Min(tile.ColumnSpan, _project.Columns - tile.Column));
     }
 
-    private Border CreateTileBackground(BoardTile tile, TimeSpan currentTime)
+    private Border CreateTileBackground(BoardTile tile, TimeSpan currentTime, int displayRow)
     {
         var style = TileStyleResolver.Resolve(tile, _project!, currentTime);
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
-        if (CreateImage(TileImageResolver.ResolveBackgroundPath(tile, _project!, currentTime), tile) is { } image) border.Child = image;
+        if (CreateImage(TileImageResolver.ResolveBackgroundPath(tile, _project!, currentTime), tile,
+                displayRow) is { } image) border.Child = image;
         LedMaskService.ApplyCellMask(_project!, tile, border);
         return border;
     }
 
-    private Border CreateTile(BoardTile tile, TimeSpan currentTime, Border background, BoardFrame frame)
+    private Border CreateTile(BoardTile tile, TimeSpan currentTime, Border background, BoardFrame frame,
+        int displayRow)
     {
         var style = TileStyleResolver.Resolve(tile, _project!, currentTime);
         var border = new Border
@@ -124,7 +126,7 @@ public partial class BoardPreviewControl : UserControl
         var primary = CreateContentLayer(tile, currentTime, null,
             foregroundImagePath, style, true,
             !string.Equals(foregroundImagePath, normalForegroundImagePath,
-                StringComparison.OrdinalIgnoreCase));
+                StringComparison.OrdinalIgnoreCase), displayRow);
         layers.Children.Add(primary.Root);
         var secondaryForegrounds = new List<FrameworkElement>();
         var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
@@ -197,7 +199,8 @@ public partial class BoardPreviewControl : UserControl
                     StartBlink(primary.Root, animationInterval, true, animationElapsed);
                 break;
             case TileAnimationType.Alternate:
-                var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
+                var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath,
+                    style, displayRow);
                 layers.Children.Add(alternate.Root);
                 if (alternate.Text is not null)
                     LedMaskService.SnapContentOrigin(_project!, tile, alternate.Text, alternate.Root);
@@ -216,14 +219,14 @@ public partial class BoardPreviewControl : UserControl
 
     private ContentLayer CreateContentLayer(BoardTile tile, TimeSpan currentTime, string? imagePath,
         string? foregroundImagePath, EffectiveTileStyle style, bool ensureText,
-        bool forceWholeForegroundReplacement = false)
+        bool forceWholeForegroundReplacement = false, int? displayRow = null)
     {
         var root = new Grid
         {
             SnapsToDevicePixels = _project!.LedModeEnabled && tile.UseLedEffect,
             UseLayoutRounding = _project.LedModeEnabled && tile.UseLedEffect
         };
-        if (CreateImage(imagePath, tile) is { } image) root.Children.Add(image);
+        if (CreateImage(imagePath, tile, displayRow ?? tile.Row) is { } image) root.Children.Add(image);
         TimeGlyphImageService.TryResolve(tile, _project!, currentTime, out var timeImageRun, out var timeImagePaths);
         TextBlock? block = null;
         if (ensureText || tile.TextRuns.Count > 0)
@@ -252,10 +255,11 @@ public partial class BoardPreviewControl : UserControl
         return new ContentLayer(root, block, []);
     }
 
-    private ContentLayer CreateLegacyContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style)
+    private ContentLayer CreateLegacyContentLayer(BoardTile tile, string? text, string? imagePath,
+        EffectiveTileStyle style, int? displayRow = null)
     {
         var root = new Grid();
-        if (CreateImage(imagePath, tile) is { } image) root.Children.Add(image);
+        if (CreateImage(imagePath, tile, displayRow ?? tile.Row) is { } image) root.Children.Add(image);
         var block = new TextBlock
         {
             Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
@@ -295,10 +299,10 @@ public partial class BoardPreviewControl : UserControl
             : new Thickness(8, 6, 8, 8);
     }
 
-    private Image? CreateImage(string? path, BoardTile tile)
+    private Image? CreateImage(string? path, BoardTile tile, int displayRow)
     {
         var width = _project!.ColumnWidths.Skip(tile.Column).Take(tile.ColumnSpan).Sum();
-        var height = _project.RowHeights.Skip(tile.Row).Take(tile.RowSpan).Sum();
+        var height = _project.RowHeights.Skip(displayRow).Take(tile.RowSpan).Sum();
         var source = ImageAssetService.Load(path, width, height);
         if (source is null) return null;
         var image = new Image { Source = source, Stretch = Stretch.Fill };
@@ -551,9 +555,10 @@ public partial class BoardPreviewControl : UserControl
         foreach (var value in project.RowHeights) hash.Add(value);
         foreach (var value in project.ColumnWidths) hash.Add(value);
         hash.Add(project.LedModeEnabled); hash.Add(project.LedScale); hash.Add(project.LedDotDiameter);
-        foreach (var tile in FrameSequenceEngine.GetActiveTiles(scene, project, currentTime).Select(item => item.Tile))
+        foreach (var item in FrameSequenceEngine.GetActiveTiles(scene, project, currentTime))
         {
-            hash.Add(tile.Row); hash.Add(tile.Column); hash.Add(tile.RowSpan); hash.Add(tile.ColumnSpan); hash.Add(tile.Layer); hash.Add(tile.UseLedEffect);
+            var tile = item.Tile;
+            hash.Add(item.LayoutRow); hash.Add(tile.Column); hash.Add(tile.RowSpan); hash.Add(tile.ColumnSpan); hash.Add(tile.Layer); hash.Add(tile.UseLedEffect);
             hash.Add(tile.ImagePath); hash.Add(tile.ForegroundImagePath); hash.Add(tile.Text); hash.Add(tile.ContentSource); hash.Add(tile.DepartureOffset);
             hash.Add(tile.UseContentSpecificImages);
             hash.Add(tile.UseTimeGlyphForegroundImages);

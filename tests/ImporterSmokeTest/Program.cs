@@ -1029,6 +1029,66 @@ Assert(rowTiles.Count == 3 && rowTiles.Count(item => item.Tile.Row == 0) == 1 &&
        rowTiles.Count(item => item.Tile.Row == 1) == 1 && rowTiles.Count(item => item.Tile.Row == 2) == 1,
     "全行フレームを行専用フレームで合成");
 
+var shiftPhaseRule = new DeparturePhaseRule
+    { Id = "shift-phase", RelativeStartSeconds = -60, RelativeEndSeconds = 0 };
+var shiftNormalFrame = new BoardFrame
+{
+    Name = "通常3段", DurationSeconds = 100,
+    Tiles =
+    [
+        new BoardTile { Row = 0, TextRuns = [new BoardTextRun { Text = "通常1段目" }] },
+        new BoardTile { Row = 1, TextRuns = [new BoardTextRun { Text = "通常2段目" }] },
+        new BoardTile { Row = 2, TextRuns = [new BoardTextRun { Text = "通常3段目" }] },
+        new BoardTile { Row = 3, TextRuns = [new BoardTextRun { Text = "通常4段目" }] }
+    ]
+};
+var shiftPhaseFrame = new BoardFrame
+{
+    Name = "2段目割込み", TargetRow = 1, RequiredPhaseRuleId = shiftPhaseRule.Id,
+    ShiftRowsDownOnInterrupt = true, ShiftRowsDownCount = 2,
+    Tiles = [new BoardTile { Row = 1, TextRuns = [new BoardTextRun { Text = "割込み" }] }]
+};
+var shiftScene = new BoardScene { Frames = [shiftNormalFrame, shiftPhaseFrame] };
+var shiftProject = new BoardProject
+{
+    Rows = 4, Columns = 1, RowHeights = [40, 40, 40, 40], ColumnWidths = [200],
+    Scenes = [shiftScene], DeparturePhaseRules = [shiftPhaseRule],
+    Departures = [new Departure { DepartureTime = new TimeSpan(10, 0, 0) }]
+};
+var shiftedPhaseTiles = FrameSequenceEngine.GetActiveTiles(
+    shiftScene, shiftProject, new TimeSpan(9, 59, 30));
+Assert(shiftedPhaseTiles.Count == 4 &&
+       shiftedPhaseTiles.Any(item => item.LayoutRow == 0 && item.Tile.TextRuns[0].Text == "通常1段目") &&
+       shiftedPhaseTiles.Any(item => item.LayoutRow == 1 && item.Tile.TextRuns[0].Text == "割込み") &&
+       shiftedPhaseTiles.Any(item => item.LayoutRow == 2 && item.Tile.TextRuns[0].Text == "通常2段目") &&
+       shiftedPhaseTiles.Any(item => item.LayoutRow == 3 && item.Tile.TextRuns[0].Text == "通常3段目") &&
+       shiftedPhaseTiles.All(item => item.Tile.TextRuns[0].Text != "通常4段目"),
+    "2段目の運行フェーズ割込み時に指定した2行を繰り下げ");
+shiftPhaseFrame.ShiftRowsDownCount = 1;
+var oneRowShiftedTiles = FrameSequenceEngine.GetActiveTiles(
+    shiftScene, shiftProject, new TimeSpan(9, 59, 30));
+Assert(oneRowShiftedTiles.Any(item => item.LayoutRow == 2 && item.Tile.TextRuns[0].Text == "通常2段目") &&
+       oneRowShiftedTiles.Any(item => item.LayoutRow == 3 && item.Tile.TextRuns[0].Text == "通常4段目") &&
+       oneRowShiftedTiles.All(item => item.Tile.TextRuns[0].Text != "通常3段目"),
+    "割込み時に繰り下げる通常行数を1行へ制限");
+shiftPhaseFrame.ShiftRowsDownCount = 2;
+var shiftPeriodicFrame = ProjectStore.CloneFrame(shiftPhaseFrame);
+shiftPeriodicFrame.RequiredPhaseRuleId = "";
+shiftPeriodicFrame.PeriodicIntervalSeconds = 10;
+shiftPeriodicFrame.DurationSeconds = 2;
+var shiftPeriodicScene = new BoardScene
+    { Frames = [shiftNormalFrame], PeriodicFrames = [shiftPeriodicFrame] };
+var shiftedPeriodicTiles = FrameSequenceEngine.GetActiveTiles(
+    shiftPeriodicScene, shiftProject, TimeSpan.FromSeconds(0.5));
+Assert(shiftedPeriodicTiles.Any(item => item.LayoutRow == 1 && item.Frame == shiftPeriodicFrame) &&
+       shiftedPeriodicTiles.Any(item => item.LayoutRow == 2 && item.Tile.TextRuns[0].Text == "通常2段目"),
+    "2段目の定期割込み時に通常2段目を3段目へ繰り下げ");
+var restoredShiftProject = ProjectStore.Deserialize(ProjectStore.Serialize(shiftProject));
+Assert(restoredShiftProject.Scenes[0].Frames[1].ShiftRowsDownOnInterrupt,
+    "割込み時の行繰り下げ設定を保存復元");
+Assert(restoredShiftProject.Scenes[0].Frames[1].ShiftRowsDownCount == 2,
+    "割込み時に繰り下げる通常行数を保存復元");
+
 var scrollingFrame = new BoardFrame { DurationSeconds = 1, WaitForMarqueeCompletion = true, Tiles =
 [
     new BoardTile { Column = 0, AnimationType = TileAnimationType.Marquee, ScrollSpeed = 20,
@@ -1176,6 +1236,8 @@ Assert(phaseStyle.AnimationOverride == TileAnimationType.BlinkDiscrete &&
 phaseProject.DeparturePhaseRules[1].HideDeparture = true;
 Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Destination }, phaseProject, new TimeSpan(10, 4, 40)) == "",
     "行を保持したまま運行フェーズ中の列車を非表示");
+Assert(TileImageResolver.ResolveForegroundPath(phaseImageTile, phaseProject, new TimeSpan(10, 4, 40)) is null,
+    "運行フェーズで文字が非表示になった列車の前面画像も非表示");
 Assert(TileContentResolver.GetUpcoming(phaseProject, new TimeSpan(10, 4, 40)).First() == delayedDeparture,
     "フェーズ非表示中も列車行を保持");
 

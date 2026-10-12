@@ -8,7 +8,10 @@ using System.Threading;
 namespace DepartureBoardSimulator.Services;
 
 public sealed record ActiveFrameSelection(BoardFrame Frame, int TargetRow);
-public sealed record ActiveFrameTile(BoardFrame Frame, BoardTile Tile);
+public sealed record ActiveFrameTile(BoardFrame Frame, BoardTile Tile, int DisplayRow = -1)
+{
+    public int LayoutRow => DisplayRow >= 0 ? DisplayRow : Tile.Row;
+}
 
 public static class FrameSequenceEngine
 {
@@ -41,35 +44,7 @@ public static class FrameSequenceEngine
         var normalFrames = scene.Frames.Where(frame => string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToList();
         var phaseFrames = scene.Frames.Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId) &&
                                                       IsPhaseEligible(frame, project, currentTime)).ToList();
-        var groups = normalFrames.GroupBy(frame => frame.TargetRow).ToDictionary(group => group.Key, group => group.ToList());
-        var selections = groups.ToDictionary(pair => pair.Key,
-            pair => SelectFrom(pair.Value, 0, project, currentTime, now));
-
-        // 同期元フレームの直近の終了時刻を、対象行の指定フレームの開始時刻にする。
-        var syncs = new Dictionary<int, (double Time, string FrameId)>();
-        foreach (var frames in groups.Values)
-        foreach (var source in frames.Where(frame => frame.SyncTargetRow >= 0 && !string.IsNullOrWhiteSpace(frame.SyncTargetFrameId)))
-        {
-            var cycle = frames.Sum(frame => GetDuration(frame, project, currentTime));
-            if (cycle <= 0) continue;
-            var endOffset = 0d;
-            foreach (var frame in frames)
-            {
-                endOffset += GetDuration(frame, project, currentTime);
-                if (ReferenceEquals(frame, source)) break;
-            }
-            var latestEnd = now - PositiveModulo(now - endOffset, cycle);
-            if (!syncs.TryGetValue(source.SyncTargetRow, out var old) || latestEnd > old.Time)
-                syncs[source.SyncTargetRow] = (latestEnd, source.SyncTargetFrameId);
-        }
-
-        foreach (var (targetRow, sync) in syncs)
-        {
-            if (!groups.TryGetValue(targetRow, out var frames)) continue;
-            var start = frames.FindIndex(frame => frame.Id == sync.FrameId);
-            if (start >= 0)
-                selections[targetRow] = SelectFrom(frames, start, project, currentTime, Math.Max(0, now - sync.Time));
-        }
+        var selections = GetNormalFrameSelections(normalFrames, project, currentTime, now);
 
         if (phaseFrames.Count > 0)
         {
@@ -313,23 +288,111 @@ public static class FrameSequenceEngine
         BoardScene? scene, BoardProject project, TimeSpan currentTime)
     {
         var selections = GetActiveFrameSelections(scene, project, currentTime);
-        var overriddenRows = selections.Where(item => item.TargetRow >= 0).Select(item => item.TargetRow).ToHashSet();
+        if (scene is null) return [];
+        var shiftSelection = selections
+            .Where(item => item.TargetRow >= 0 && item.Frame.ShiftRowsDownOnInterrupt &&
+                           IsInterruptFrame(scene, item.Frame))
+            .OrderBy(item => item.TargetRow)
+            .FirstOrDefault();
+        var overriddenRows = selections.Where(item => item.TargetRow >= 0)
+            .Select(item => item.TargetRow).ToHashSet();
+        var lastShiftedDisplayRow = -1;
+        if (shiftSelection is not null)
+        {
+            var shiftCount = Math.Clamp(shiftSelection.Frame.ShiftRowsDownCount, 1,
+                Math.Max(1, project.Rows));
+            lastShiftedDisplayRow = Math.Min(project.Rows - 1,
+                shiftSelection.TargetRow + shiftCount);
+            for (var row = shiftSelection.TargetRow; row <= lastShiftedDisplayRow; row++)
+                overriddenRows.Add(row);
+        }
         var result = new List<ActiveFrameTile>();
         foreach (var selection in selections)
         foreach (var tile in selection.Frame.Tiles)
         {
             if (selection.TargetRow >= 0)
             {
+                if (shiftSelection is not null && selection.TargetRow > shiftSelection.TargetRow &&
+                    selection.TargetRow <= lastShiftedDisplayRow)
+                    continue;
                 if (tile.Row <= selection.TargetRow && selection.TargetRow < tile.Row + Math.Max(1, tile.RowSpan))
-                    result.Add(new ActiveFrameTile(selection.Frame, tile));
+                    result.Add(new ActiveFrameTile(selection.Frame, tile, tile.Row));
             }
             else if (!Enumerable.Range(tile.Row, Math.Max(1, tile.RowSpan)).Any(overriddenRows.Contains))
             {
-                result.Add(new ActiveFrameTile(selection.Frame, tile));
+                result.Add(new ActiveFrameTile(selection.Frame, tile, tile.Row));
+            }
+        }
+
+        if (shiftSelection is not null && shiftSelection.TargetRow + 1 < project.Rows)
+        {
+            var now = NormalizeSeconds(currentTime.TotalSeconds);
+            var normalFrames = scene.Frames
+                .Where(frame => string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToList();
+            var normalSelections = GetNormalFrameSelections(normalFrames, project, currentTime, now);
+            var shiftedTiles = new HashSet<BoardTile>(ReferenceEqualityComparer.Instance);
+            for (var sourceRow = shiftSelection.TargetRow;
+                 sourceRow < lastShiftedDisplayRow; sourceRow++)
+            {
+                if (!normalSelections.TryGetValue(sourceRow, out var sourceFrame) &&
+                    !normalSelections.TryGetValue(-1, out sourceFrame))
+                    continue;
+                foreach (var tile in sourceFrame.Tiles.Where(tile =>
+                             tile.Row >= shiftSelection.TargetRow &&
+                             tile.Row <= sourceRow && sourceRow < tile.Row + Math.Max(1, tile.RowSpan)))
+                {
+                    if (!shiftedTiles.Add(tile)) continue;
+                    var displayRow = tile.Row + 1;
+                    if (displayRow < project.Rows)
+                        result.Add(new ActiveFrameTile(sourceFrame, tile, displayRow));
+                }
             }
         }
         return result;
     }
+
+    private static Dictionary<int, BoardFrame> GetNormalFrameSelections(
+        IReadOnlyList<BoardFrame> normalFrames, BoardProject? project,
+        TimeSpan currentTime, double now)
+    {
+        var groups = normalFrames.GroupBy(frame => frame.TargetRow)
+            .ToDictionary(group => group.Key, group => group.ToList());
+        var selections = groups.ToDictionary(pair => pair.Key,
+            pair => SelectFrom(pair.Value, 0, project, currentTime, now));
+
+        // 同期元フレームの直近の終了時刻を、対象行の指定フレームの開始時刻にする。
+        var syncs = new Dictionary<int, (double Time, string FrameId)>();
+        foreach (var frames in groups.Values)
+        foreach (var source in frames.Where(frame => frame.SyncTargetRow >= 0 &&
+                                                     !string.IsNullOrWhiteSpace(frame.SyncTargetFrameId)))
+        {
+            var cycle = frames.Sum(frame => GetDuration(frame, project, currentTime));
+            if (cycle <= 0) continue;
+            var endOffset = 0d;
+            foreach (var frame in frames)
+            {
+                endOffset += GetDuration(frame, project, currentTime);
+                if (ReferenceEquals(frame, source)) break;
+            }
+            var latestEnd = now - PositiveModulo(now - endOffset, cycle);
+            if (!syncs.TryGetValue(source.SyncTargetRow, out var old) || latestEnd > old.Time)
+                syncs[source.SyncTargetRow] = (latestEnd, source.SyncTargetFrameId);
+        }
+
+        foreach (var (targetRow, sync) in syncs)
+        {
+            if (!groups.TryGetValue(targetRow, out var frames)) continue;
+            var start = frames.FindIndex(frame => frame.Id == sync.FrameId);
+            if (start >= 0)
+                selections[targetRow] = SelectFrom(frames, start, project, currentTime,
+                    Math.Max(0, now - sync.Time));
+        }
+        return selections;
+    }
+
+    private static bool IsInterruptFrame(BoardScene scene, BoardFrame frame) =>
+        !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId) ||
+        scene.PeriodicFrames.Any(item => ReferenceEquals(item, frame));
 
     public static string GetSelectionSignature(BoardScene? scene, BoardProject project, TimeSpan currentTime) =>
         string.Join("|", GetActiveFrameSelections(scene, project, currentTime)

@@ -305,24 +305,24 @@ public partial class MainWindow : Window
         var tiles = (_isEditing
                 ? frame?.Tiles.Select(tile => new ActiveFrameTile(frame, tile)) ?? []
                 : FrameSequenceEngine.GetActiveTiles(scene, _project, _clock.Current.TimeOfDay))
-            .Where(item => IsTileInBounds(item.Tile)).OrderBy(item => item.Tile.Layer).ToList();
+            .Where(IsTileInBounds).OrderBy(item => item.Tile.Layer).ToList();
 
         // 背景を全セル分先に描き、その後に文字・前面画像を描く。隣セルへはみ出す文字を背景で隠さない。
         var backgrounds = new Dictionary<BoardTile, Border>();
         foreach (var item in tiles)
         {
             var tile = item.Tile;
-            var background = CreateTileBackground(tile);
+            var background = CreateTileBackground(tile, item.LayoutRow);
             backgrounds[tile] = background;
-            PlaceTile(background, tile);
+            PlaceTile(background, tile, item.LayoutRow);
             Panel.SetZIndex(background, 10 + tile.Layer);
             BoardGrid.Children.Add(background);
         }
         foreach (var item in tiles)
         {
             var tile = item.Tile;
-            var visual = CreateTileVisual(tile, backgrounds[tile], item.Frame);
-            PlaceTile(visual, tile);
+            var visual = CreateTileVisual(tile, backgrounds[tile], item.Frame, item.LayoutRow);
+            PlaceTile(visual, tile, item.LayoutRow);
             Panel.SetZIndex(visual, 10000 + tile.Layer);
             BoardGrid.Children.Add(visual);
         }
@@ -330,25 +330,25 @@ public partial class MainWindow : Window
         if (_isEditing) AddGridSplitters();
     }
 
-    private void PlaceTile(UIElement visual, BoardTile tile)
+    private void PlaceTile(UIElement visual, BoardTile tile, int displayRow)
     {
-        Grid.SetRow(visual, tile.Row);
+        Grid.SetRow(visual, displayRow);
         Grid.SetColumn(visual, tile.Column);
-        Grid.SetRowSpan(visual, Math.Min(tile.RowSpan, _project.Rows - tile.Row));
+        Grid.SetRowSpan(visual, Math.Min(tile.RowSpan, _project.Rows - displayRow));
         Grid.SetColumnSpan(visual, Math.Min(tile.ColumnSpan, _project.Columns - tile.Column));
     }
 
-    private Border CreateTileBackground(BoardTile tile)
+    private Border CreateTileBackground(BoardTile tile, int displayRow)
     {
         var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
         var imagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay);
-        if (CreateTileImage(imagePath, tile) is { } image) border.Child = image;
+        if (CreateTileImage(imagePath, tile, displayRow) is { } image) border.Child = image;
         LedMaskService.ApplyCellMask(_project, tile, border);
         return border;
     }
 
-    private Border CreateTileVisual(BoardTile tile, Border background, BoardFrame frame)
+    private Border CreateTileVisual(BoardTile tile, Border background, BoardFrame frame, int displayRow)
     {
         var selected = SelectedBounds is { } bounds && Intersects(tile, bounds);
         var style = TileStyleResolver.Resolve(tile, _project, _clock.Current.TimeOfDay);
@@ -374,7 +374,7 @@ public partial class MainWindow : Window
         var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, null, foregroundImagePath, style,
             ensureTextBlock: !_isEditing,
             forceWholeForegroundReplacement: !string.Equals(foregroundImagePath,
-                normalForegroundImagePath, StringComparison.OrdinalIgnoreCase));
+                normalForegroundImagePath, StringComparison.OrdinalIgnoreCase), displayRow: displayRow);
         layers.Children.Add(primary.Root);
         var secondaryForegrounds = new List<FrameworkElement>();
         var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
@@ -453,7 +453,8 @@ public partial class MainWindow : Window
                         StartDiscreteBlink(primary.Root, animationInterval, animationElapsed);
                     break;
                 case TileAnimationType.Alternate:
-                    var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath, style);
+                    var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath,
+                        style, displayRow);
                     layers.Children.Add(alternate.Root);
                     if (alternate.Text is not null)
                         LedMaskService.SnapContentOrigin(_project, tile, alternate.Text, alternate.Root);
@@ -477,14 +478,14 @@ public partial class MainWindow : Window
 
     private ContentLayer CreateContentLayer(BoardTile tile, TimeSpan currentTime, string? imagePath, string? foregroundImagePath,
         EffectiveTileStyle style, bool ensureTextBlock = false,
-        bool forceWholeForegroundReplacement = false)
+        bool forceWholeForegroundReplacement = false, int? displayRow = null)
     {
         var root = new Grid
         {
             SnapsToDevicePixels = _project.LedModeEnabled && tile.UseLedEffect,
             UseLayoutRounding = _project.LedModeEnabled && tile.UseLedEffect
         };
-        if (CreateTileImage(imagePath, tile) is { } image) root.Children.Add(image);
+        if (CreateTileImage(imagePath, tile, displayRow ?? tile.Row) is { } image) root.Children.Add(image);
 
         TimeGlyphImageService.TryResolve(tile, _project, currentTime, out var timeImageRun, out var timeImagePaths);
 
@@ -522,10 +523,11 @@ public partial class MainWindow : Window
         return new ContentLayer(root, textBlock, []);
     }
 
-    private ContentLayer CreateLegacyContentLayer(BoardTile tile, string? text, string? imagePath, EffectiveTileStyle style)
+    private ContentLayer CreateLegacyContentLayer(BoardTile tile, string? text, string? imagePath,
+        EffectiveTileStyle style, int? displayRow = null)
     {
         var root = new Grid();
-        if (CreateTileImage(imagePath, tile) is { } image) root.Children.Add(image);
+        if (CreateTileImage(imagePath, tile, displayRow ?? tile.Row) is { } image) root.Children.Add(image);
         var block = new TextBlock
         {
             Foreground = ToBrush(style.TextColor, Brushes.Orange), FontSize = style.FontSize,
@@ -564,10 +566,10 @@ public partial class MainWindow : Window
             : new Thickness(8, 6, 8, 8);
     }
 
-    private Image? CreateTileImage(string? imagePath, BoardTile tile)
+    private Image? CreateTileImage(string? imagePath, BoardTile tile, int displayRow)
     {
         var width = _project.ColumnWidths.Skip(tile.Column).Take(tile.ColumnSpan).Sum();
-        var height = _project.RowHeights.Skip(tile.Row).Take(tile.RowSpan).Sum();
+        var height = _project.RowHeights.Skip(displayRow).Take(tile.RowSpan).Sum();
         var source = ImageAssetService.Load(imagePath, width, height);
         if (source is null) return null;
         var image = new Image { Source = source, Stretch = Stretch.Fill };
@@ -2242,6 +2244,9 @@ public partial class MainWindow : Window
         FrameDurationBox.Text = (frame?.DurationSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
         FrameTargetRowCombo.SelectedItem = (FrameTargetRowCombo.ItemsSource as IEnumerable<FrameRowOption>)?
             .FirstOrDefault(option => option.Row == (frame?.TargetRow ?? -1));
+        FrameShiftRowsDownCheck.IsChecked = frame?.ShiftRowsDownOnInterrupt ?? false;
+        FrameShiftRowsDownCountBox.Text = (frame?.ShiftRowsDownCount ?? 1)
+            .ToString(CultureInfo.InvariantCulture);
         FrameWaitMarqueeCheck.IsChecked = frame?.WaitForMarqueeCompletion ?? false;
         FramePhaseCombo.SelectedItem = (FramePhaseCombo.ItemsSource as IEnumerable<FramePhaseOption>)?
             .FirstOrDefault(option => option.Id == (frame?.RequiredPhaseRuleId ?? ""));
@@ -2272,6 +2277,9 @@ public partial class MainWindow : Window
         PeriodicFramePriorityBox.Text = (frame?.PeriodicPriority ?? 0).ToString(CultureInfo.InvariantCulture);
         PeriodicFrameTargetRowCombo.SelectedItem = (PeriodicFrameTargetRowCombo.ItemsSource as IEnumerable<FrameRowOption>)?
             .FirstOrDefault(option => option.Row == (frame?.TargetRow ?? -1));
+        PeriodicFrameShiftRowsDownCheck.IsChecked = frame?.ShiftRowsDownOnInterrupt ?? false;
+        PeriodicFrameShiftRowsDownCountBox.Text = (frame?.ShiftRowsDownCount ?? 1)
+            .ToString(CultureInfo.InvariantCulture);
         PeriodicFrameWaitMarqueeCheck.IsChecked = frame?.WaitForMarqueeCompletion ?? false;
     }
 
@@ -2331,6 +2339,11 @@ public partial class MainWindow : Window
         frame.PeriodicPriority = int.TryParse(PeriodicFramePriorityBox.Text, NumberStyles.Integer,
             CultureInfo.InvariantCulture, out var priority) ? Math.Clamp(priority, -10000, 10000) : 0;
         frame.TargetRow = (PeriodicFrameTargetRowCombo.SelectedItem as FrameRowOption)?.Row ?? -1;
+        frame.ShiftRowsDownOnInterrupt = frame.TargetRow >= 0 &&
+                                         PeriodicFrameShiftRowsDownCheck.IsChecked == true;
+        frame.ShiftRowsDownCount = int.TryParse(PeriodicFrameShiftRowsDownCountBox.Text,
+            NumberStyles.Integer, CultureInfo.InvariantCulture, out var shiftCount)
+            ? Math.Clamp(shiftCount, 1, Math.Max(1, _project.Rows)) : 1;
         frame.WaitForMarqueeCompletion = PeriodicFrameWaitMarqueeCheck.IsChecked == true;
         PeriodicFrameIntervalBox.Text = frame.PeriodicIntervalSeconds.ToString("0.##", CultureInfo.InvariantCulture);
         PeriodicFrameList.Items.Refresh();
@@ -2384,6 +2397,10 @@ public partial class MainWindow : Window
         frame.DurationSeconds = double.TryParse(FrameDurationBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
             ? Math.Clamp(seconds, 0.2, 3600) : 2;
         frame.TargetRow = (FrameTargetRowCombo.SelectedItem as FrameRowOption)?.Row ?? -1;
+        frame.ShiftRowsDownOnInterrupt = frame.TargetRow >= 0 && FrameShiftRowsDownCheck.IsChecked == true;
+        frame.ShiftRowsDownCount = int.TryParse(FrameShiftRowsDownCountBox.Text,
+            NumberStyles.Integer, CultureInfo.InvariantCulture, out var shiftCount)
+            ? Math.Clamp(shiftCount, 1, Math.Max(1, _project.Rows)) : 1;
         frame.WaitForMarqueeCompletion = FrameWaitMarqueeCheck.IsChecked == true;
         frame.RequiredPhaseRuleId = (FramePhaseCombo.SelectedItem as FramePhaseOption)?.Id ?? "";
         frame.SyncTargetRow = (FrameSyncRowCombo.SelectedItem as FrameRowOption)?.Row ?? -1;
@@ -2926,7 +2943,9 @@ public partial class MainWindow : Window
         address.Row >= bounds.Row1 && address.Row <= bounds.Row2 &&
         address.Column >= bounds.Column1 && address.Column <= bounds.Column2;
 
-    private bool IsTileInBounds(BoardTile tile) => tile.Row >= 0 && tile.Row < _project.Rows && tile.Column >= 0 && tile.Column < _project.Columns;
+    private bool IsTileInBounds(ActiveFrameTile item) =>
+        item.LayoutRow >= 0 && item.LayoutRow < _project.Rows &&
+        item.Tile.Column >= 0 && item.Tile.Column < _project.Columns;
 
     private static bool Intersects(BoardTile tile, SelectionBounds bounds) =>
         tile.Row <= bounds.Row2 && tile.Row + tile.RowSpan - 1 >= bounds.Row1 &&

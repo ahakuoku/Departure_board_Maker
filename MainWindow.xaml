@@ -108,6 +108,11 @@
           </Grid>
           <TextBlock Text="対象行（行ごとに独立してループ）" Foreground="White" Margin="0,6,0,0"/>
           <ComboBox x:Name="FrameTargetRowCombo" DisplayMemberPath="Label" Margin="0,3,0,0"/>
+          <WrapPanel Margin="0,5,0,0">
+            <CheckBox x:Name="FrameShiftRowsDownCheck" Content="割り込み中、通常表示を1段下へ送る" Foreground="White" VerticalAlignment="Center"/>
+            <TextBlock Text="　繰り下げる通常行数" Foreground="White" VerticalAlignment="Center"/>
+            <TextBox x:Name="FrameShiftRowsDownCountBox" Text="1" Width="45" Margin="6,0,0,0"/>
+          </WrapPanel>
           <CheckBox x:Name="FrameWaitMarqueeCheck" Content="スクロールが1周完了するまでフレームを終了しない" Foreground="White" Margin="0,5,0,0"/>
           <TextBlock Text="割り込み表示する運行フェーズ" Foreground="White" Margin="0,6,0,0"/>
           <ComboBox x:Name="FramePhaseCombo" DisplayMemberPath="Label" Margin="0,3,0,0"/>
@@ -140,6 +145,11 @@
           </Grid>
           <TextBlock Text="左から名前／割込み間隔（秒）／表示秒数／優先度（大きいほど優先）" Foreground="#AAAAAA" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"/>
           <ComboBox x:Name="PeriodicFrameTargetRowCombo" DisplayMemberPath="Label" Margin="0,4,0,0" ToolTip="対象行"/>
+          <WrapPanel Margin="0,4,0,0">
+            <CheckBox x:Name="PeriodicFrameShiftRowsDownCheck" Content="割り込み中、通常表示を1段下へ送る" Foreground="White" VerticalAlignment="Center"/>
+            <TextBlock Text="　繰り下げる通常行数" Foreground="White" VerticalAlignment="Center"/>
+            <TextBox x:Name="PeriodicFrameShiftRowsDownCountBox" Text="1" Width="45" Margin="6,0,0,0"/>
+          </WrapPanel>
           <CheckBox x:Name="PeriodicFrameWaitMarqueeCheck" Content="スクロールが1周完了するまで表示" Foreground="White" Margin="0,4,0,0"/>
           <Button Click="ApplyPeriodicFrame_Click" Padding="6,3" Margin="0,5,0,0">割込みフレーム設定を適用</Button>
 

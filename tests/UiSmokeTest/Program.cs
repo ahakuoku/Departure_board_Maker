@@ -603,12 +603,25 @@ internal static class Program
                 TileStyleResolver.Resolve(phaseTile, phaseProject, TimeSpan.FromMinutes(59.5)).AnimationOverride !=
                 TileAnimationType.Marquee)
                 throw new InvalidOperationException("運行フェーズの文字演出を既存の前面画像へ適用できませんでした。");
+
+            phaseProject.DeparturePhaseRules[0].HideDeparture = true;
+            var hiddenForegroundPath = TileImageResolver.ResolveForegroundPath(
+                phaseTile, phaseProject, TimeSpan.FromMinutes(59.5));
+            var hiddenReplacement = ForegroundImageContentService.CreateReplacementFactory(
+                phaseProject, phaseTile, TimeSpan.FromMinutes(59.5), hiddenForegroundPath);
+            var hiddenBlock = new TextBlock();
+            TextInlineService.Populate(hiddenBlock, phaseTile, phaseProject, TimeSpan.FromMinutes(59.5),
+                TileStyleResolver.Resolve(phaseTile, phaseProject, TimeSpan.FromMinutes(59.5)), hiddenReplacement);
+            if (hiddenForegroundPath is not null || hiddenBlock.Inlines
+                    .OfType<System.Windows.Documents.InlineUIContainer>()
+                    .Any(inline => inline.Child is Image))
+                throw new InvalidOperationException("運行フェーズで非表示になった文字の前面画像が残っています。");
         }
         finally
         {
             Directory.Delete(directory, true);
         }
-        Console.WriteLine("OK: LED文字のカーニングを論理1pxへ固定、前面画像へ文字と同じ運行フェーズ演出を適用");
+        Console.WriteLine("OK: LED文字のカーニングを論理1pxへ固定、前面画像へ文字と同じ運行フェーズ演出・非表示を適用");
     }
 
     private static void ValidateSvgAndTimeGlyphImages()

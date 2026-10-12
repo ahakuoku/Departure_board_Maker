@@ -98,6 +98,8 @@ public static class ProjectStore
         frame.PeriodicIntervalSeconds = Math.Clamp(frame.PeriodicIntervalSeconds, frame.DurationSeconds, 86400);
         frame.PeriodicPriority = Math.Clamp(frame.PeriodicPriority, -10000, 10000);
         frame.TargetRow = Math.Max(-1, frame.TargetRow);
+        if (frame.TargetRow < 0) frame.ShiftRowsDownOnInterrupt = false;
+        frame.ShiftRowsDownCount = Math.Clamp(frame.ShiftRowsDownCount, 1, 10000);
         frame.SyncTargetRow = periodic ? -1 : Math.Max(-1, frame.SyncTargetRow);
         frame.RequiredPhaseRuleId = periodic ? "" : frame.RequiredPhaseRuleId ?? "";
         frame.SyncTargetFrameId = periodic ? "" : frame.SyncTargetFrameId ?? "";

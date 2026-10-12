@@ -28,9 +28,12 @@ public static class TileImageResolver
     public static string? ResolveBackgroundPath(BoardTile tile, BoardProject project, TimeSpan currentTime) =>
         Resolve(tile.ImagePath, tile.ImagePathsByValue, tile.ImagePathsByContent, tile, project, currentTime);
 
-    public static string? ResolveForegroundPath(BoardTile tile, BoardProject project, TimeSpan currentTime) =>
-        Resolve(tile.ForegroundImagePath, tile.ForegroundImagePathsByValue,
+    public static string? ResolveForegroundPath(BoardTile tile, BoardProject project, TimeSpan currentTime)
+    {
+        var path = Resolve(tile.ForegroundImagePath, tile.ForegroundImagePathsByValue,
             tile.ForegroundImagePathsByContent, tile, project, currentTime);
+        return HasVisibleReplacementContent(tile, project, currentTime) ? path : null;
+    }
 
     public static string? ResolveBackgroundPath(
         BoardTile tile, BoardTextRun run, BoardProject project, TimeSpan currentTime) =>
@@ -39,8 +42,10 @@ public static class TileImageResolver
 
     public static string? ResolveForegroundPath(
         BoardTile tile, BoardTextRun run, BoardProject project, TimeSpan currentTime) =>
-        ResolveForRun(tile.ForegroundImagePath, tile.ForegroundImagePathsByValue,
-            tile.ForegroundImagePathsByContent, tile, run, project, currentTime);
+        string.IsNullOrEmpty(TileContentResolver.Resolve(run, project, currentTime))
+            ? null
+            : ResolveForRun(tile.ForegroundImagePath, tile.ForegroundImagePathsByValue,
+                tile.ForegroundImagePathsByContent, tile, run, project, currentTime);
 
     /// <summary>
     /// 指定した文字列に直接割り当てられた前面画像を取得する。
@@ -54,7 +59,11 @@ public static class TileImageResolver
             !tile.ForegroundImagePathsByValue.TryGetValue(GetValueKey(run, project, currentTime),
                 out var mapped))
             return false;
-        path = EmptyToNull(mapped);
+        // 前面画像は文字の代替なので、運行フェーズの非表示や空の備考などで
+        // 解決後の本文が空になった場合は、割り当てがあっても画像を表示しない。
+        path = string.IsNullOrEmpty(TileContentResolver.Resolve(run, project, currentTime))
+            ? null
+            : EmptyToNull(mapped);
         return true;
     }
 
@@ -96,4 +105,18 @@ public static class TileImageResolver
     }
 
     private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private static bool HasVisibleReplacementContent(
+        BoardTile tile, BoardProject project, TimeSpan currentTime)
+    {
+        ProjectStore.Normalize(tile);
+        // 従来の固定画像だけのセルは維持する。列車情報などに結び付いた前面画像は、
+        // 対応する文字列が1つも表示されないときだけ非表示にする。
+        var dynamicRuns = tile.TextRuns
+            .Where(run => run.ContentSource != TileContentSource.StaticText)
+            .ToList();
+        return dynamicRuns.Count == 0 ||
+               dynamicRuns.Any(run => !string.IsNullOrEmpty(
+                   TileContentResolver.Resolve(run, project, currentTime)));
+    }
 }
