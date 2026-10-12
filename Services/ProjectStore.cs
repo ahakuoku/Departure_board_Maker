@@ -17,8 +17,9 @@ public enum TextTemplateApplyParts
     PrefixSuffix = 1 << 6,
     BreakBefore = 1 << 7,
     VerticalCharacterSpacing = 1 << 8,
+    BaselineOffset = 1 << 9,
     All = Template | FontFamily | FontSize | TextColor | Bold | CharacterSpacing |
-          PrefixSuffix | BreakBefore | VerticalCharacterSpacing
+          PrefixSuffix | BreakBefore | VerticalCharacterSpacing | BaselineOffset
 }
 
 public static class ProjectStore
@@ -134,6 +135,7 @@ public static class ProjectStore
             if (string.IsNullOrWhiteSpace(run.FontFamily)) run.FontFamily = "Yu Gothic UI";
             run.CharacterSpacing = Math.Clamp(run.CharacterSpacing, -100, 100);
             run.VerticalCharacterSpacing = Math.Clamp(run.VerticalCharacterSpacing, -100, 100);
+            run.BaselineOffset = Math.Clamp(run.BaselineOffset, -1000, 1000);
             run.CharacterSpacingOverrides ??= "";
             foreach (var presentation in run.ValuePresentations.Values)
             {
@@ -146,6 +148,7 @@ public static class ProjectStore
                     ? "#FFFFA000" : presentation.TextColor;
                 presentation.CharacterSpacing = Math.Clamp(presentation.CharacterSpacing, -100, 100);
                 presentation.VerticalCharacterSpacing = Math.Clamp(presentation.VerticalCharacterSpacing, -100, 100);
+                presentation.BaselineOffset = Math.Clamp(presentation.BaselineOffset, -1000, 1000);
                 presentation.CharacterSpacingOverrides ??= "";
             }
         }
@@ -371,6 +374,7 @@ public static class ProjectStore
         Bold = run.Bold,
         CharacterSpacing = run.CharacterSpacing,
         VerticalCharacterSpacing = run.VerticalCharacterSpacing,
+        BaselineOffset = run.BaselineOffset,
         CharacterSpacingOverrides = run.CharacterSpacingOverrides
     };
 
@@ -435,6 +439,7 @@ public static class ProjectStore
         target.Bold = presentation.Bold;
         target.CharacterSpacing = presentation.CharacterSpacing;
         target.VerticalCharacterSpacing = presentation.VerticalCharacterSpacing;
+        target.BaselineOffset = presentation.BaselineOffset;
         target.CharacterSpacingOverrides = presentation.CharacterSpacingOverrides;
     }
 
@@ -465,6 +470,8 @@ public static class ProjectStore
         }
         if (parts.HasFlag(TextTemplateApplyParts.VerticalCharacterSpacing))
             target.VerticalCharacterSpacing = source.VerticalCharacterSpacing;
+        if (parts.HasFlag(TextTemplateApplyParts.BaselineOffset))
+            target.BaselineOffset = source.BaselineOffset;
     }
 
     private static bool UsesDeparture(TileContentSource source) => source is

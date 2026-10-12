@@ -12,7 +12,7 @@ namespace DepartureBoardSimulator.Services;
 public static class TextInlineService
 {
     private static readonly Regex MarkupPattern = new(
-        @"\[(?<close>/)?(?<name>font|size|color|spacing|bold|blink)(?:=(?<value>[^\]\r\n]*))?\]",
+        @"\[(?<close>/)?(?<name>font|size|color|spacing|baseline|bold|blink)(?:=(?<value>[^\]\r\n]*))?\]",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static string Populate(TextBlock block, BoardTile tile, BoardProject project,
@@ -50,6 +50,7 @@ public static class TextInlineService
                 ToBrush(effectiveColor, Brushes.Orange),
                 presentation.Bold || style.Bold ? FontWeights.Bold : FontWeights.Normal,
                 presentation.CharacterSpacing,
+                presentation.BaselineOffset,
                 0);
             if (Math.Abs(presentation.VerticalCharacterSpacing) > 0.001) hasVerticalSpacing = true;
             lineHeight = Math.Max(lineHeight, effectiveSize + presentation.VerticalCharacterSpacing);
@@ -76,13 +77,14 @@ public static class TextInlineService
 
     public static void PopulateLiteral(TextBlock block, string? text, string fontFamily, double fontSize,
         Brush foreground, FontWeight fontWeight, double characterSpacing = 0,
-        double verticalCharacterSpacing = 0, bool snapToLogicalPixels = false)
+        double verticalCharacterSpacing = 0, double baselineOffset = 0,
+        bool snapToLogicalPixels = false)
     {
         var value = text ?? "";
         block.Inlines.Clear();
         AddMarkupText(block, value,
             new InlineStyle(new FontFamily(fontFamily), Math.Max(1, fontSize), foreground, fontWeight,
-                characterSpacing, 0), "", 0, snapToLogicalPixels);
+                characterSpacing, baselineOffset, 0), "", 0, snapToLogicalPixels);
         if (Math.Abs(verticalCharacterSpacing) > 0.001)
         {
             block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -209,6 +211,10 @@ public static class TextInlineService
             case "spacing" when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing):
                 changed = current with { CharacterSpacing = Math.Clamp(spacing, -100, 100) };
                 return true;
+            case "baseline" when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
+                out var baselineOffset):
+                changed = current with { BaselineOffset = Math.Clamp(baselineOffset, -1000, 1000) };
+                return true;
             case "bold" when string.IsNullOrEmpty(value):
                 changed = current with { FontWeight = FontWeights.Bold };
                 return true;
@@ -243,6 +249,7 @@ public static class TextInlineService
         ref int characterIndex)
     {
         if (!hasLegacyOverrides && Math.Abs(style.CharacterSpacing) < 0.001 &&
+            Math.Abs(style.BaselineOffset) < 0.001 &&
             style.BlinkIntervalSeconds <= 0)
         {
             block.Inlines.Add(new Run(text)
@@ -264,6 +271,9 @@ public static class TextInlineService
                 spacing = Math.Clamp(custom, -100, 100);
             if (snapToLogicalPixels)
                 spacing = Math.Round(spacing, MidpointRounding.AwayFromZero);
+            var baselineOffset = snapToLogicalPixels
+                ? Math.Round(style.BaselineOffset, MidpointRounding.AwayFromZero)
+                : style.BaselineOffset;
             var character = new TextBlock
             {
                 Text = enumerator.GetTextElement(),
@@ -286,6 +296,9 @@ public static class TextInlineService
                 // 確定することで、後続文字とLEDドットの位相を常に一致させる。
                 character.Width = Math.Max(1, Math.Ceiling(character.DesiredSize.Width));
             }
+            else character.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            if (Math.Abs(baselineOffset) > 0.001)
+                character.RenderTransform = new TranslateTransform(0, -baselineOffset);
             if (style.BlinkIntervalSeconds > 0)
             {
                 var interval = TimeSpan.FromSeconds(style.BlinkIntervalSeconds);
@@ -314,7 +327,7 @@ public static class TextInlineService
         => BrushCacheService.Get(value, fallback);
 
     private sealed record InlineStyle(FontFamily FontFamily, double FontSize, Brush Foreground,
-        FontWeight FontWeight, double CharacterSpacing, double BlinkIntervalSeconds);
+        FontWeight FontWeight, double CharacterSpacing, double BaselineOffset, double BlinkIntervalSeconds);
     private sealed record StyledSegment(string Text, InlineStyle Style);
 }
 

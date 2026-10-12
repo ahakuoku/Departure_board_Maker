@@ -537,7 +537,8 @@ public partial class MainWindow : Window
         var defaultRun = tile.TextRuns.FirstOrDefault();
         TextInlineService.PopulateLiteral(block, text, defaultRun?.FontFamily ?? "Yu Gothic UI", style.FontSize,
             block.Foreground, block.FontWeight, defaultRun?.CharacterSpacing ?? 0,
-            defaultRun?.VerticalCharacterSpacing ?? 0, _project.LedModeEnabled && tile.UseLedEffect);
+            defaultRun?.VerticalCharacterSpacing ?? 0, defaultRun?.BaselineOffset ?? 0,
+            _project.LedModeEnabled && tile.UseLedEffect);
         LedMaskService.ApplySourcePixelRasterization(_project, tile, block);
         root.Children.Add(block);
         return new ContentLayer(root, block, []);
@@ -1111,6 +1112,9 @@ public partial class MainWindow : Window
         run.VerticalCharacterSpacing = double.TryParse(VerticalCharacterSpacingBox.Text,
             NumberStyles.Float, CultureInfo.InvariantCulture, out var verticalSpacing)
             ? Math.Clamp(verticalSpacing, -100, 100) : 0;
+        run.BaselineOffset = double.TryParse(BaselineOffsetBox.Text,
+            NumberStyles.Float, CultureInfo.InvariantCulture, out var baselineOffset)
+            ? Math.Clamp(baselineOffset, -1000, 1000) : 0;
         // 旧版のカンマ区切り指定は、選択範囲へ挿入する書式構文へ置き換える。
         run.CharacterSpacingOverrides = "";
         if (ProjectStore.UsesValueSpecificPresentation(run.ContentSource) &&
@@ -1219,6 +1223,7 @@ public partial class MainWindow : Window
         if (ApplyPartBoldCheck.IsChecked == true) parts |= TextTemplateApplyParts.Bold;
         if (ApplyPartSpacingCheck.IsChecked == true) parts |= TextTemplateApplyParts.CharacterSpacing;
         if (ApplyPartVerticalSpacingCheck.IsChecked == true) parts |= TextTemplateApplyParts.VerticalCharacterSpacing;
+        if (ApplyPartBaselineOffsetCheck.IsChecked == true) parts |= TextTemplateApplyParts.BaselineOffset;
         if (ApplyPartAffixesCheck.IsChecked == true) parts |= TextTemplateApplyParts.PrefixSuffix;
         if (ApplyPartBreakCheck.IsChecked == true) parts |= TextTemplateApplyParts.BreakBefore;
         return parts;
@@ -1256,6 +1261,7 @@ public partial class MainWindow : Window
         TextRunBoldCheck.IsChecked = presentation.Bold;
         CharacterSpacingBox.Text = presentation.CharacterSpacing.ToString("0.##", CultureInfo.InvariantCulture);
         VerticalCharacterSpacingBox.Text = presentation.VerticalCharacterSpacing.ToString("0.##", CultureInfo.InvariantCulture);
+        BaselineOffsetBox.Text = presentation.BaselineOffset.ToString("0.##", CultureInfo.InvariantCulture);
     }
 
     private void LoadImageEditor(BoardTile? tile, BoardTextRun? run)
@@ -1314,6 +1320,12 @@ public partial class MainWindow : Window
     private void InsertSpacingMarkup_Click(object sender, RoutedEventArgs e) =>
         InsertMarkup("spacing", double.TryParse(CharacterSpacingBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var spacing)
             ? Math.Clamp(spacing, -100, 100).ToString("0.##", CultureInfo.InvariantCulture) : "0");
+
+    private void InsertBaselineMarkup_Click(object sender, RoutedEventArgs e) =>
+        InsertMarkup("baseline", double.TryParse(BaselineOffsetBox.Text, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var baselineOffset)
+            ? Math.Clamp(baselineOffset, -1000, 1000).ToString("0.##", CultureInfo.InvariantCulture)
+            : "0");
 
     private void InsertBlinkMarkup_Click(object sender, RoutedEventArgs e) =>
         InsertMarkup("blink", double.TryParse(AnimationIntervalBox.Text, NumberStyles.Float,

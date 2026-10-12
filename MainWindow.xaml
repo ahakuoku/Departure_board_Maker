@@ -191,6 +191,7 @@
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">文字色</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertBaselineMarkup_Click">基準高</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertBlinkMarkup_Click">点滅</Button>
               </WrapPanel>
               <TextBox x:Name="StaticTextBox" Margin="0,3,0,4" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="54" VerticalScrollBarVisibility="Auto" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
@@ -204,6 +205,7 @@
                 <CheckBox x:Name="ApplyPartBoldCheck" Content="太字" Foreground="White" IsChecked="True" Margin="0,0,9,2"/>
                 <CheckBox x:Name="ApplyPartSpacingCheck" Content="字間" Foreground="White" IsChecked="True" Margin="0,0,9,2"/>
                 <CheckBox x:Name="ApplyPartVerticalSpacingCheck" Content="縦字間" Foreground="White" IsChecked="True" Margin="0,0,9,2"/>
+                <CheckBox x:Name="ApplyPartBaselineOffsetCheck" Content="基準高さ" Foreground="White" IsChecked="True" Margin="0,0,9,2"/>
                 <CheckBox x:Name="ApplyPartAffixesCheck" Content="前置・後置" Foreground="White" IsChecked="True" Margin="0,0,9,2"/>
                 <CheckBox x:Name="ApplyPartBreakCheck" Content="改行" Foreground="White" IsChecked="True" Margin="0,0,0,2"/>
                 <CheckBox x:Name="ApplyPartBackgroundImageCheck" Content="背景画像" Foreground="White" IsChecked="True" Margin="0,0,9,2"/>
@@ -226,6 +228,7 @@
                     <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
                     <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
                     <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertBaselineMarkup_Click">基準高</Button>
                     <Button Style="{StaticResource InlineFormatButton}" Click="InsertBlinkMarkup_Click">点滅</Button>
                   </WrapPanel>
                   <TextBox x:Name="PrefixBox" Margin="0,3,0,7" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
@@ -237,6 +240,7 @@
                     <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
                     <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
                     <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+                    <Button Style="{StaticResource InlineFormatButton}" Click="InsertBaselineMarkup_Click">基準高</Button>
                     <Button Style="{StaticResource InlineFormatButton}" Click="InsertBlinkMarkup_Click">点滅</Button>
                   </WrapPanel>
                   <TextBox x:Name="SuffixBox" Margin="0,3,0,7" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
@@ -247,6 +251,8 @@
               <TextBox x:Name="CharacterSpacingBox" Text="0" Margin="0,3,0,7"/>
               <TextBlock Text="行間（縦カーニング / px）" Foreground="White"/>
               <TextBox x:Name="VerticalCharacterSpacingBox" Text="0" Margin="0,3,0,7"/>
+              <TextBlock Text="文字の基準高さ（px／正の値で上）" Foreground="White"/>
+              <TextBox x:Name="BaselineOffsetBox" Text="0" Margin="0,3,0,7"/>
 
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -392,6 +398,7 @@
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertBaselineMarkup_Click">基準高</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertBlinkMarkup_Click">点滅</Button>
           </WrapPanel>
           <TextBox x:Name="PassingDestinationTextBox" Text="通過" Margin="18,3,0,3" ToolTip="行先欄に表示する文字" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
@@ -432,6 +439,7 @@
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertBaselineMarkup_Click">基準高</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertBlinkMarkup_Click">点滅</Button>
           </WrapPanel>
           <TextBox x:Name="StationNameBox" Margin="0,3,0,5" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
@@ -442,6 +450,7 @@
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+            <Button Style="{StaticResource InlineFormatButton}" Click="InsertBaselineMarkup_Click">基準高</Button>
             <Button Style="{StaticResource InlineFormatButton}" Click="InsertBlinkMarkup_Click">点滅</Button>
           </WrapPanel>
           <TextBox x:Name="NoticeTextBox" Margin="0,3,0,5" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="48" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
@@ -506,6 +515,7 @@
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertBaselineMarkup_Click">基準高</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertBlinkMarkup_Click">点滅</Button>
               </WrapPanel>
               <TextBox x:Name="DepartureRemarksBox" Margin="0,3,0,0" TextWrapping="Wrap" AcceptsReturn="True" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>
@@ -586,6 +596,7 @@
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertSizeMarkup_Click">大きさ</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertColorMarkup_Click">色</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertSpacingMarkup_Click">字間</Button>
+                <Button Style="{StaticResource InlineFormatButton}" Click="InsertBaselineMarkup_Click">基準高</Button>
                 <Button Style="{StaticResource InlineFormatButton}" Click="InsertBlinkMarkup_Click">点滅</Button>
               </WrapPanel>
               <TextBox x:Name="PhaseStatusTextBox" Margin="0,3,0,5" GotKeyboardFocus="MarkupTextBox_GotKeyboardFocus"/>

@@ -341,7 +341,8 @@ var templateSource = new BoardTextRun
     Name = "行先テンプレート", ContentSource = TileContentSource.Destination,
     Text = "[font=JF Dot jiskan24]{value}[/font]", UseCustomText = true,
     BreakBefore = true, Prefix = "行先 ", Suffix = " 行き", FontFamily = "JF Dot jiskan24",
-    FontSize = 36, TextColor = "#FF12AB34", Bold = true, CharacterSpacing = 2.5
+    FontSize = 36, TextColor = "#FF12AB34", Bold = true, CharacterSpacing = 2.5,
+    BaselineOffset = 4
 };
 var templateTarget = new BoardTextRun { ContentSource = TileContentSource.Destination, Text = "{value}" };
 var sameDestinationOtherTrain = new BoardTextRun { ContentSource = TileContentSource.Destination, DepartureOffset = 1, Text = "{value}" };
@@ -384,6 +385,7 @@ Assert(appliedTemplateCount == 3 && templateTarget.ValueTemplates["東京"] == t
        templateTarget.ValuePresentations["東京"].TextColor == "#FF12AB34" &&
        templateTarget.ValuePresentations["東京"].Bold &&
        templateTarget.ValuePresentations["東京"].CharacterSpacing == 2.5 &&
+       templateTarget.ValuePresentations["東京"].BaselineOffset == 4 &&
        templateTarget.TextColor == "#FFFFA000" && !templateTarget.Bold &&
        templateTarget.DepartureOffset == 0 && sameDestinationOtherTrain.DepartureOffset == 1 &&
        differentDestination.DepartureOffset == 2 && differentDestination.TextColor == "#FFFFA000" &&
@@ -402,6 +404,7 @@ Assert(restoredTemplateTarget.ValueTemplates["東京"] == templateSource.Text &&
        restoredTemplateTarget.ValuePresentations["東京"].FontSize == 36 &&
        restoredTemplateTarget.ValuePresentations["東京"].TextColor == "#FF12AB34" &&
        restoredTemplateTarget.ValuePresentations["東京"].Bold &&
+       restoredTemplateTarget.ValuePresentations["東京"].BaselineOffset == 4 &&
        restoredFutureDestination.ValuePresentations["東京"].TextColor == "#FF12AB34" &&
        restoredFutureDestination.ValuePresentations["東京"].Bold,
     "行先欄へ一括適用した表示テンプレートと文字書式の保存復元");
@@ -1199,7 +1202,7 @@ var mediaTile = new BoardTile
         ["0"] = @"D:\images\0.svg",
         [":"] = @"D:\images\colon.png"
     },
-    TextRuns = [new BoardTextRun { Text = "縦字間", VerticalCharacterSpacing = 7.5 }]
+    TextRuns = [new BoardTextRun { Text = "縦字間", VerticalCharacterSpacing = 7.5, BaselineOffset = 4.5 }]
 };
 var mediaProject = new BoardProject
 {
@@ -1210,8 +1213,9 @@ var restoredMediaTile = mediaRestored.Scenes[0].Frames[0].Tiles[0];
 Assert(restoredMediaTile.UseTimeGlyphForegroundImages &&
        restoredMediaTile.TimeGlyphForegroundImagePaths["0"] == @"D:\images\0.svg" &&
        restoredMediaTile.TimeGlyphForegroundImagePaths[":"] == @"D:\images\colon.png" &&
-       Math.Abs(restoredMediaTile.TextRuns[0].VerticalCharacterSpacing - 7.5) < 0.001,
-    "時刻分割前面画像と縦字間の保存復元");
+       Math.Abs(restoredMediaTile.TextRuns[0].VerticalCharacterSpacing - 7.5) < 0.001 &&
+       Math.Abs(restoredMediaTile.TextRuns[0].BaselineOffset - 4.5) < 0.001,
+    "時刻分割前面画像と縦字間・文字基準高さの保存復元");
 
 var realBase = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 var simulatedBase = new DateTime(2026, 1, 1, 10, 0, 0);
@@ -1262,7 +1266,7 @@ Console.WriteLine("OK: 種別・遅延スタイル、シーン複製、スタイ
 Console.WriteLine("OK: 旧形式移行、複数文字・フォント・途中色、任意フレーム、フレーム別結合、セル別LED設定");
 Console.WriteLine("OK: 遅延反映、停車／通過別の運行フェーズ、シーン切替、行保持・繰り上げ");
 Console.WriteLine("OK: セル結合/解除、行列削除");
-Console.WriteLine("OK: 時刻分割前面画像・SVGパス・縦字間の保存復元");
+Console.WriteLine("OK: 時刻分割前面画像・SVGパス・縦字間・文字基準高さの保存復元");
 Console.WriteLine("OK: 倍率時刻進行、一時停止、発車前後のシーン切替");
 Console.WriteLine("OK: 横スクロール速度、フェード点滅、表示／非表示点滅、交互表示間隔");
 Console.WriteLine("OK: 同周期の定期割込み順次表示、競合時の優先度選択");

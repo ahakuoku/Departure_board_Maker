@@ -235,6 +235,8 @@ public sealed class BoardTextRun
     public double CharacterSpacing { get; set; }
     /// <summary>改行された文字列の行間へ加える縦方向の字間（px）。</summary>
     public double VerticalCharacterSpacing { get; set; }
+    /// <summary>文字の基準線を上下へ移動する量（px）。正の値で上へ移動する。</summary>
+    public double BaselineOffset { get; set; }
     /// <summary>旧版のカンマ区切り字間データを読み込むための互換項目。新規編集では範囲書式を使う。</summary>
     public string CharacterSpacingOverrides { get; set; } = "";
 }
@@ -250,6 +252,7 @@ public sealed record BoardTextPresentation
     public bool Bold { get; set; }
     public double CharacterSpacing { get; set; }
     public double VerticalCharacterSpacing { get; set; }
+    public double BaselineOffset { get; set; }
     public string CharacterSpacingOverrides { get; set; } = "";
 }
 

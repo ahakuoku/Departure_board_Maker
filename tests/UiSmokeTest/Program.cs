@@ -267,7 +267,7 @@ internal static class Program
     {
         var project = new BoardProject
         {
-            NoticeText = "[bold][font=JF Dot jiskan24][size=24][color=#FFFF4000][spacing=2][blink=0.5]案内[/blink][/spacing][/color][/size][/font][/bold]"
+            NoticeText = "[bold][font=JF Dot jiskan24][size=24][color=#FFFF4000][spacing=2][blink=0.5][baseline=3]案[/baseline]内[/blink][/spacing][/color][/size][/font][/bold]"
         };
         var tile = new BoardTile
         {
@@ -281,10 +281,12 @@ internal static class Program
         if (characters.Count != 2 || characters.Any(character => character.FontFamily.Source != "JF Dot jiskan24") ||
             characters.Any(character => Math.Abs(character.FontSize - 24) > 0.001) ||
             characters.Any(character => Math.Abs(character.Margin.Right - 2) > 0.001) ||
+            Math.Abs(((characters.ElementAtOrDefault(0)?.RenderTransform as TranslateTransform)?.Y ?? 0) + 3) > 0.001 ||
+            Math.Abs(((characters.ElementAtOrDefault(1)?.RenderTransform as TranslateTransform)?.Y ?? 0)) > 0.001 ||
             characters.Any(character => !character.HasAnimatedProperties) ||
             characters.Any(character => character.FontWeight != FontWeights.Bold) ||
             characters.Any(character => character.Foreground is not SolidColorBrush brush || brush.Color != Color.FromRgb(255, 64, 0)))
-            throw new InvalidOperationException("選択範囲のフォント・大きさ・色・太字・字間構文を描画できませんでした。");
+            throw new InvalidOperationException("選択範囲のフォント・大きさ・色・太字・字間・基準高さ構文を描画できませんでした。");
 
         var partialBlinkTile = new BoardTile
         {
@@ -346,6 +348,26 @@ internal static class Program
             Math.Abs(verticalBlock.LineHeight - 34) > 0.001)
             throw new InvalidOperationException("文字全体の縦字間が行高に反映されませんでした。");
 
+        var wholeBaselineBlock = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        var baselineReferenceBlock = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        TextInlineService.Populate(wholeBaselineBlock,
+            new BoardTile { TextRuns = [new BoardTextRun { Text = "全体", CharacterSpacing = 0.1, BaselineOffset = 5 }] },
+            new BoardProject(), TimeSpan.Zero,
+            new EffectiveTileStyle("#FFFFA000", "#FF000000", 28, false, null, 1));
+        TextInlineService.Populate(baselineReferenceBlock,
+            new BoardTile { TextRuns = [new BoardTextRun { Text = "全体", CharacterSpacing = 0.1 }] },
+            new BoardProject(), TimeSpan.Zero,
+            new EffectiveTileStyle("#FFFFA000", "#FF000000", 28, false, null, 1));
+        var wholeBaselineTransform = wholeBaselineBlock.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()
+            .Select(inline => inline.Child).OfType<TextBlock>().First().RenderTransform as TranslateTransform;
+        if (Math.Abs((wholeBaselineTransform?.Y ?? 0) + 5) > 0.001)
+            throw new InvalidOperationException("文字全体の基準高さがpx単位で反映されませんでした。");
+        var shiftedInk = RenderInkBounds(wholeBaselineBlock, 160, 80);
+        var referenceInk = RenderInkBounds(baselineReferenceBlock, 160, 80);
+        if (shiftedInk.Y != referenceInk.Y - 5 || shiftedInk.Height != referenceInk.Height)
+            throw new InvalidOperationException(
+                $"文字全体の描画位置が指定pxだけ上へ移動しませんでした。shifted={shiftedInk}, reference={referenceInk}");
+
         var typeRun = new BoardTextRun
         {
             ContentSource = TileContentSource.TrainType,
@@ -385,10 +407,11 @@ internal static class Program
             Math.Abs(marqueeTransform.X - synchronizedForegroundTransform.X) > 0.001 ||
             Math.Abs(marquee.Duration.TimeSpan.TotalSeconds - 522d / 60) > 0.001)
             throw new InvalidOperationException("軽量スクロールが整数px単位または指定速度になっていません。");
-        Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・太字・字間・点滅）");
+        Console.WriteLine("OK: 全表示項目共通の範囲書式（フォント・大きさ・色・太字・字間・基準高さ・点滅）");
         Console.WriteLine("OK: 改行を含む文字列の部分点滅と再描画時の点滅位相維持");
         Console.WriteLine("OK: 空本文のカスタム表示・前置文字・後置文字の非表示");
         Console.WriteLine("OK: 文字全体の縦字間");
+        Console.WriteLine("OK: 文字全体と選択範囲の基準高さ（px）");
         Console.WriteLine("OK: 同一セル内の列車種別ごとの文字色分離");
         Console.WriteLine("OK: キーフレームを大量生成しないLEDスクロールの整数px移動");
     }
@@ -678,5 +701,34 @@ internal static class Program
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var stream = File.Create(outputPath);
         encoder.Save(stream);
+    }
+
+    private static Int32Rect RenderInkBounds(FrameworkElement content, int width, int height)
+    {
+        var host = new Grid { Width = width, Height = height, Background = Brushes.Transparent };
+        host.Children.Add(content);
+        host.Measure(new Size(width, height));
+        host.Arrange(new Rect(0, 0, width, height));
+        host.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(host);
+        var stride = width * 4;
+        var pixels = new byte[stride * height];
+        bitmap.CopyPixels(pixels, stride, 0);
+        var minX = width;
+        var minY = height;
+        var maxX = -1;
+        var maxY = -1;
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            if (pixels[y * stride + x * 4 + 3] == 0) continue;
+            minX = Math.Min(minX, x);
+            minY = Math.Min(minY, y);
+            maxX = Math.Max(maxX, x);
+            maxY = Math.Max(maxY, y);
+        }
+        host.Children.Clear();
+        return maxX < 0 ? Int32Rect.Empty : new Int32Rect(minX, minY, maxX - minX + 1, maxY - minY + 1);
     }
 }

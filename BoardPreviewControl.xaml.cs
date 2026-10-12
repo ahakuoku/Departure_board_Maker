@@ -268,6 +268,7 @@ public partial class BoardPreviewControl : UserControl
         TextInlineService.PopulateLiteral(block, text, defaultRun?.FontFamily ?? "Yu Gothic UI", style.FontSize,
             block.Foreground, block.FontWeight, defaultRun?.CharacterSpacing ?? 0,
             defaultRun?.VerticalCharacterSpacing ?? 0,
+            defaultRun?.BaselineOffset ?? 0,
             _project!.LedModeEnabled && tile.UseLedEffect);
         LedMaskService.ApplySourcePixelRasterization(_project!, tile, block);
         root.Children.Add(block);
@@ -575,6 +576,7 @@ public partial class BoardPreviewControl : UserControl
                 hash.Add(run.ContentSource); hash.Add(run.DepartureOffset);
                 hash.Add(run.Prefix); hash.Add(run.Suffix); hash.Add(run.FontFamily); hash.Add(run.FontSize); hash.Add(run.TextColor); hash.Add(run.Bold);
                 hash.Add(run.CharacterSpacing); hash.Add(run.VerticalCharacterSpacing); hash.Add(run.CharacterSpacingOverrides);
+                hash.Add(run.BaselineOffset);
                 hash.Add(ProjectStore.ResolveTextPresentation(run, project, currentTime));
             }
         }
