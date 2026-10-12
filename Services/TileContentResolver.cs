@@ -76,7 +76,7 @@ public static class TileContentResolver
             TileContentSource.Remarks => departure.Remarks,
             TileContentSource.DelayStatus => IsDisplayDelay(project, departure)
                 ? FormatDelayStatus(project, departure) : "定刻",
-            TileContentSource.DelayDuration => IsDisplayDelay(project, departure)
+            TileContentSource.DelayDuration => !departure.IsPassing && IsDisplayDelay(project, departure)
                 ? FormatDelayDuration(project, departure) : "",
             TileContentSource.DelayOrDepartureTime => IsDisplayDelay(project, departure)
                 ? FormatDelayStatus(project, departure)
@@ -160,7 +160,7 @@ public static class TileContentResolver
         TileContentSource.Remarks => departure.Remarks,
         TileContentSource.DelayStatus => IsDisplayDelay(project, departure)
             ? FormatDelayStatus(project, departure) : "定刻",
-        TileContentSource.DelayDuration => IsDisplayDelay(project, departure)
+        TileContentSource.DelayDuration => !departure.IsPassing && IsDisplayDelay(project, departure)
             ? FormatDelayDuration(project, departure) : "",
         TileContentSource.DelayOrDepartureTime => IsDisplayDelay(project, departure)
             ? FormatDelayStatus(project, departure)

@@ -124,6 +124,11 @@ informationProject.ShowDelayInWholeMinutes = false;
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "1分35秒",
     "設定により秒単位の遅延時分も表示");
 informationProject.ShowDelayInWholeMinutes = true;
+informationProject.IncludePassingTrains = true;
+informationProject.Departures[0].IsPassing = true;
+Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "",
+    "通過列車の遅延時分は空欄表示");
+informationProject.Departures[0].IsPassing = false;
 informationProject.DelayDisplayThresholdMinutes = 2;
 Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "定刻" &&
        TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayDuration }, informationProject, new TimeSpan(9, 0, 0)) == "" &&
@@ -1000,10 +1005,13 @@ Assert(FrameSequenceEngine.GetActiveFrameSelections(phaseFrames, framePhaseProje
 var animatedPhaseRule = new DeparturePhaseRule
     { Id = "animated-approach", RelativeStartSeconds = -60, RelativeEndSeconds = 0 };
 var animatedPhaseFrame = new BoardFrame
-    { Name = "行指定接近", TargetRow = 0, RequiredPhaseRuleId = animatedPhaseRule.Id };
+    { Name = "行指定接近A", TargetRow = 0, DurationSeconds = 1, RequiredPhaseRuleId = animatedPhaseRule.Id };
+var animatedPhaseFrameB = new BoardFrame
+    { Name = "行指定接近B", TargetRow = 0, DurationSeconds = 1, RequiredPhaseRuleId = animatedPhaseRule.Id };
 var phaseBackgroundA = new BoardFrame { Name = "接近背後A", DurationSeconds = 1 };
 var phaseBackgroundB = new BoardFrame { Name = "接近背後B", DurationSeconds = 1 };
-var animatedPhaseScene = new BoardScene { Frames = [phaseBackgroundA, phaseBackgroundB, animatedPhaseFrame] };
+var animatedPhaseScene = new BoardScene
+    { Frames = [phaseBackgroundA, phaseBackgroundB, animatedPhaseFrame, animatedPhaseFrameB] };
 var animatedPhaseProject = new BoardProject
 {
     DeparturePhaseRules = [animatedPhaseRule],
@@ -1017,13 +1025,13 @@ var phaseAtStart = FrameSequenceEngine.GetActiveFrameSelections(
 var phaseAfterNormalBoundary = FrameSequenceEngine.GetActiveFrameSelections(
     animatedPhaseScene, animatedPhaseProject, phaseAnimationAfterBoundary);
 var phaseAnimationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
-    animatedPhaseFrame, phaseAnimationAfterBoundary);
+    animatedPhaseFrameB, phaseAnimationAfterBoundary);
 Assert(phaseAtStart.Any(item => item.Frame == phaseBackgroundA) &&
        phaseAtStart.Any(item => item.Frame == animatedPhaseFrame) &&
        phaseAfterNormalBoundary.Any(item => item.Frame == phaseBackgroundB) &&
-       phaseAfterNormalBoundary.Any(item => item.Frame == animatedPhaseFrame) &&
+       phaseAfterNormalBoundary.Any(item => item.Frame == animatedPhaseFrameB) &&
        phaseAnimationElapsed is >= 0.99 and <= 1.01,
-    "運行フェーズフレーム中も対象外行は進み、フェーズ側のアニメーション経過位置は保持");
+    "運行フェーズフレーム切替時も対象外行とフェーズ側アニメーションの経過位置を保持");
 
 var syncTarget = new BoardFrame { Name = "同期先", TargetRow = 0, DurationSeconds = 1 };
 var syncOther = new BoardFrame { Name = "同期先の次", TargetRow = 0, DurationSeconds = 1 };

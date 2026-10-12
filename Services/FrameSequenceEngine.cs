@@ -125,8 +125,7 @@ public static class FrameSequenceEngine
             CancelPeriodicSelection(scene, now);
         }
 
-        UpdatePhaseAnimationStates(scene, project,
-            selections.Values.Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToHashSet(), now);
+        UpdatePhaseAnimationStates(scene, project, currentTime, now);
 
         return selections.OrderBy(pair => pair.Key).Select(pair => new ActiveFrameSelection(pair.Value, pair.Key)).ToList();
     }
@@ -359,8 +358,15 @@ public static class FrameSequenceEngine
     }
 
     private static void UpdatePhaseAnimationStates(BoardScene scene, BoardProject? project,
-        IReadOnlySet<BoardFrame> activeFrames, double now)
+        TimeSpan currentTime, double now)
     {
+        // 同じ運行フェーズに属する表示フレームは、選択中の1枚だけでなく全フレームで
+        // アニメーション開始時刻を共有する。フレームが切り替わっても位相を継続できる。
+        var activeRuleIds = scene.Frames
+            .Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId) &&
+                            IsPhaseEligible(frame, project, currentTime))
+            .Select(frame => frame.RequiredPhaseRuleId)
+            .ToHashSet(StringComparer.Ordinal);
         var phaseFrames = scene.Frames
             .Concat(project?.Scenes.SelectMany(item => item.Frames) ?? [])
             .Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId))
@@ -370,7 +376,7 @@ public static class FrameSequenceEngine
             var state = PhaseRuntimeStates.GetOrCreateValue(frame);
             lock (state)
             {
-                if (!activeFrames.Contains(frame))
+                if (!activeRuleIds.Contains(frame.RequiredPhaseRuleId))
                 {
                     state.IsActive = false;
                     continue;
