@@ -1109,7 +1109,7 @@ var phaseProject = new BoardProject
     Scenes = [phaseScene],
     Departures =
     [
-        new Departure { DepartureTime = new TimeSpan(10, 0, 0), DelayMinutes = 5, Type = "急行" },
+        new Departure { DepartureTime = new TimeSpan(10, 0, 0), DelayMinutes = 5, Type = "急行", Destination = "東京" },
         new Departure { DepartureTime = new TimeSpan(10, 10, 0), Type = "普通" }
     ],
     DeparturePhaseRules =
@@ -1159,8 +1159,20 @@ Assert(SceneRuleEngine.IsMatch(new DisplayRule
 }, phaseProject.Departures, new TimeSpan(10, 4, 30)), "遅延を反映した発車基準シーンルール");
 Assert(TileContentResolver.GetUpcoming(phaseProject, new TimeSpan(10, 5, 3)).First() == delayedDeparture, "発車後の行保持");
 Assert(TileContentResolver.GetUpcoming(phaseProject, new TimeSpan(10, 5, 6)).First() == phaseProject.Departures[1], "保持終了後の行繰り上げ");
-var phaseStyle = TileStyleResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DeparturePhase }, phaseProject, new TimeSpan(10, 4, 40));
-Assert(phaseStyle.AnimationOverride == TileAnimationType.BlinkDiscrete, "フェーズによる表示演出");
+var phaseImageRun = new BoardTextRun { ContentSource = TileContentSource.Destination };
+var phaseImageTile = new BoardTile
+{
+    ForegroundImagePath = "normal-foreground.png", UseContentSpecificImages = true,
+    TextRuns = [phaseImageRun]
+};
+phaseImageTile.ForegroundImagePathsByValue[
+    TileImageResolver.GetValueKey(phaseImageRun, phaseProject, new TimeSpan(10, 3, 0))] =
+    "destination-foreground.png";
+var phaseStyle = TileStyleResolver.Resolve(phaseImageTile, phaseProject, new TimeSpan(10, 4, 40));
+Assert(phaseStyle.AnimationOverride == TileAnimationType.BlinkDiscrete &&
+       TileImageResolver.ResolveForegroundPath(phaseImageTile, phaseProject, new TimeSpan(10, 4, 40)) ==
+       "destination-foreground.png",
+    "複数文字要素セルの前面画像へ運行フェーズの表示演出を適用");
 phaseProject.DeparturePhaseRules[1].HideDeparture = true;
 Assert(TileContentResolver.Resolve(new BoardTextRun { ContentSource = TileContentSource.Destination }, phaseProject, new TimeSpan(10, 4, 40)) == "",
     "行を保持したまま運行フェーズ中の列車を非表示");

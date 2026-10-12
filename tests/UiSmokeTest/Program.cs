@@ -562,12 +562,53 @@ internal static class Program
                     $"前面画像を対応文字列の代替として配置できませんでした。images={inlineImages.Count}, " +
                     $"size={(inlineImages.Count > 0 ? $"{inlineImages[0].Width}x{inlineImages[0].Height}" : "-")}, " +
                     $"text={remainingText}");
+
+            var phaseRun = new BoardTextRun { ContentSource = TileContentSource.Destination };
+            var phaseTile = new BoardTile
+            {
+                UseLedEffect = true, UseContentSpecificImages = true,
+                AnimationType = TileAnimationType.Marquee, TextAlignment = TileTextAlignment.Right,
+                TextRuns = [phaseRun]
+            };
+            var phaseProject = new BoardProject
+            {
+                LedModeEnabled = true,
+                Departures = [new Departure { DepartureTime = TimeSpan.FromHours(1), Destination = "新府" }],
+                DeparturePhaseRules =
+                [
+                    new DeparturePhaseRule
+                    {
+                        RelativeStartSeconds = -60, RelativeEndSeconds = 0,
+                        AnimationType = TileAnimationType.Marquee
+                    }
+                ]
+            };
+            phaseTile.ForegroundImagePathsByValue[
+                TileImageResolver.GetValueKey(phaseRun, phaseProject, TimeSpan.FromMinutes(59.5))] = imagePath;
+            var effectivePhasePath = TileImageResolver.ResolveForegroundPath(
+                phaseTile, phaseProject, TimeSpan.FromMinutes(59.5));
+            var phaseReplacement = ForegroundImageContentService.CreateReplacementFactory(
+                phaseProject, phaseTile, TimeSpan.FromMinutes(59.5), effectivePhasePath);
+            var phaseBlock = new TextBlock
+            {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                TextAlignment = TextAlignment.Right
+            };
+            TextInlineService.Populate(phaseBlock, phaseTile, phaseProject, TimeSpan.FromMinutes(59.5),
+                TileStyleResolver.Resolve(phaseTile, phaseProject, TimeSpan.FromMinutes(59.5)), phaseReplacement);
+            var phaseImage = phaseBlock.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()
+                .Select(inline => inline.Child).OfType<Image>().SingleOrDefault();
+            if (effectivePhasePath != imagePath || phaseImage is null ||
+                Math.Abs(phaseImage.Width - 64) > 0.001 ||
+                TileStyleResolver.Resolve(phaseTile, phaseProject, TimeSpan.FromMinutes(59.5)).AnimationOverride !=
+                TileAnimationType.Marquee)
+                throw new InvalidOperationException("運行フェーズの文字演出を既存の前面画像へ適用できませんでした。");
         }
         finally
         {
             Directory.Delete(directory, true);
         }
-        Console.WriteLine("OK: LED文字のカーニングを論理1pxへ固定、前面画像を文字列として配置");
+        Console.WriteLine("OK: LED文字のカーニングを論理1pxへ固定、前面画像へ文字と同じ運行フェーズ演出を適用");
     }
 
     private static void ValidateSvgAndTimeGlyphImages()

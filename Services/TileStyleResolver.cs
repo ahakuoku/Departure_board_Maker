@@ -10,9 +10,7 @@ public static class TileStyleResolver
     public static EffectiveTileStyle Resolve(BoardTile tile, BoardProject project, TimeSpan currentTime)
     {
         var fallback = new EffectiveTileStyle(tile.TextColor, tile.BackgroundColor, Math.Max(6, tile.FontSize), false);
-        if (!UsesDeparture(tile.ContentSource)) return fallback;
-        var departure = TileContentResolver.GetUpcoming(project, currentTime)
-            .ElementAtOrDefault(Math.Max(0, tile.DepartureOffset));
+        var departure = GetDeparture(tile, project, currentTime);
         if (departure is null) return fallback;
 
         var rule = project.TrainStyleRules
@@ -42,6 +40,17 @@ public static class TileStyleResolver
     public static bool Matches(TrainStyleRule rule, Departure departure) =>
         (string.IsNullOrWhiteSpace(rule.TrainType) || string.Equals(rule.TrainType.Trim(), departure.Type, StringComparison.OrdinalIgnoreCase)) &&
         departure.EffectiveDelaySeconds >= Math.Max(0, rule.MinimumDelayMinutes) * 60;
+
+    private static Departure? GetDeparture(BoardTile tile, BoardProject project, TimeSpan currentTime)
+    {
+        ProjectStore.Normalize(tile);
+        var run = tile.TextRuns.FirstOrDefault(item => UsesDeparture(item.ContentSource));
+        var source = run?.ContentSource ?? tile.ContentSource;
+        if (!UsesDeparture(source)) return null;
+        var offset = run?.DepartureOffset ?? tile.DepartureOffset;
+        return TileContentResolver.GetUpcoming(project, currentTime)
+            .ElementAtOrDefault(Math.Max(0, offset));
+    }
 
     private static bool UsesDeparture(TileContentSource source) => source is
         TileContentSource.DepartureTime or TileContentSource.TrainType or TileContentSource.Destination or
