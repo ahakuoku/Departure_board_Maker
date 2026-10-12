@@ -395,9 +395,22 @@ public partial class MainWindow : Window
             animationElapsed = _clock.Current.TimeOfDay.TotalSeconds;
         border.ClipToBounds = _isEditing;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
+        Image? ledRaster = null;
+        if (!_isEditing && animationType == TileAnimationType.None && !hasInlineAnimation &&
+            primary.Text is not null)
+        {
+            ledRaster = LedDotRasterService.Create(_project, tile, primary.Text);
+            if (ledRaster is not null)
+            {
+                primary.Root.Children.Remove(primary.Text);
+                primary.Root.Children.Add(ledRaster);
+            }
+        }
         if (!_isEditing && animationType != TileAnimationType.Marquee)
         {
-            if (primary.Text is not null)
+            if (ledRaster is not null)
+                LedMaskService.SnapContentOrigin(_project, tile, ledRaster, primary.Root);
+            else if (primary.Text is not null)
                 LedMaskService.SnapContentOrigin(_project, tile, primary.Text, primary.Root);
             foreach (var foreground in secondaryForegrounds)
                 LedMaskService.SnapContentOrigin(_project, tile, foreground, primary.Root);
@@ -451,14 +464,14 @@ public partial class MainWindow : Window
 
         var cacheComposite = (_isEditing || animationType == TileAnimationType.None) && !hasInlineAnimation;
         LedMaskService.ApplyCellMask(_project, tile, layers, cacheComposite,
-            applyMask: !preMaskAnimatedContent);
+            applyMask: !preMaskAnimatedContent && ledRaster is null);
 
         border.Child = layers;
         if (!_isEditing && primary.Text is not null)
             _previewTileVisuals[tile] = new PreviewTileVisual(border, background, primary.Root, primary.Text,
                 frame, animationType, animationInterval, frame.WaitForMarqueeCompletion, style,
                 TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay), foregroundImagePath,
-                primary.ForegroundVisuals);
+                primary.ForegroundVisuals, ledRaster is not null);
         return border;
     }
 
@@ -708,6 +721,11 @@ public partial class MainWindow : Window
             var textChanged = !Equals(visual.Text.Tag, text);
             var style = TileStyleResolver.Resolve(tile, _project, now);
             var styleChanged = visual.Style != style;
+            if ((textChanged || styleChanged) && visual.LedRasterized)
+            {
+                RenderCurrentScene();
+                return;
+            }
             if ((textChanged || styleChanged) && tile.UseTimeGlyphForegroundImages)
             {
                 RenderCurrentScene();
@@ -3027,7 +3045,7 @@ public partial class MainWindow : Window
     private sealed record PreviewTileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
         BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
         EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath,
-        IReadOnlyList<FrameworkElement> ForegroundVisuals);
+        IReadOnlyList<FrameworkElement> ForegroundVisuals, bool LedRasterized);
     private enum TemplateApplyScope { None, SameDisplayAllCells, CurrentCellAllDisplays, CellAllFrames }
     private sealed record FrameRowOption(int Row, string Label);
     private sealed record FramePhaseOption(string Id, string Label);

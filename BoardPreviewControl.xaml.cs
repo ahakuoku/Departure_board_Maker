@@ -142,9 +142,21 @@ public partial class BoardPreviewControl : UserControl
         var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(frame, currentTime);
         if (tile.ContinueAnimationAcrossFrames) animationElapsed = currentTime.TotalSeconds;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
+        Image? ledRaster = null;
+        if (animationType == TileAnimationType.None && !hasInlineAnimation && primary.Text is not null)
+        {
+            ledRaster = LedDotRasterService.Create(_project!, tile, primary.Text);
+            if (ledRaster is not null)
+            {
+                primary.Root.Children.Remove(primary.Text);
+                primary.Root.Children.Add(ledRaster);
+            }
+        }
         if (animationType != TileAnimationType.Marquee)
         {
-            if (primary.Text is not null)
+            if (ledRaster is not null)
+                LedMaskService.SnapContentOrigin(_project!, tile, ledRaster, primary.Root);
+            else if (primary.Text is not null)
                 LedMaskService.SnapContentOrigin(_project!, tile, primary.Text, primary.Root);
             foreach (var foreground in secondaryForegrounds)
                 LedMaskService.SnapContentOrigin(_project!, tile, foreground, primary.Root);
@@ -194,11 +206,11 @@ public partial class BoardPreviewControl : UserControl
         }
         var cacheComposite = animationType == TileAnimationType.None && !hasInlineAnimation;
         LedMaskService.ApplyCellMask(_project!, tile, layers, cacheComposite,
-            applyMask: !preMaskAnimatedContent);
+            applyMask: !preMaskAnimatedContent && ledRaster is null);
         border.Child = layers;
         if (primary.Text is not null) _tileVisuals[tile] = new TileVisual(border, background, primary.Root,
             primary.Text, frame, animationType, animationInterval, frame.WaitForMarqueeCompletion, style,
-            backgroundImagePath, foregroundImagePath, primary.ForegroundVisuals);
+            backgroundImagePath, foregroundImagePath, primary.ForegroundVisuals, ledRaster is not null);
         return border;
     }
 
@@ -325,6 +337,11 @@ public partial class BoardPreviewControl : UserControl
             var textChanged = !Equals(visual.Text.Tag, value);
             var style = TileStyleResolver.Resolve(tile, _project, currentTime);
             var styleChanged = visual.Style != style;
+            if ((textChanged || styleChanged) && visual.LedRasterized)
+            {
+                Render(currentTime);
+                return;
+            }
             if ((textChanged || styleChanged) && tile.UseTimeGlyphForegroundImages)
             {
                 Render(currentTime);
@@ -568,5 +585,5 @@ public partial class BoardPreviewControl : UserControl
     private sealed record TileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
         BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
         EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath,
-        IReadOnlyList<FrameworkElement> ForegroundVisuals);
+        IReadOnlyList<FrameworkElement> ForegroundVisuals, bool LedRasterized);
 }

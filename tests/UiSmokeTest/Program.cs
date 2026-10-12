@@ -11,8 +11,14 @@ using DepartureBoardSimulator.Services;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length >= 2)
+        {
+            RenderBoardFixture(args[0], args[1], args.Length >= 3 && TimeSpan.TryParse(args[2], out var time)
+                ? time : TimeSpan.FromHours(17.5));
+            return;
+        }
         var scene = new BoardScene
         {
             Name = "UI確認",
@@ -82,6 +88,40 @@ internal static class Program
         if (MonitorService.GetMonitors().Count == 0)
             throw new InvalidOperationException("表示先モニターが検出されませんでした。");
         Console.WriteLine("OK: 編集画面、タイムライン画面、LED表示専用画面、モニター検出");
+    }
+
+    private static void RenderBoardFixture(string projectPath, string outputPath, TimeSpan currentTime)
+    {
+        var project = ProjectStore.Deserialize(File.ReadAllText(projectPath));
+        var scene = project.Scenes.FirstOrDefault(item => item.IsDepartureBoard) ?? project.Scenes.First();
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var preview = new BoardPreviewControl();
+        var window = new Window
+        {
+            Width = 1905, Height = 768, Content = preview, WindowStyle = WindowStyle.None,
+            ShowInTaskbar = false, Left = -10000, Top = -10000, Background = Brushes.Black
+        };
+        window.Loaded += (_, _) =>
+        {
+            preview.ShowBoard(project, scene, currentTime);
+            app.Dispatcher.BeginInvoke(() =>
+            {
+                window.UpdateLayout();
+                var width = Math.Max(1, (int)Math.Round(window.ActualWidth));
+                var height = Math.Max(1, (int)Math.Round(window.ActualHeight));
+                var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(window);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using var stream = File.Create(outputPath);
+                encoder.Save(stream);
+                window.Close();
+                app.Shutdown();
+            }, DispatcherPriority.ApplicationIdle);
+        };
+        window.Show();
+        app.Run();
+        Console.WriteLine($"OK: DBS描画 -> {outputPath}");
     }
 
     private static void ValidateManualTimeEntry(MainWindow main)
@@ -443,6 +483,19 @@ internal static class Program
                 $"中央揃えの文字原点がLEDの論理1pxへ揃っていません。origin={centeredOrigin}, " +
                 $"transform={centeredContent.RenderTransform}");
 
+        var raster = LedDotRasterService.Create(ledProject, spacingTile, spacingBlock)
+                     ?? throw new InvalidOperationException("LED文字を論理1pxドットへ変換できませんでした。");
+        var dotDrawing = (raster.Source as DrawingImage)?.Drawing as DrawingGroup;
+        var dotCenters = dotDrawing?.Children.OfType<GeometryDrawing>()
+            .Select(item => item.Geometry).OfType<EllipseGeometry>()
+            .Select(ellipse => ellipse.Center).ToList() ?? [];
+        if (dotDrawing is null || Math.Abs(dotDrawing.Bounds.Width - raster.Width) > 0.001 ||
+            Math.Abs(dotDrawing.Bounds.Height - raster.Height) > 0.001 || dotCenters.Count == 0 ||
+            dotCenters.Any(center =>
+                Math.Abs(center.X - Math.Floor(center.X) - 0.5) > 0.001 ||
+                Math.Abs(center.Y - Math.Floor(center.Y) - 0.5) > 0.001))
+            throw new InvalidOperationException("LEDドットが元画像の各論理1px中央へ固定されていません。");
+
         var directory = Path.Combine(Path.GetTempPath(), $"departure-board-foreground-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
@@ -608,14 +661,16 @@ internal static class Program
         TextInlineService.Populate(text, tile, renderProject, TimeSpan.Zero,
             new EffectiveTileStyle("#FFFFA000", "#FF000000", 25, false));
         LedMaskService.ApplySourcePixelRasterization(renderProject, tile, text);
-        source.Children.Add(text);
-        LedMaskService.ApplyCellMask(renderProject, tile, source);
+        var raster = LedDotRasterService.Create(renderProject, tile, text)
+                     ?? throw new InvalidOperationException("LEDフォント見本をドット化できませんでした。");
+        source.Children.Add(raster);
+        LedMaskService.ApplyCellMask(renderProject, tile, source, applyMask: false);
 
         var host = new Border { Width = 1280, Height = 384, Background = Brushes.Black, Child = source };
         host.Measure(new Size(host.Width, host.Height));
         host.Arrange(new Rect(0, 0, host.Width, host.Height));
         host.UpdateLayout();
-        LedMaskService.SnapContentOrigin(renderProject, tile, text, source);
+        LedMaskService.SnapContentOrigin(renderProject, tile, raster, source);
 
         var bitmap = new RenderTargetBitmap((int)host.Width, (int)host.Height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(host);
