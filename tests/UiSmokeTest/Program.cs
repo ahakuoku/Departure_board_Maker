@@ -676,6 +676,49 @@ internal static class Program
             if (!TimeGlyphImageService.TryResolve(tile, project, TimeSpan.Zero, out var resolvedRun,
                     out var glyphPaths) || !ReferenceEquals(resolvedRun, timeRun) || glyphPaths.Count != 5)
                 throw new InvalidOperationException("発時刻を0～9とコロンの画像に分解できませんでした。");
+            var delayRun = new BoardTextRun
+            {
+                ContentSource = TileContentSource.DelayDuration, Prefix = "遅れ", Suffix = "分"
+            };
+            var delayTile = new BoardTile
+            {
+                UseDelayGlyphForegroundImages = true,
+                DelayGlyphMaximumDigits = 2,
+                DelayGlyphForegroundImagePaths = new Dictionary<string, string>
+                {
+                    [DelayGlyphImageService.BlankKey] = svgPath,
+                    ["5"] = svgPath
+                },
+                DelayGlyphPrefixImagePath = svgPath,
+                DelayGlyphSuffixImagePath = svgPath,
+                TextRuns = [delayRun]
+            };
+            var delayProject = new BoardProject
+            {
+                LedModeEnabled = true,
+                Departures =
+                [
+                    new Departure
+                    {
+                        DepartureTime = TimeSpan.FromHours(1), DelaySeconds = 5 * 60
+                    }
+                ]
+            };
+            if (!DelayGlyphImageService.TryResolve(delayTile, delayProject, TimeSpan.Zero,
+                    out var delayContent) || delayContent is null ||
+                !ReferenceEquals(delayContent.Run, delayRun) || delayContent.ImagePaths.Count != 2 ||
+                delayContent.Prefix != "遅れ" || delayContent.Suffix != "分" ||
+                delayContent.PrefixImagePath != svgPath || delayContent.SuffixImagePath != svgPath)
+                throw new InvalidOperationException("遅延時分を固定桁のブランク・数字画像に分解できませんでした。");
+            var delayPanel = DelayGlyphImageService.CreatePanel(delayContent, delayTile, delayProject,
+                TileStyleResolver.Resolve(delayTile, delayProject, TimeSpan.Zero), TimeSpan.Zero) as StackPanel;
+            if (delayPanel is null || delayPanel.Children.Count != 4 ||
+                delayPanel.Children.Cast<UIElement>().Any(child => child is not Image))
+                throw new InvalidOperationException("前置文字・ブランク・数字画像・後置文字の順で描画されませんでした。");
+            delayProject.UseMajorDelayDisplay = true;
+            delayProject.MajorDelayThresholdMinutes = 5;
+            if (DelayGlyphImageService.TryResolve(delayTile, delayProject, TimeSpan.Zero, out _))
+                throw new InvalidOperationException("大幅遅れを数値画像で置換しています。");
             var image = new Image { Source = source };
             LedMaskService.ApplySourcePixelRasterization(project, tile, image);
             var layer = new Grid();
@@ -694,7 +737,7 @@ internal static class Program
                 movingLayer.OpacityMask is not null || movingLayer.CacheMode is not null ||
                 RenderOptions.GetBitmapScalingMode(image) != BitmapScalingMode.NearestNeighbor)
                 throw new InvalidOperationException("SVGにLEDマスクと最近傍拡大を適用できませんでした。");
-            Console.WriteLine("OK: SVGの論理解像度変換・LEDマスク併用・時刻分割画像");
+            Console.WriteLine("OK: SVGの論理解像度変換・LEDマスク併用・時刻／固定桁遅延分割画像");
         }
         finally
         {

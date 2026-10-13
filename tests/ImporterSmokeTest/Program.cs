@@ -146,7 +146,14 @@ Assert(TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSo
        TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayStatus }, informationProject, new TimeSpan(9, 0, 0)) == "大幅遅れ" &&
        TileContentResolver.Resolve(new BoardTile { ContentSource = TileContentSource.DelayOrDepartureTime }, informationProject, new TimeSpan(9, 0, 0)) == "大幅遅れ",
     "設定時間と同値以上の遅延を大幅表示");
+informationProject.HidePrefixForMajorDelay = true;
+Assert(TileContentResolver.Resolve(new BoardTextRun
+       {
+           ContentSource = TileContentSource.DelayDuration, Prefix = "遅れ", Suffix = "です"
+       }, informationProject, new TimeSpan(9, 0, 0)) == "大幅です",
+    "大幅遅れ時に前置文字だけを非表示");
 informationProject.UseMajorDelayDisplay = false;
+informationProject.HidePrefixForMajorDelay = false;
 informationProject.Departures[0].DelaySeconds = 0;
 informationProject.Departures[0].DelayMinutes = 0;
 informationProject.DelayDisplayThresholdMinutes = 0;
@@ -1276,10 +1283,20 @@ var mediaTile = new BoardTile
         ["0"] = @"D:\images\0.svg",
         [":"] = @"D:\images\colon.png"
     },
+    UseDelayGlyphForegroundImages = true,
+    DelayGlyphMaximumDigits = 3,
+    DelayGlyphForegroundImagePaths = new Dictionary<string, string>
+    {
+        ["5"] = @"D:\images\5.svg",
+        [DelayGlyphImageService.BlankKey] = @"D:\images\blank.png"
+    },
+    DelayGlyphPrefixImagePath = @"D:\images\delay-prefix.svg",
+    DelayGlyphSuffixImagePath = @"D:\images\delay-suffix.png",
     TextRuns = [new BoardTextRun { Text = "縦字間", VerticalCharacterSpacing = 7.5, BaselineOffset = 4.5 }]
 };
 var mediaProject = new BoardProject
 {
+    HidePrefixForMajorDelay = true,
     Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles = [mediaTile] }] }]
 };
 var mediaRestored = ProjectStore.Deserialize(ProjectStore.Serialize(mediaProject));
@@ -1287,9 +1304,16 @@ var restoredMediaTile = mediaRestored.Scenes[0].Frames[0].Tiles[0];
 Assert(restoredMediaTile.UseTimeGlyphForegroundImages &&
        restoredMediaTile.TimeGlyphForegroundImagePaths["0"] == @"D:\images\0.svg" &&
        restoredMediaTile.TimeGlyphForegroundImagePaths[":"] == @"D:\images\colon.png" &&
+       restoredMediaTile.UseDelayGlyphForegroundImages &&
+       restoredMediaTile.DelayGlyphMaximumDigits == 3 &&
+       restoredMediaTile.DelayGlyphForegroundImagePaths["5"] == @"D:\images\5.svg" &&
+       restoredMediaTile.DelayGlyphForegroundImagePaths[DelayGlyphImageService.BlankKey] == @"D:\images\blank.png" &&
+       restoredMediaTile.DelayGlyphPrefixImagePath == @"D:\images\delay-prefix.svg" &&
+       restoredMediaTile.DelayGlyphSuffixImagePath == @"D:\images\delay-suffix.png" &&
+       mediaRestored.HidePrefixForMajorDelay &&
        Math.Abs(restoredMediaTile.TextRuns[0].VerticalCharacterSpacing - 7.5) < 0.001 &&
        Math.Abs(restoredMediaTile.TextRuns[0].BaselineOffset - 4.5) < 0.001,
-    "時刻分割前面画像と縦字間・文字基準高さの保存復元");
+    "時刻・遅延分割前面画像と大幅遅れ設定、縦字間・文字基準高さの保存復元");
 
 var realBase = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 var simulatedBase = new DateTime(2026, 1, 1, 10, 0, 0);

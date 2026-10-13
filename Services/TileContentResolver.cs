@@ -89,9 +89,14 @@ public static class TileContentResolver
         // 前置文字・後置文字を含めて文字要素全体を表示しない。
         if (value.Length == 0) return "";
         var templateKey = GetDepartureTemplateKey(contentSource, departure, project, currentTime, value);
+        var effectivePrefix = project?.HidePrefixForMajorDelay == true &&
+                              IsDelayContentSource(contentSource) &&
+                              IsMajorDisplayDelay(project, departure)
+            ? ""
+            : prefix;
         var effectiveSuffix = contentSource == TileContentSource.Platform && project?.ShowPlatformSuffix == false ? "" : suffix;
         var departureBody = Customize(value, templateKey, contentSource, text, useCustomText, valueTemplates);
-        return departureBody.Length == 0 ? "" : prefix + departureBody + effectiveSuffix;
+        return departureBody.Length == 0 ? "" : effectivePrefix + departureBody + effectiveSuffix;
     }
 
     private static string Customize(string value, string templateKey, TileContentSource source, string? text,
@@ -243,6 +248,9 @@ public static class TileContentResolver
     public static bool IsMajorDisplayDelay(BoardProject? project, Departure departure) =>
         project?.UseMajorDelayDisplay == true &&
         departure.EffectiveDelaySeconds >= Math.Max(0, project.MajorDelayThresholdMinutes) * 60;
+
+    public static bool IsDelayContentSource(TileContentSource source) => source is
+        TileContentSource.DelayStatus or TileContentSource.DelayDuration or TileContentSource.DelayOrDepartureTime;
 
     public static string FormatClock(TimeSpan value)
     {

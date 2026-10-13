@@ -113,6 +113,12 @@ public static class ProjectStore
         tile.ImagePathsByContent ??= [];
         tile.ForegroundImagePathsByContent ??= [];
         tile.TimeGlyphForegroundImagePaths ??= [];
+        tile.DelayGlyphForegroundImagePaths ??= [];
+        if (string.IsNullOrWhiteSpace(tile.DelayGlyphPrefixImagePath)) tile.DelayGlyphPrefixImagePath = null;
+        if (string.IsNullOrWhiteSpace(tile.DelayGlyphSuffixImagePath)) tile.DelayGlyphSuffixImagePath = null;
+        tile.DelayGlyphMaximumDigits = tile.DelayGlyphMaximumDigits <= 0
+            ? 2
+            : Math.Clamp(tile.DelayGlyphMaximumDigits, 1, 6);
         tile.AnimationState1TextColor ??= "";
         tile.AnimationState1BackgroundColor ??= "";
         tile.AnimationState1ForegroundImagePath ??= "";

@@ -196,6 +196,7 @@ public partial class MainWindow : Window
         ShowDelayInWholeMinutesCheck.IsChecked = _project.ShowDelayInWholeMinutes;
         UseMajorDelayDisplayCheck.IsChecked = _project.UseMajorDelayDisplay;
         MajorDelayThresholdMinutesBox.Text = _project.MajorDelayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
+        HidePrefixForMajorDelayCheck.IsChecked = _project.HidePrefixForMajorDelay;
         StationNameBox.Text = _project.StationName;
         NoticeTextBox.Text = _project.NoticeText;
         IncludePassingTrainsCheck.IsChecked = _project.IncludePassingTrains;
@@ -488,6 +489,7 @@ public partial class MainWindow : Window
         if (CreateTileImage(imagePath, tile, displayRow ?? tile.Row) is { } image) root.Children.Add(image);
 
         TimeGlyphImageService.TryResolve(tile, _project, currentTime, out var timeImageRun, out var timeImagePaths);
+        DelayGlyphImageService.TryResolve(tile, _project, currentTime, out var delayImageContent);
 
         TextBlock? textBlock = null;
         if (ensureTextBlock || tile.TextRuns.Count > 0)
@@ -505,9 +507,12 @@ public partial class MainWindow : Window
             var foregroundReplacement = ForegroundImageContentService.CreateReplacementFactory(
                 _project, tile, currentTime, foregroundImagePath, forceWholeForegroundReplacement);
             TextInlineService.Populate(textBlock, tile, _project, currentTime, style,
-                run => foregroundReplacement(run) ?? (ReferenceEquals(run, timeImageRun)
-                    ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
-                    : null));
+                run => foregroundReplacement(run) ??
+                       (delayImageContent is not null && ReferenceEquals(run, delayImageContent.Run)
+                           ? DelayGlyphImageService.CreatePanel(delayImageContent, tile, _project, style, currentTime)
+                           : ReferenceEquals(run, timeImageRun)
+                               ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
+                               : null));
             if (ForegroundImageContentService.ContainsOnlyForegroundImage(textBlock))
                 textBlock.Padding = new Thickness(0);
             LedMaskService.ApplySourcePixelRasterization(_project, tile, textBlock);
@@ -550,6 +555,7 @@ public partial class MainWindow : Window
     {
         TimeGlyphImageService.TryResolve(tile, _project, currentTime, out var timeImageRun,
             out var timeImagePaths);
+        DelayGlyphImageService.TryResolve(tile, _project, currentTime, out var delayImageContent);
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var normalForegroundPath = TileImageResolver.ResolveForegroundPath(tile, _project, currentTime);
         var foregroundPath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(
@@ -558,9 +564,12 @@ public partial class MainWindow : Window
             _project, tile, currentTime, foregroundPath,
             !string.Equals(foregroundPath, normalForegroundPath, StringComparison.OrdinalIgnoreCase));
         TextInlineService.Populate(block, tile, _project, currentTime, style,
-            run => foregroundReplacement(run) ?? (ReferenceEquals(run, timeImageRun)
-                ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
-                : null));
+            run => foregroundReplacement(run) ??
+                   (delayImageContent is not null && ReferenceEquals(run, delayImageContent.Run)
+                       ? DelayGlyphImageService.CreatePanel(delayImageContent, tile, _project, style, currentTime)
+                       : ReferenceEquals(run, timeImageRun)
+                           ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
+                           : null));
         block.Padding = ForegroundImageContentService.ContainsOnlyForegroundImage(block)
             ? new Thickness(0)
             : new Thickness(8, 6, 8, 8);
@@ -729,7 +738,8 @@ public partial class MainWindow : Window
                 RenderCurrentScene();
                 return;
             }
-            if ((textChanged || styleChanged) && tile.UseTimeGlyphForegroundImages)
+            if ((textChanged || styleChanged) &&
+                (tile.UseTimeGlyphForegroundImages || tile.UseDelayGlyphForegroundImages))
             {
                 RenderCurrentScene();
                 return;
@@ -1032,6 +1042,11 @@ public partial class MainWindow : Window
         LoadImageEditor(tile, selectedRun);
         TimeGlyphImagesCheck.IsChecked = tile?.UseTimeGlyphForegroundImages ?? false;
         UpdateTimeGlyphImagesSummary(tile);
+        DelayGlyphImagesCheck.IsChecked = tile?.UseDelayGlyphForegroundImages ?? false;
+        DelayGlyphMaximumDigitsBox.Text = (tile?.DelayGlyphMaximumDigits ?? 2).ToString(CultureInfo.InvariantCulture);
+        DelayGlyphPrefixImagePathBox.Text = tile?.DelayGlyphPrefixImagePath ?? "";
+        DelayGlyphSuffixImagePathBox.Text = tile?.DelayGlyphSuffixImagePath ?? "";
+        UpdateDelayGlyphImagesSummary(tile);
         CellLedEffectCheck.IsChecked = tile?.UseLedEffect ?? true;
         RowHeightBox.Text = _project.RowHeights[bounds.Row1].ToString("0.##", CultureInfo.InvariantCulture);
         ColumnWidthBox.Text = _project.ColumnWidths[bounds.Column1].ToString("0.##", CultureInfo.InvariantCulture);
@@ -1141,6 +1156,17 @@ public partial class MainWindow : Window
         tile.Layer = int.TryParse(LayerBox.Text, out var layer) ? layer : 0;
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
         tile.UseTimeGlyphForegroundImages = TimeGlyphImagesCheck.IsChecked == true;
+        tile.UseDelayGlyphForegroundImages = DelayGlyphImagesCheck.IsChecked == true;
+        tile.DelayGlyphMaximumDigits = int.TryParse(DelayGlyphMaximumDigitsBox.Text, out var delayDigits)
+            ? Math.Clamp(delayDigits, 1, 6)
+            : 2;
+        tile.DelayGlyphPrefixImagePath = string.IsNullOrWhiteSpace(DelayGlyphPrefixImagePathBox.Text)
+            ? null
+            : DelayGlyphPrefixImagePathBox.Text.Trim();
+        tile.DelayGlyphSuffixImagePath = string.IsNullOrWhiteSpace(DelayGlyphSuffixImagePathBox.Text)
+            ? null
+            : DelayGlyphSuffixImagePathBox.Text.Trim();
+        DelayGlyphMaximumDigitsBox.Text = tile.DelayGlyphMaximumDigits.ToString(CultureInfo.InvariantCulture);
         tile.UseContentSpecificImages = ContentSpecificImagesCheck.IsChecked == true;
         var isTemplateBatch = applyScope is TemplateApplyScope.SameDisplayAllCells or
             TemplateApplyScope.CurrentCellAllDisplays;
@@ -1518,6 +1544,108 @@ public partial class MainWindow : Window
         TimeGlyphImagesSummary.Text = $"設定済み: {string.Join(", ", keys)}" +
                                       (missing.Length == 0 ? "" : $" / 未設定: {string.Join(", ", missing)}");
     }
+
+    private void BrowseDelayGlyphImages_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentFrame is not { } frame || SelectedBounds is not { } bounds) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "0～9 とブランクの画像を選択（ファイル名: 0～9、blank）",
+            Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|すべてのファイル (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dialog.ShowDialog() != true) return;
+        var recognized = dialog.FileNames
+            .Select(path => (Key: GetDelayGlyphKey(path), Path: path))
+            .Where(item => item.Key is not null)
+            .ToList();
+        if (recognized.Count == 0)
+        {
+            MessageBox.Show("ファイル名を 0～9 または blank（ブランク）にしてください。",
+                "遅延時分の前面画像", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        CaptureHistory();
+        var tile = FindTileContaining(frame, new CellAddress(bounds.Row1, bounds.Column1));
+        if (tile is null)
+        {
+            tile = new BoardTile { Row = bounds.Row1, Column = bounds.Column1 };
+            frame.Tiles.Add(tile);
+            ProjectStore.Normalize(tile);
+        }
+        foreach (var item in recognized) tile.DelayGlyphForegroundImagePaths[item.Key!] = item.Path;
+        tile.UseDelayGlyphForegroundImages = true;
+        DelayGlyphImagesCheck.IsChecked = true;
+        UpdateDelayGlyphImagesSummary(tile);
+        RenderCurrentScene();
+    }
+
+    private void ClearDelayGlyphImages_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentFrame is not { } frame || _selectionStart is null) return;
+        var tile = FindTileContaining(frame, _selectionStart.Value);
+        if (tile is null) return;
+        CaptureHistory();
+        tile.DelayGlyphForegroundImagePaths.Clear();
+        tile.UseDelayGlyphForegroundImages = false;
+        DelayGlyphImagesCheck.IsChecked = false;
+        UpdateDelayGlyphImagesSummary(tile);
+        RenderCurrentScene();
+    }
+
+    private void BrowseDelayDecorationImage_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = (sender as FrameworkElement)?.Tag as string == "suffix"
+                ? "後置文字の代用画像を選択"
+                : "前置文字の代用画像を選択",
+            Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|すべてのファイル (*.*)|*.*"
+        };
+        if (dialog.ShowDialog() != true) return;
+        if ((sender as FrameworkElement)?.Tag as string == "suffix")
+            DelayGlyphSuffixImagePathBox.Text = dialog.FileName;
+        else
+            DelayGlyphPrefixImagePathBox.Text = dialog.FileName;
+    }
+
+    private void ClearDelayDecorationImage_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag as string == "suffix")
+            DelayGlyphSuffixImagePathBox.Text = "";
+        else
+            DelayGlyphPrefixImagePathBox.Text = "";
+    }
+
+    private static string? GetDelayGlyphKey(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path).Trim();
+        if (name.Length == 1 && char.IsAsciiDigit(name[0])) return name;
+        return name.ToLowerInvariant() switch
+        {
+            "blank" or "space" or "blank-glyph" or "blank_glyph" or "ブランク" or "空白" =>
+                DelayGlyphImageService.BlankKey,
+            _ => null
+        };
+    }
+
+    private void UpdateDelayGlyphImagesSummary(BoardTile? tile)
+    {
+        if (tile?.DelayGlyphForegroundImagePaths is not { Count: > 0 } paths)
+        {
+            DelayGlyphImagesSummary.Text = "未設定（0～9 と blank の各ファイルをまとめて選択）";
+            return;
+        }
+        var expected = "0123456789".Select(character => character.ToString())
+            .Append(DelayGlyphImageService.BlankKey).ToArray();
+        var configured = expected.Where(paths.ContainsKey).Select(DelayGlyphLabel).ToArray();
+        var missing = expected.Where(key => !paths.ContainsKey(key)).Select(DelayGlyphLabel).ToArray();
+        DelayGlyphImagesSummary.Text = $"設定済み: {string.Join(", ", configured)}" +
+                                       (missing.Length == 0 ? "" : $" / 未設定: {string.Join(", ", missing)}");
+    }
+
+    private static string DelayGlyphLabel(string key) =>
+        key == DelayGlyphImageService.BlankKey ? "ブランク" : key;
 
     private void MergeCells_Click(object sender, RoutedEventArgs e)
     {
@@ -2803,6 +2931,7 @@ public partial class MainWindow : Window
         _project.UseMajorDelayDisplay = UseMajorDelayDisplayCheck.IsChecked == true;
         _project.MajorDelayThresholdMinutes = int.TryParse(MajorDelayThresholdMinutesBox.Text, out var majorMinutes)
             ? Math.Clamp(majorMinutes, 0, 1440) : 30;
+        _project.HidePrefixForMajorDelay = HidePrefixForMajorDelayCheck.IsChecked == true;
         DelayThresholdMinutesBox.Text = _project.DelayDisplayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
         MajorDelayThresholdMinutesBox.Text = _project.MajorDelayThresholdMinutes.ToString(CultureInfo.InvariantCulture);
         RefreshPhaseOutput();

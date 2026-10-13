@@ -228,6 +228,7 @@ public partial class BoardPreviewControl : UserControl
         };
         if (CreateImage(imagePath, tile, displayRow ?? tile.Row) is { } image) root.Children.Add(image);
         TimeGlyphImageService.TryResolve(tile, _project!, currentTime, out var timeImageRun, out var timeImagePaths);
+        DelayGlyphImageService.TryResolve(tile, _project!, currentTime, out var delayImageContent);
         TextBlock? block = null;
         if (ensureText || tile.TextRuns.Count > 0)
         {
@@ -244,9 +245,12 @@ public partial class BoardPreviewControl : UserControl
             var foregroundReplacement = ForegroundImageContentService.CreateReplacementFactory(
                 _project!, tile, currentTime, foregroundImagePath, forceWholeForegroundReplacement);
             TextInlineService.Populate(block, tile, _project!, currentTime, style,
-                run => foregroundReplacement(run) ?? (ReferenceEquals(run, timeImageRun)
-                    ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
-                    : null));
+                run => foregroundReplacement(run) ??
+                       (delayImageContent is not null && ReferenceEquals(run, delayImageContent.Run)
+                           ? DelayGlyphImageService.CreatePanel(delayImageContent, tile, _project!, style, currentTime)
+                           : ReferenceEquals(run, timeImageRun)
+                               ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
+                               : null));
             if (ForegroundImageContentService.ContainsOnlyForegroundImage(block))
                 block.Padding = new Thickness(0);
             LedMaskService.ApplySourcePixelRasterization(_project!, tile, block);
@@ -283,6 +287,7 @@ public partial class BoardPreviewControl : UserControl
     {
         TimeGlyphImageService.TryResolve(tile, _project!, currentTime, out var timeImageRun,
             out var timeImagePaths);
+        DelayGlyphImageService.TryResolve(tile, _project!, currentTime, out var delayImageContent);
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var normalForegroundPath = TileImageResolver.ResolveForegroundPath(tile, _project!, currentTime);
         var foregroundPath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(
@@ -291,9 +296,12 @@ public partial class BoardPreviewControl : UserControl
             _project!, tile, currentTime, foregroundPath,
             !string.Equals(foregroundPath, normalForegroundPath, StringComparison.OrdinalIgnoreCase));
         TextInlineService.Populate(block, tile, _project!, currentTime, style,
-            run => foregroundReplacement(run) ?? (ReferenceEquals(run, timeImageRun)
-                ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
-                : null));
+            run => foregroundReplacement(run) ??
+                   (delayImageContent is not null && ReferenceEquals(run, delayImageContent.Run)
+                       ? DelayGlyphImageService.CreatePanel(delayImageContent, tile, _project!, style, currentTime)
+                       : ReferenceEquals(run, timeImageRun)
+                           ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
+                           : null));
         block.Padding = ForegroundImageContentService.ContainsOnlyForegroundImage(block)
             ? new Thickness(0)
             : new Thickness(8, 6, 8, 8);
@@ -347,7 +355,8 @@ public partial class BoardPreviewControl : UserControl
                 Render(currentTime);
                 return;
             }
-            if ((textChanged || styleChanged) && tile.UseTimeGlyphForegroundImages)
+            if ((textChanged || styleChanged) &&
+                (tile.UseTimeGlyphForegroundImages || tile.UseDelayGlyphForegroundImages))
             {
                 Render(currentTime);
                 return;
@@ -563,6 +572,15 @@ public partial class BoardPreviewControl : UserControl
             hash.Add(tile.UseContentSpecificImages);
             hash.Add(tile.UseTimeGlyphForegroundImages);
             foreach (var pair in tile.TimeGlyphForegroundImagePaths.OrderBy(pair => pair.Key))
+            {
+                hash.Add(pair.Key);
+                hash.Add(pair.Value);
+            }
+            hash.Add(tile.UseDelayGlyphForegroundImages);
+            hash.Add(tile.DelayGlyphMaximumDigits);
+            hash.Add(tile.DelayGlyphPrefixImagePath);
+            hash.Add(tile.DelayGlyphSuffixImagePath);
+            foreach (var pair in tile.DelayGlyphForegroundImagePaths.OrderBy(pair => pair.Key))
             {
                 hash.Add(pair.Key);
                 hash.Add(pair.Value);

@@ -339,6 +339,28 @@
                 <Button Click="BrowseTimeGlyphImages_Click" Padding="8,3">0～9・コロン画像を選択</Button>
                 <Button Click="ClearTimeGlyphImages_Click" Padding="8,3" Margin="6,0,0,0">すべて解除</Button>
               </StackPanel>
+              <CheckBox x:Name="DelayGlyphImagesCheck" Content="数値の遅延時分を0～9とブランクの前面画像で表示" Foreground="White" Margin="0,9,0,3"/>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                <TextBlock Text="最大表示桁数" Foreground="White" VerticalAlignment="Center"/>
+                <TextBox x:Name="DelayGlyphMaximumDigitsBox" Text="2" Width="45" Margin="7,0,0,0"/>
+              </StackPanel>
+              <TextBlock x:Name="DelayGlyphImagesSummary" Foreground="#AAAAAA" TextWrapping="Wrap" Margin="0,0,0,4"/>
+              <StackPanel Orientation="Horizontal">
+                <Button Click="BrowseDelayGlyphImages_Click" Padding="8,3">0～9・ブランク画像を選択</Button>
+                <Button Click="ClearDelayGlyphImages_Click" Padding="8,3" Margin="6,0,0,0">すべて解除</Button>
+              </StackPanel>
+              <TextBlock Text="前置文字の代用画像" Foreground="White" Margin="0,7,0,0"/>
+              <TextBox x:Name="DelayGlyphPrefixImagePathBox" Margin="0,3,0,3" IsReadOnly="True" TextWrapping="Wrap"/>
+              <StackPanel Orientation="Horizontal">
+                <Button Click="BrowseDelayDecorationImage_Click" Tag="prefix" Padding="8,3">画像を選択</Button>
+                <Button Click="ClearDelayDecorationImage_Click" Tag="prefix" Padding="8,3" Margin="6,0,0,0">解除</Button>
+              </StackPanel>
+              <TextBlock Text="後置文字の代用画像" Foreground="White" Margin="0,7,0,0"/>
+              <TextBox x:Name="DelayGlyphSuffixImagePathBox" Margin="0,3,0,3" IsReadOnly="True" TextWrapping="Wrap"/>
+              <StackPanel Orientation="Horizontal">
+                <Button Click="BrowseDelayDecorationImage_Click" Tag="suffix" Padding="8,3">画像を選択</Button>
+                <Button Click="ClearDelayDecorationImage_Click" Tag="suffix" Padding="8,3" Margin="6,0,0,0">解除</Button>
+              </StackPanel>
 
               <TextBlock Text="表示演出" Foreground="White" FontWeight="Bold" Margin="0,12,0,0"/>
               <ComboBox x:Name="AnimationTypeCombo" DisplayMemberPath="Label" Margin="0,3,0,7"/>
@@ -489,6 +511,8 @@
             <TextBox x:Name="MajorDelayThresholdMinutesBox" Text="30" Width="55" Margin="5,0"/>
             <TextBlock Text="分以上は「大幅」と表示" Foreground="White" VerticalAlignment="Center"/>
           </StackPanel>
+          <CheckBox x:Name="HidePrefixForMajorDelayCheck" Content="大幅遅れの場合は前置文字を表示しない"
+                    Foreground="White" Margin="0,5,0,0"/>
           <Button Click="ApplyDelayThreshold_Click" Padding="7,3" Margin="0,6,0,0">遅延表示設定を適用</Button>
           <TextBlock Text="閾値以上の場合に遅延表示になります。列車の表示順には影響しません。"
                      Foreground="#AAAAAA" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>

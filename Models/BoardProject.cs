@@ -26,6 +26,8 @@ public sealed class BoardProject
     public bool UseMajorDelayDisplay { get; set; }
     /// <summary>「大幅」と表示し始める遅延時間（分）。この値以上を対象とする。</summary>
     public int MajorDelayThresholdMinutes { get; set; } = 30;
+    /// <summary>大幅遅れ表示では、表示項目に設定された前置文字を表示しない。</summary>
+    public bool HidePrefixForMajorDelay { get; set; }
     /// <summary>終電後に翌営業日の列車へ循環させない。</summary>
     public bool UseServiceDayBoundary { get; set; }
     /// <summary>営業日の切替時刻。切替前の時刻は前営業日の24時以降として扱う。</summary>
@@ -191,6 +193,13 @@ public sealed class BoardTile
     /// <summary>発時刻を0～9とコロンの前面画像で組み立てる。</summary>
     public bool UseTimeGlyphForegroundImages { get; set; }
     public Dictionary<string, string> TimeGlyphForegroundImagePaths { get; set; } = [];
+    /// <summary>数値の遅延時分を、固定桁の0～9とブランクの前面画像で組み立てる。</summary>
+    public bool UseDelayGlyphForegroundImages { get; set; }
+    public int DelayGlyphMaximumDigits { get; set; } = 2;
+    public Dictionary<string, string> DelayGlyphForegroundImagePaths { get; set; } = [];
+    /// <summary>遅延数字画像の前後にある前置文字・後置文字を置き換える画像。</summary>
+    public string? DelayGlyphPrefixImagePath { get; set; }
+    public string? DelayGlyphSuffixImagePath { get; set; }
     public string? Text { get; set; }
     public TileContentSource ContentSource { get; set; } = TileContentSource.StaticText;
     public int DepartureOffset { get; set; }
