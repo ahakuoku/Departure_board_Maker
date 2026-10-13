@@ -40,7 +40,8 @@ public static class LedDotRasterService
         var pixels = new byte[checked(stride * height)];
         bitmap.CopyPixels(pixels, stride, 0);
         var drawing = BuildDotDrawing(pixels, width, height, stride,
-            Math.Clamp(project.LedDotDiameter, 0.1, 1));
+            Math.Clamp(project.LedDotDiameter, 0.1, 1), project.LedAppearance,
+            project.LedDotShape, Math.Clamp(project.LedGlowIntensity, 0, 1));
 
         var result = new Image
         {
@@ -61,13 +62,15 @@ public static class LedDotRasterService
     }
 
     private static DrawingGroup BuildDotDrawing(byte[] pixels, int width, int height, int stride,
-        double diameter)
+        double diameter, LedAppearanceMode mode, LedDotShape shape, double glowIntensity)
     {
         var group = new DrawingGroup
         {
             ClipGeometry = new RectangleGeometry(new Rect(0, 0, width, height))
         };
-        var brushes = new Dictionary<uint, SolidColorBrush>();
+        var brushes = new Dictionary<uint, Brush>();
+        var glowBrushes = new Dictionary<uint, Brush>();
+        var highlightBrushes = new Dictionary<uint, SolidColorBrush>();
         using (var context = group.Open())
         {
             // DrawingImageの論理寸法を、透明な余白を含めて元画像と完全に一致させる。
@@ -85,14 +88,73 @@ public static class LedDotRasterService
                     var blue = Unpremultiply(pixels[index], alpha);
                     var green = Unpremultiply(pixels[index + 1], alpha);
                     var red = Unpremultiply(pixels[index + 2], alpha);
+                    var intensity = Math.Max(red, Math.Max(green, blue)) / 255d;
+                    // 前面画像の不透明な黒背景は点灯LEDではない。反射ハイライトも加えない。
+                    if (intensity <= 0.015) continue;
                     var key = ((uint)alpha << 24) | ((uint)red << 16) | ((uint)green << 8) | blue;
+                    var sourceColor = Color.FromArgb(alpha, red, green, blue);
                     if (!brushes.TryGetValue(key, out var brush))
                     {
-                        brush = new SolidColorBrush(Color.FromArgb(alpha, red, green, blue));
-                        brush.Freeze();
+                        if (mode == LedAppearanceMode.Simple)
+                        {
+                            var solid = new SolidColorBrush(sourceColor);
+                            solid.Freeze();
+                            brush = solid;
+                        }
+                        else
+                        {
+                            var centerAmount = (mode == LedAppearanceMode.Realistic ? 0.48 : 0.24) * intensity;
+                            var edgeAmount = mode == LedAppearanceMode.Realistic ? 0.5 : 0.28;
+                            brush = LedMaskService.CreateColorGradient(
+                                Mix(sourceColor, Colors.White, centerAmount),
+                                Mix(sourceColor, Colors.Black, edgeAmount), alpha);
+                        }
                         brushes[key] = brush;
                     }
-                    context.DrawEllipse(brush, null, new Point(x + 0.5, y + 0.5), radius, radius);
+                    if (mode != LedAppearanceMode.Simple && glowIntensity > 0)
+                    {
+                        if (!glowBrushes.TryGetValue(key, out var glowBrush))
+                        {
+                            var glowAlpha = (byte)Math.Clamp(alpha * glowIntensity *
+                                (mode == LedAppearanceMode.Realistic ? 0.55 : 0.2) * intensity, 0, 255);
+                            var gradient = new RadialGradientBrush
+                            {
+                                Center = new Point(0.5, 0.5), GradientOrigin = new Point(0.5, 0.5),
+                                RadiusX = 0.5, RadiusY = 0.5
+                            };
+                            gradient.GradientStops.Add(new GradientStop(
+                                Color.FromArgb(glowAlpha, red, green, blue), 0));
+                            gradient.GradientStops.Add(new GradientStop(
+                                Color.FromArgb((byte)(glowAlpha / 3), red, green, blue), 0.55));
+                            gradient.GradientStops.Add(new GradientStop(
+                                Color.FromArgb(0, red, green, blue), 1));
+                            gradient.Freeze();
+                            glowBrush = gradient;
+                            glowBrushes[key] = glowBrush;
+                        }
+                        var glowRadius = Math.Min(0.72, radius +
+                            (mode == LedAppearanceMode.Realistic ? 0.2 : 0.1));
+                        context.DrawEllipse(glowBrush, null,
+                            new Point(x + 0.5, y + 0.5), glowRadius, glowRadius);
+                    }
+                    context.DrawGeometry(brush, null,
+                        LedMaskService.CreateDotGeometry(shape, diameter, x + 0.5, y + 0.5));
+                    if (mode == LedAppearanceMode.Realistic)
+                    {
+                        if (!highlightBrushes.TryGetValue(key, out var highlight))
+                        {
+                            var highlightColor = Mix(sourceColor, Colors.White, 0.62 * intensity);
+                            highlight = new SolidColorBrush(Color.FromArgb(
+                                (byte)Math.Clamp(alpha * 0.36 * intensity, 0, 255),
+                                highlightColor.R, highlightColor.G, highlightColor.B));
+                            highlight.Freeze();
+                            highlightBrushes[key] = highlight;
+                        }
+                        var highlightRadius = Math.Max(0.025, diameter * 0.07);
+                        context.DrawEllipse(highlight, null,
+                            new Point(x + 0.5 - diameter * 0.17, y + 0.5 - diameter * 0.17),
+                            highlightRadius, highlightRadius);
+                    }
                 }
             }
         }
@@ -103,4 +165,13 @@ public static class LedDotRasterService
     private static byte Unpremultiply(byte value, byte alpha) => alpha == 255
         ? value
         : (byte)Math.Clamp((value * 255 + alpha / 2) / alpha, 0, 255);
+
+    private static Color Mix(Color source, Color target, double amount)
+    {
+        var ratio = Math.Clamp(amount, 0, 1);
+        return Color.FromArgb(source.A,
+            (byte)Math.Clamp(Math.Round(source.R + (target.R - source.R) * ratio), 0, 255),
+            (byte)Math.Clamp(Math.Round(source.G + (target.G - source.G) * ratio), 0, 255),
+            (byte)Math.Clamp(Math.Round(source.B + (target.B - source.B) * ratio), 0, 255));
+    }
 }

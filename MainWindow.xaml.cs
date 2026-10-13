@@ -85,6 +85,18 @@ public partial class MainWindow : Window
         new(TileTextAlignment.Center, "中央揃え"),
         new(TileTextAlignment.Right, "右揃え")
     ];
+    private readonly List<LedAppearanceOption> _ledAppearanceOptions =
+    [
+        new(LedAppearanceMode.Simple, "シンプル"),
+        new(LedAppearanceMode.Standard, "標準"),
+        new(LedAppearanceMode.Realistic, "リアル")
+    ];
+    private readonly List<LedDotShapeOption> _ledDotShapeOptions =
+    [
+        new(LedDotShape.Circle, "丸"),
+        new(LedDotShape.RoundedSquare, "角丸"),
+        new(LedDotShape.Oval, "楕円")
+    ];
     private readonly Dictionary<BoardTile, PreviewTileVisual> _previewTileVisuals = [];
     private OudiaDocument? _oudia;
     private string? _projectPath;
@@ -131,6 +143,10 @@ public partial class MainWindow : Window
         PhaseTimeBasisCombo.SelectedIndex = 0;
         TextAlignmentCombo.ItemsSource = _textAlignmentOptions;
         TextAlignmentCombo.SelectedIndex = 1;
+        LedAppearanceCombo.ItemsSource = _ledAppearanceOptions;
+        LedAppearanceCombo.SelectedIndex = 1;
+        LedDotShapeCombo.ItemsSource = _ledDotShapeOptions;
+        LedDotShapeCombo.SelectedIndex = 0;
         RuleTriggerCombo.ItemsSource = _triggerOptions;
         RuleTriggerCombo.SelectedIndex = 0;
         SpeedCombo.ItemsSource = _speedOptions;
@@ -218,6 +234,10 @@ public partial class MainWindow : Window
         LedModeCheck.IsChecked = _project.LedModeEnabled;
         LedScaleBox.Text = _project.LedScale.ToString(CultureInfo.InvariantCulture);
         LedDotDiameterBox.Text = (_project.LedDotDiameter * 100).ToString("0", CultureInfo.InvariantCulture);
+        LedAppearanceCombo.SelectedItem = _ledAppearanceOptions.First(option => option.Mode == _project.LedAppearance);
+        LedDotShapeCombo.SelectedItem = _ledDotShapeOptions.First(option => option.Shape == _project.LedDotShape);
+        LedInactiveBrightnessBox.Text = (_project.LedInactiveDotBrightness * 100).ToString("0", CultureInfo.InvariantCulture);
+        LedGlowIntensityBox.Text = (_project.LedGlowIntensity * 100).ToString("0", CultureInfo.InvariantCulture);
         RenderCurrentScene();
         UpdateCellEditor();
         UpdateRuleEditor();
@@ -345,7 +365,7 @@ public partial class MainWindow : Window
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
         var imagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, _clock.Current.TimeOfDay);
         if (CreateTileImage(imagePath, tile, displayRow) is { } image) border.Child = image;
-        LedMaskService.ApplyCellMask(_project, tile, border);
+        LedMaskService.ApplyCellMask(_project, tile, border, includeGlow: false);
         return border;
     }
 
@@ -376,6 +396,8 @@ public partial class MainWindow : Window
             ensureTextBlock: !_isEditing,
             forceWholeForegroundReplacement: !string.Equals(foregroundImagePath,
                 normalForegroundImagePath, StringComparison.OrdinalIgnoreCase), displayRow: displayRow);
+        if (LedMaskService.CreateInactiveDotLayer(_project, tile) is { } inactiveDots)
+            layers.Children.Add(inactiveDots);
         layers.Children.Add(primary.Root);
         var secondaryForegrounds = new List<FrameworkElement>();
         var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
@@ -1886,8 +1908,22 @@ public partial class MainWindow : Window
         _project.LedScale = int.TryParse(LedScaleBox.Text, out var scale) ? Math.Clamp(scale, 2, 16) : 4;
         _project.LedDotDiameter = double.TryParse(LedDotDiameterBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var diameter)
             ? Math.Clamp(diameter / 100, 0.1, 1) : 0.72;
+        _project.LedAppearance = (LedAppearanceCombo.SelectedItem as LedAppearanceOption)?.Mode
+                                 ?? LedAppearanceMode.Standard;
+        _project.LedDotShape = (LedDotShapeCombo.SelectedItem as LedDotShapeOption)?.Shape
+                               ?? LedDotShape.Circle;
+        _project.LedInactiveDotBrightness = double.TryParse(LedInactiveBrightnessBox.Text,
+            NumberStyles.Float, CultureInfo.InvariantCulture, out var inactiveBrightness)
+            ? Math.Clamp(inactiveBrightness / 100, 0, 0.4)
+            : 0.08;
+        _project.LedGlowIntensity = double.TryParse(LedGlowIntensityBox.Text,
+            NumberStyles.Float, CultureInfo.InvariantCulture, out var glowIntensity)
+            ? Math.Clamp(glowIntensity / 100, 0, 1)
+            : 0.35;
         LedScaleBox.Text = _project.LedScale.ToString(CultureInfo.InvariantCulture);
         LedDotDiameterBox.Text = (_project.LedDotDiameter * 100).ToString("0", CultureInfo.InvariantCulture);
+        LedInactiveBrightnessBox.Text = (_project.LedInactiveDotBrightness * 100).ToString("0", CultureInfo.InvariantCulture);
+        LedGlowIntensityBox.Text = (_project.LedGlowIntensity * 100).ToString("0", CultureInfo.InvariantCulture);
         ApplyZoom(_zoom, new Point(BoardScrollViewer.ViewportWidth / 2, BoardScrollViewer.ViewportHeight / 2));
         RenderCurrentScene();
         var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
@@ -3216,6 +3252,8 @@ public partial class MainWindow : Window
     private sealed record PhaseTargetOption(DeparturePhaseTarget Target, string Label);
     private sealed record PhaseTimeBasisOption(DeparturePhaseTimeBasis Basis, string Label);
     private sealed record TextAlignmentOption(TileTextAlignment Alignment, string Label);
+    private sealed record LedAppearanceOption(LedAppearanceMode Mode, string Label);
+    private sealed record LedDotShapeOption(LedDotShape Shape, string Label);
     private sealed record HistoryEntry(string ProjectJson, string? SelectedSceneId);
 
     protected override void OnClosed(EventArgs e)

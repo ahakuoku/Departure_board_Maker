@@ -83,4 +83,5 @@ public static class ImageAssetService
         bitmap.Freeze();
         return bitmap;
     }
+
 }

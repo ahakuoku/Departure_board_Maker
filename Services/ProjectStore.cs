@@ -73,6 +73,10 @@ public static class ProjectStore
         project.MinimumConsecutivePassingCount = Math.Clamp(project.MinimumConsecutivePassingCount, 2, 99);
         project.LedScale = Math.Clamp(project.LedScale, 2, 16);
         project.LedDotDiameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
+        if (!Enum.IsDefined(project.LedAppearance)) project.LedAppearance = LedAppearanceMode.Standard;
+        if (!Enum.IsDefined(project.LedDotShape)) project.LedDotShape = LedDotShape.Circle;
+        project.LedInactiveDotBrightness = Math.Clamp(project.LedInactiveDotBrightness, 0, 0.4);
+        project.LedGlowIntensity = Math.Clamp(project.LedGlowIntensity, 0, 1);
         for (var index = 0; index < project.RowHeights.Count; index++)
             project.RowHeights[index] = Math.Max(1, Math.Round(project.RowHeights[index], MidpointRounding.AwayFromZero));
         for (var index = 0; index < project.ColumnWidths.Count; index++)

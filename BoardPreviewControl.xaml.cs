@@ -100,7 +100,7 @@ public partial class BoardPreviewControl : UserControl
         var border = new Border { Background = ToBrush(style.BackgroundColor, Brushes.Black), IsHitTestVisible = false };
         if (CreateImage(TileImageResolver.ResolveBackgroundPath(tile, _project!, currentTime), tile,
                 displayRow) is { } image) border.Child = image;
-        LedMaskService.ApplyCellMask(_project!, tile, border);
+        LedMaskService.ApplyCellMask(_project!, tile, border, includeGlow: false);
         return border;
     }
 
@@ -127,6 +127,8 @@ public partial class BoardPreviewControl : UserControl
             foregroundImagePath, style, true,
             !string.Equals(foregroundImagePath, normalForegroundImagePath,
                 StringComparison.OrdinalIgnoreCase), displayRow);
+        if (LedMaskService.CreateInactiveDotLayer(_project!, tile) is { } inactiveDots)
+            layers.Children.Add(inactiveDots);
         layers.Children.Add(primary.Root);
         var secondaryForegrounds = new List<FrameworkElement>();
         var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
@@ -564,6 +566,8 @@ public partial class BoardPreviewControl : UserControl
         foreach (var value in project.RowHeights) hash.Add(value);
         foreach (var value in project.ColumnWidths) hash.Add(value);
         hash.Add(project.LedModeEnabled); hash.Add(project.LedScale); hash.Add(project.LedDotDiameter);
+        hash.Add(project.LedAppearance); hash.Add(project.LedDotShape);
+        hash.Add(project.LedInactiveDotBrightness); hash.Add(project.LedGlowIntensity);
         foreach (var item in FrameSequenceEngine.GetActiveTiles(scene, project, currentTime))
         {
             var tile = item.Tile;

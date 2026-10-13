@@ -1162,11 +1162,18 @@ Assert(frameScene.Frames[0].Tiles[0].TextRuns[0].Text != frameScene.Frames[1].Ti
 var ledProject = new BoardProject
 {
     LedModeEnabled = true, LedScale = 6, LedDotDiameter = 0.65,
+    LedAppearance = LedAppearanceMode.Realistic, LedDotShape = LedDotShape.RoundedSquare,
+    LedInactiveDotBrightness = 0.12, LedGlowIntensity = 0.62,
     Scenes = [new BoardScene { Tiles = [new BoardTile { UseLedEffect = false }] }]
 };
 var ledRestored = ProjectStore.Deserialize(ProjectStore.Serialize(ledProject));
-Assert(ledRestored.LedModeEnabled && ledRestored.LedScale == 6 && Math.Abs(ledRestored.LedDotDiameter - 0.65) < 0.001,
-    "LEDモード設定の保存・復元");
+Assert(ledRestored.LedModeEnabled && ledRestored.LedScale == 6 &&
+       Math.Abs(ledRestored.LedDotDiameter - 0.65) < 0.001 &&
+       ledRestored.LedAppearance == LedAppearanceMode.Realistic &&
+       ledRestored.LedDotShape == LedDotShape.RoundedSquare &&
+       Math.Abs(ledRestored.LedInactiveDotBrightness - 0.12) < 0.001 &&
+       Math.Abs(ledRestored.LedGlowIntensity - 0.62) < 0.001,
+    "LEDモードの表現・形状・消灯輝度・発光設定の保存復元");
 Assert(!ledRestored.Scenes[0].Frames[0].Tiles[0].UseLedEffect, "セル単位のLED表現除外設定");
 
 var phaseScene = new BoardScene { Name = "発車直前" };

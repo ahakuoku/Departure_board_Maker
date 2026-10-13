@@ -533,6 +533,8 @@ internal static class Program
         var dotDrawing = (raster.Source as DrawingImage)?.Drawing as DrawingGroup;
         var dotCenters = dotDrawing?.Children.OfType<GeometryDrawing>()
             .Select(item => item.Geometry).OfType<EllipseGeometry>()
+            // リアル表示の小さな反射ハイライトは意図的に中心からずらす。
+            .Where(ellipse => ellipse.RadiusX >= 0.1)
             .Select(ellipse => ellipse.Center).ToList() ?? [];
         if (dotDrawing is null || Math.Abs(dotDrawing.Bounds.Width - raster.Width) > 0.001 ||
             Math.Abs(dotDrawing.Bounds.Height - raster.Height) > 0.001 || dotCenters.Count == 0 ||
@@ -540,6 +542,33 @@ internal static class Program
                 Math.Abs(center.X - Math.Floor(center.X) - 0.5) > 0.001 ||
                 Math.Abs(center.Y - Math.Floor(center.Y) - 0.5) > 0.001))
             throw new InvalidOperationException("LEDドットが元画像の各論理1px中央へ固定されていません。");
+        if (LedMaskService.CreateInactiveDotLayer(ledProject, spacingTile) is not Border standardLens ||
+            standardLens.Background is not DrawingBrush)
+            throw new InvalidOperationException("標準LED表示の消灯レンズ層を生成できませんでした。");
+        ledProject.LedAppearance = LedAppearanceMode.Simple;
+        if (LedMaskService.CreateInactiveDotLayer(ledProject, spacingTile) is not null)
+            throw new InvalidOperationException("シンプルLED表示に消灯レンズが混入しています。");
+        ledProject.LedAppearance = LedAppearanceMode.Realistic;
+        ledProject.LedDotShape = LedDotShape.RoundedSquare;
+        ledProject.LedInactiveDotBrightness = 0.12;
+        ledProject.LedGlowIntensity = 0.6;
+        if (LedMaskService.CreateInactiveDotLayer(ledProject, spacingTile) is not Border realisticLens ||
+            realisticLens.Background is not DrawingBrush)
+            throw new InvalidOperationException("リアルLED表示のレンズ反射層を生成できませんでした。");
+        ledProject.LedDotShape = LedDotShape.Circle;
+        var orangeSource = new Border
+        {
+            Width = 1, Height = 1, Background = new SolidColorBrush(Color.FromRgb(255, 75, 0))
+        };
+        var orangeRaster = LedDotRasterService.Create(ledProject, spacingTile, orangeSource)
+                           ?? throw new InvalidOperationException("色付き前面画像をLED化できませんでした。");
+        var orangeDrawing = (orangeRaster.Source as DrawingImage)?.Drawing as DrawingGroup;
+        var preservesOrange = orangeDrawing?.Children.OfType<GeometryDrawing>()
+            .Select(item => item.Brush).OfType<RadialGradientBrush>()
+            .SelectMany(brush => brush.GradientStops)
+            .Any(stop => stop.Color.R > stop.Color.G && stop.Color.G > stop.Color.B) == true;
+        if (!preservesOrange)
+            throw new InvalidOperationException("リアルLED表示で白黒以外の元画像色が失われています。");
 
         var directory = Path.Combine(Path.GetTempPath(), $"departure-board-foreground-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -771,7 +800,10 @@ internal static class Program
         {
             LedModeEnabled = true,
             LedScale = 8,
-            LedDotDiameter = project.LedDotDiameter
+            LedDotDiameter = project.LedDotDiameter,
+            LedAppearance = LedAppearanceMode.Realistic,
+            LedGlowIntensity = 0.6,
+            LedInactiveDotBrightness = 0.1
         };
         var tile = new BoardTile
         {

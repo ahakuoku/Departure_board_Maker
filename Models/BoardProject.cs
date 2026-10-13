@@ -52,6 +52,26 @@ public sealed class BoardProject
     public bool LedModeEnabled { get; set; }
     public int LedScale { get; set; } = 4;
     public double LedDotDiameter { get; set; } = 0.72;
+    public LedAppearanceMode LedAppearance { get; set; } = LedAppearanceMode.Standard;
+    public LedDotShape LedDotShape { get; set; } = LedDotShape.Circle;
+    /// <summary>消灯中のLEDレンズの明るさ（0～1）。</summary>
+    public double LedInactiveDotBrightness { get; set; } = 0.08;
+    /// <summary>点灯中のLEDの周辺光強度（0～1）。</summary>
+    public double LedGlowIntensity { get; set; } = 0.35;
+}
+
+public enum LedAppearanceMode
+{
+    Simple,
+    Standard,
+    Realistic
+}
+
+public enum LedDotShape
+{
+    Circle,
+    RoundedSquare,
+    Oval
 }
 
 public sealed class DeparturePhaseRule

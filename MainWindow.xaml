@@ -59,6 +59,15 @@
       <TextBlock Text="倍  ドット径" VerticalAlignment="Center" Margin="2,0"/>
       <TextBox x:Name="LedDotDiameterBox" Width="42" Text="72" VerticalContentAlignment="Center"/>
       <TextBlock Text="%" VerticalAlignment="Center"/>
+      <TextBlock Text=" 表現" VerticalAlignment="Center" Margin="4,0,2,0"/>
+      <ComboBox x:Name="LedAppearanceCombo" Width="72" DisplayMemberPath="Label"/>
+      <TextBlock Text="形" VerticalAlignment="Center" Margin="4,0,2,0"/>
+      <ComboBox x:Name="LedDotShapeCombo" Width="65" DisplayMemberPath="Label"/>
+      <TextBlock Text="消灯" VerticalAlignment="Center" Margin="4,0,2,0"/>
+      <TextBox x:Name="LedInactiveBrightnessBox" Width="36" Text="8" VerticalContentAlignment="Center"/>
+      <TextBlock Text="% 発光" VerticalAlignment="Center" Margin="2,0"/>
+      <TextBox x:Name="LedGlowIntensityBox" Width="36" Text="35" VerticalContentAlignment="Center"/>
+      <TextBlock Text="%" VerticalAlignment="Center"/>
       <Button Click="ApplyLedSettings_Click">LED設定</Button>
       <Separator/>
       <TextBlock Text="編集倍率" VerticalAlignment="Center" Margin="4,0"/>
