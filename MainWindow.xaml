@@ -40,8 +40,13 @@
                TextChanged="SimulationTimeBox_TextChanged" KeyDown="SimulationTimeBox_KeyDown"/>
       <Button x:Name="SetSimulationTimeButton" Click="SetSimulationTime_Click">時刻設定</Button>
       <Button Click="UseSystemTime_Click">現在時刻</Button>
-      <ComboBox x:Name="SpeedCombo" Width="74" Margin="4,0" SelectionChanged="SpeedCombo_SelectionChanged"/>
+      <TextBlock Text="シミュレーション倍率" VerticalAlignment="Center" Margin="5,0,1,0"/>
+      <ComboBox x:Name="SpeedCombo" Width="74" Margin="3,0" IsEditable="True"
+                IsTextSearchEnabled="False" SelectionChanged="SpeedCombo_SelectionChanged"
+                KeyDown="SpeedCombo_KeyDown"/>
+      <Button x:Name="ApplySpeedButton" Click="ApplySpeed_Click">倍率適用</Button>
       <TextBlock x:Name="ClockText" Margin="8,0" FontWeight="Bold"/>
+      <TextBlock x:Name="DisplayControlClockText" Margin="8,0" Foreground="#555" FontWeight="Bold"/>
       <TextBlock x:Name="ActiveSceneText" Margin="8,0" Foreground="#0068B7" FontWeight="Bold"/>
     </ToolBar>
 

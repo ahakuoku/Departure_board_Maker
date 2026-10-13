@@ -23,8 +23,12 @@ public static class FrameSequenceEngine
         => GetActiveFrame(scene, null, currentTime);
 
     public static BoardFrame? GetActiveFrame(BoardScene? scene, BoardProject? project, TimeSpan currentTime)
+        => GetActiveFrame(scene, project, currentTime, currentTime);
+
+    public static BoardFrame? GetActiveFrame(BoardScene? scene, BoardProject? project,
+        TimeSpan simulationTime, TimeSpan displayControlTime)
     {
-        var selections = GetActiveFrameSelections(scene, project, currentTime);
+        var selections = GetActiveFrameSelections(scene, project, simulationTime, displayControlTime);
         return selections.FirstOrDefault(selection => selection.TargetRow < 0)?.Frame
                ?? selections.FirstOrDefault()?.Frame;
     }
@@ -37,14 +41,18 @@ public static class FrameSequenceEngine
 
     public static IReadOnlyList<ActiveFrameSelection> GetActiveFrameSelections(
         BoardScene? scene, BoardProject? project, TimeSpan currentTime)
+        => GetActiveFrameSelections(scene, project, currentTime, currentTime);
+
+    public static IReadOnlyList<ActiveFrameSelection> GetActiveFrameSelections(
+        BoardScene? scene, BoardProject? project, TimeSpan simulationTime, TimeSpan displayControlTime)
     {
         if (scene is null) return [];
         ProjectStore.Normalize(scene);
-        var now = NormalizeSeconds(currentTime.TotalSeconds);
+        var now = NormalizeSeconds(displayControlTime.TotalSeconds);
         var normalFrames = scene.Frames.Where(frame => string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToList();
         var phaseFrames = scene.Frames.Where(frame => !string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId) &&
-                                                      IsPhaseEligible(frame, project, currentTime)).ToList();
-        var selections = GetNormalFrameSelections(normalFrames, project, currentTime, now);
+                                                      IsPhaseEligible(frame, project, simulationTime)).ToList();
+        var selections = GetNormalFrameSelections(normalFrames, project, simulationTime, now);
 
         if (phaseFrames.Count > 0)
         {
@@ -54,12 +62,12 @@ public static class FrameSequenceEngine
             {
                 if (group.Key < 0) selections.Clear();
                 var frames = group.ToList();
-                selections[group.Key] = SelectFrom(frames, 0, project, currentTime, now);
+                selections[group.Key] = SelectFrom(frames, 0, project, simulationTime, now);
             }
         }
-        else if (project is null || DeparturePhaseEngine.GetSceneOverride(project, currentTime) is null)
+        else if (project is null || DeparturePhaseEngine.GetSceneOverride(project, simulationTime) is null)
         {
-            var periodic = GetLockedPeriodicSelection(scene, project, currentTime, now);
+            var periodic = GetLockedPeriodicSelection(scene, project, simulationTime, now);
             if (periodic is null)
             {
                 var candidates = new List<PeriodicSelection>();
@@ -67,7 +75,7 @@ public static class FrameSequenceEngine
                              .Select((frame, index) => new IndexedPeriodicFrame(frame, index))
                              .GroupBy(item => item.Frame.TargetRow))
                 {
-                    var forced = SelectPeriodicFrame(group.ToList(), project, currentTime, now);
+                    var forced = SelectPeriodicFrame(group.ToList(), project, simulationTime, now);
                     if (forced is null) continue;
                     candidates.Add(new PeriodicSelection(forced.Frame, group.Key, forced.Index));
                 }
@@ -82,7 +90,7 @@ public static class FrameSequenceEngine
                     foreach (var other in scene.PeriodicFrames.Where(frame =>
                                  !ReferenceEquals(frame, periodic.Frame)))
                         SuppressPeriodicFrame(other, now);
-                    RegisterPeriodicSelection(scene, periodic, project, currentTime, now);
+                    RegisterPeriodicSelection(scene, periodic, project, simulationTime, now);
                 }
             }
 
@@ -100,7 +108,7 @@ public static class FrameSequenceEngine
             CancelPeriodicSelection(scene, now);
         }
 
-        UpdatePhaseAnimationStates(scene, project, currentTime, now);
+        UpdatePhaseAnimationStates(scene, project, simulationTime, now);
 
         return selections.OrderBy(pair => pair.Key).Select(pair => new ActiveFrameSelection(pair.Value, pair.Key)).ToList();
     }
@@ -286,8 +294,12 @@ public static class FrameSequenceEngine
 
     public static IReadOnlyList<ActiveFrameTile> GetActiveTiles(
         BoardScene? scene, BoardProject project, TimeSpan currentTime)
+        => GetActiveTiles(scene, project, currentTime, currentTime);
+
+    public static IReadOnlyList<ActiveFrameTile> GetActiveTiles(
+        BoardScene? scene, BoardProject project, TimeSpan simulationTime, TimeSpan displayControlTime)
     {
-        var selections = GetActiveFrameSelections(scene, project, currentTime);
+        var selections = GetActiveFrameSelections(scene, project, simulationTime, displayControlTime);
         if (scene is null) return [];
         var shiftSelection = selections
             .Where(item => item.TargetRow >= 0 && item.Frame.ShiftRowsDownOnInterrupt &&
@@ -326,10 +338,10 @@ public static class FrameSequenceEngine
 
         if (shiftSelection is not null && shiftSelection.TargetRow + 1 < project.Rows)
         {
-            var now = NormalizeSeconds(currentTime.TotalSeconds);
+            var now = NormalizeSeconds(displayControlTime.TotalSeconds);
             var normalFrames = scene.Frames
                 .Where(frame => string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToList();
-            var normalSelections = GetNormalFrameSelections(normalFrames, project, currentTime, now);
+            var normalSelections = GetNormalFrameSelections(normalFrames, project, simulationTime, now);
             var shiftedTiles = new HashSet<BoardTile>(ReferenceEqualityComparer.Instance);
             for (var sourceRow = shiftSelection.TargetRow;
                  sourceRow < lastShiftedDisplayRow; sourceRow++)
@@ -395,7 +407,11 @@ public static class FrameSequenceEngine
         scene.PeriodicFrames.Any(item => ReferenceEquals(item, frame));
 
     public static string GetSelectionSignature(BoardScene? scene, BoardProject project, TimeSpan currentTime) =>
-        string.Join("|", GetActiveFrameSelections(scene, project, currentTime)
+        GetSelectionSignature(scene, project, currentTime, currentTime);
+
+    public static string GetSelectionSignature(BoardScene? scene, BoardProject project,
+        TimeSpan simulationTime, TimeSpan displayControlTime) =>
+        string.Join("|", GetActiveFrameSelections(scene, project, simulationTime, displayControlTime)
             .Select(selection => $"{selection.TargetRow}:{selection.Frame.Id}"));
 
     public static double GetFrameAnimationElapsedSeconds(BoardFrame frame, TimeSpan currentTime)

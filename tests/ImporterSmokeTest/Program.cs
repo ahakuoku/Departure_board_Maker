@@ -1325,12 +1325,31 @@ Assert(restoredMediaTile.UseTimeGlyphForegroundImages &&
 var realBase = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 var simulatedBase = new DateTime(2026, 1, 1, 10, 0, 0);
 var clock = new SimulationClock(simulatedBase, realBase);
-clock.SetSpeed(10, realBase);
+clock.SetSpeed(2.5, realBase);
 clock.Tick(realBase.AddSeconds(2));
-Assert(clock.Current == simulatedBase.AddSeconds(20), "10倍速でのシミュレーション時刻進行");
+Assert(clock.Current == simulatedBase.AddSeconds(5), "任意の2.5倍速でのシミュレーション時刻進行");
 clock.Toggle();
 clock.Tick(realBase.AddSeconds(5));
-Assert(clock.Current == simulatedBase.AddSeconds(20), "一時停止中の時刻固定");
+Assert(clock.Current == simulatedBase.AddSeconds(5), "一時停止中の時刻固定");
+
+var separatedClockFrameA = new BoardFrame { Name = "実時間A", DurationSeconds = 1 };
+var separatedClockFrameB = new BoardFrame { Name = "実時間B", DurationSeconds = 1 };
+var separatedClockScene = new BoardScene { Frames = [separatedClockFrameA, separatedClockFrameB] };
+var separatedClockProject = new BoardProject { Scenes = [separatedClockScene] };
+Assert(FrameSequenceEngine.GetActiveFrame(separatedClockScene, separatedClockProject,
+           TimeSpan.FromHours(10), TimeSpan.FromSeconds(1.2)) == separatedClockFrameB,
+    "フレーム周期はシミュレーション時刻ではなく表示制御時刻で進行");
+
+var separatedPhase = new DeparturePhaseRule
+    { Id = "separated-phase", RelativeStartSeconds = -60, RelativeEndSeconds = 0 };
+var separatedPhaseFrame = new BoardFrame { Name = "接近", RequiredPhaseRuleId = separatedPhase.Id };
+separatedClockScene.Frames.Add(separatedPhaseFrame);
+separatedClockProject.DeparturePhaseRules = [separatedPhase];
+separatedClockProject.Departures = [new Departure { DepartureTime = new TimeSpan(10, 0, 0) }];
+Assert(FrameSequenceEngine.GetActiveFrameSelections(separatedClockScene, separatedClockProject,
+           new TimeSpan(9, 59, 30), TimeSpan.FromSeconds(20))
+       .Any(item => item.Frame == separatedPhaseFrame),
+    "運行フェーズ判定は表示制御時刻ではなくシミュレーション時刻を使用");
 
 var normalScene = new BoardScene { Name = "通常" };
 var beforeScene = new BoardScene { Name = "発車前" };

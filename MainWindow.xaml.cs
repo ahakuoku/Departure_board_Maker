@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private const double GridSplitterScreenThickness = 6;
     private BoardProject _project = CreateStarterProject();
     private readonly SimulationClock _clock = new();
+    private readonly SimulationClock _displayControlClock = new();
     private readonly DispatcherTimer _timer;
     private readonly List<BindingOption> _bindingOptions =
     [
@@ -159,18 +160,21 @@ public partial class MainWindow : Window
         _timer.Tick += (_, _) =>
         {
             _clock.Tick();
+            _displayControlClock.Tick();
             UpdateClockDisplay();
             var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
             if (!_isEditing)
             {
-                var frameSignature = FrameSequenceEngine.GetSelectionSignature(activeScene, _project, _clock.Current.TimeOfDay);
+                var frameSignature = FrameSequenceEngine.GetSelectionSignature(activeScene, _project,
+                    _clock.Current.TimeOfDay, _displayControlClock.Current.TimeOfDay);
                 if (activeScene?.Id != _lastPreviewSceneId || frameSignature != _lastPreviewFrameId)
                     RenderCurrentScene();
                 else if (_clock.Current.Ticks / TimeSpan.TicksPerSecond != _lastPreviewContentSecond)
                     UpdatePreviewTileTexts();
             }
             // WPFのアニメーションは独立して進むため、時計Tickごとの全レイアウト検査は不要。
-            _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current, checkLayout: false);
+            _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current,
+                _displayControlClock.Current.TimeOfDay, checkLayout: false);
         };
         _timer.Start();
         RefreshAll();
@@ -260,7 +264,8 @@ public partial class MainWindow : Window
                 ? (_editingPeriodicFrame
                     ? PeriodicFrameList.SelectedItem as BoardFrame
                     : FrameList.SelectedItem as BoardFrame ?? scene.Frames.FirstOrDefault())
-                : FrameSequenceEngine.GetActiveFrame(scene, _project, _clock.Current.TimeOfDay);
+                : FrameSequenceEngine.GetActiveFrame(scene, _project, _clock.Current.TimeOfDay,
+                    _displayControlClock.Current.TimeOfDay);
         }
     }
 
@@ -279,7 +284,8 @@ public partial class MainWindow : Window
         if (!_isEditing)
         {
             _lastPreviewSceneId = scene?.Id;
-            _lastPreviewFrameId = FrameSequenceEngine.GetSelectionSignature(scene, _project, _clock.Current.TimeOfDay);
+            _lastPreviewFrameId = FrameSequenceEngine.GetSelectionSignature(scene, _project,
+                _clock.Current.TimeOfDay, _displayControlClock.Current.TimeOfDay);
             _lastPreviewContentSecond = _clock.Current.Ticks / TimeSpan.TicksPerSecond;
         }
         BoardGrid.Children.Clear();
@@ -325,7 +331,8 @@ public partial class MainWindow : Window
 
         var tiles = (_isEditing
                 ? frame?.Tiles.Select(tile => new ActiveFrameTile(frame, tile)) ?? []
-                : FrameSequenceEngine.GetActiveTiles(scene, _project, _clock.Current.TimeOfDay))
+                : FrameSequenceEngine.GetActiveTiles(scene, _project, _clock.Current.TimeOfDay,
+                    _displayControlClock.Current.TimeOfDay))
             .Where(IsTileInBounds).OrderBy(item => item.Tile.Layer).ToList();
 
         // 背景を全セル分先に描き、その後に文字・前面画像を描く。隣セルへはみ出す文字を背景で隠さない。
@@ -413,9 +420,9 @@ public partial class MainWindow : Window
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
         var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
-            frame, _clock.Current.TimeOfDay);
+            frame, _displayControlClock.Current.TimeOfDay);
         if (tile.ContinueAnimationAcrossFrames)
-            animationElapsed = _clock.Current.TimeOfDay.TotalSeconds;
+            animationElapsed = _displayControlClock.Current.TimeOfDay.TotalSeconds;
         border.ClipToBounds = _isEditing;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
         Image? ledRaster = null;
@@ -806,8 +813,9 @@ public partial class MainWindow : Window
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, visual.ForegroundVisuals,
                     TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment, !visual.WaitForMarqueeCompletion,
-                    tile.ContinueAnimationAcrossFrames ? now.TotalSeconds :
-                    FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, now));
+                    tile.ContinueAnimationAcrossFrames ? _displayControlClock.Current.TimeOfDay.TotalSeconds :
+                    FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
+                        visual.Frame, _displayControlClock.Current.TimeOfDay));
         }
     }
 
@@ -1787,7 +1795,7 @@ public partial class MainWindow : Window
             if (ReferenceEquals(_displayWindow, window)) _displayWindow = null;
             DisplayWindowButton.Content = "全画面表示を開く";
         };
-        window.UpdateDisplay(_project, scene, _clock.Current);
+        window.UpdateDisplay(_project, scene, _clock.Current, _displayControlClock.Current.TimeOfDay);
         window.ShowOnMonitor(monitor);
         DisplayWindowButton.Content = "全画面表示を閉じる";
     }
@@ -1927,7 +1935,8 @@ public partial class MainWindow : Window
         ApplyZoom(_zoom, new Point(BoardScrollViewer.ViewportWidth / 2, BoardScrollViewer.ViewportHeight / 2));
         RenderCurrentScene();
         var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current,
+            _displayControlClock.Current.TimeOfDay);
     }
 
     private void NewProject_Click(object sender, RoutedEventArgs e)
@@ -2638,17 +2647,49 @@ public partial class MainWindow : Window
         UpdateClockDisplay();
     }
 
+    private void ApplySpeed_Click(object sender, RoutedEventArgs e) => ApplySpeedInput();
+
+    private void SpeedCombo_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        ApplySpeedInput();
+        e.Handled = true;
+    }
+
+    private bool ApplySpeedInput()
+    {
+        var value = SpeedCombo.Text.Trim();
+        if (value.EndsWith("倍", StringComparison.Ordinal)) value = value[..^1].Trim();
+        value = value.TrimStart('×', 'x', 'X').Trim();
+        if ((!double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out var multiplier) &&
+             !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out multiplier)) ||
+            multiplier <= 0 || double.IsNaN(multiplier) || double.IsInfinity(multiplier))
+        {
+            MessageBox.Show("倍率は 0 より大きい数値で入力してください。例: 2.5",
+                "シミュレーション倍率", MessageBoxButton.OK, MessageBoxImage.Information);
+            SpeedCombo.Focus();
+            return false;
+        }
+
+        _clock.SetSpeed(multiplier);
+        SpeedCombo.Text = $"{multiplier.ToString("G15", CultureInfo.CurrentCulture)}倍";
+        UpdateClockDisplay();
+        return true;
+    }
+
     private void UpdateClockAndPreview()
     {
         UpdateClockDisplay();
         if (!_isEditing) RenderCurrentScene();
         var scene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-        _displayWindow?.UpdateDisplay(_project, scene, _clock.Current);
+        _displayWindow?.UpdateDisplay(_project, scene, _clock.Current,
+            _displayControlClock.Current.TimeOfDay);
     }
 
     private void UpdateClockDisplay()
     {
-        ClockText.Text = $"{_clock.Current:HH:mm:ss}  ×{_clock.SpeedMultiplier:0.##}";
+        ClockText.Text = $"{_clock.Current:HH:mm:ss}  ×{_clock.SpeedMultiplier.ToString("G15", CultureInfo.CurrentCulture)}";
+        DisplayControlClockText.Text = $"表示制御 {_displayControlClock.Current:HH:mm:ss}";
         if (!SimulationTimeBox.IsKeyboardFocusWithin && !_simulationTimeInputDirty)
         {
             _updatingSimulationTimeText = true;
@@ -2760,7 +2801,8 @@ public partial class MainWindow : Window
         _lastPreviewSceneId = null;
         RenderCurrentScene();
         var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current,
+            _displayControlClock.Current.TimeOfDay);
     }
 
     private void StyleRuleList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateStyleRuleEditor();
@@ -2829,7 +2871,8 @@ public partial class MainWindow : Window
         StyleRuleList.Items.Refresh();
         RenderCurrentScene();
         var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current,
+            _displayControlClock.Current.TimeOfDay);
     }
 
     private void RuleList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateRuleEditor();
@@ -2921,7 +2964,8 @@ public partial class MainWindow : Window
         _project.NoticeText = NoticeTextBox.Text.Trim();
         RenderCurrentScene();
         var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current,
+            _displayControlClock.Current.TimeOfDay);
     }
 
     private void ApplyDelay_Click(object sender, RoutedEventArgs e)
@@ -2940,7 +2984,8 @@ public partial class MainWindow : Window
         DelayMinutesBox.Text = seconds.ToString(CultureInfo.InvariantCulture);
         RenderCurrentScene();
         var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current,
+            _displayControlClock.Current.TimeOfDay);
     }
 
     private void ApplyServiceDayBoundary_Click(object sender, RoutedEventArgs e)
@@ -3226,7 +3271,8 @@ public partial class MainWindow : Window
         RefreshAll(_project.Scenes.FirstOrDefault(scene => scene.Id == entry.SelectedSceneId));
         UpdateHistoryButtons();
         var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
-        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current);
+        _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current,
+            _displayControlClock.Current.TimeOfDay);
     }
 
     private void UpdateHistoryButtons()

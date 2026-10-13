@@ -22,13 +22,18 @@ public partial class BoardPreviewControl : UserControl
 
     public void ShowBoard(BoardProject project, BoardScene? scene, TimeSpan currentTime,
         bool checkLayout = true)
+        => ShowBoard(project, scene, currentTime, currentTime, checkLayout);
+
+    public void ShowBoard(BoardProject project, BoardScene? scene, TimeSpan simulationTime,
+        TimeSpan displayControlTime, bool checkLayout = true)
     {
         var projectChanged = !ReferenceEquals(_project, project);
         // タイマー更新では同じプロジェクトを再正規化しない。編集直後の明示更新時だけ整合性を確認する。
         if (projectChanged || checkLayout) ProjectStore.Normalize(project);
-        var frameSignature = FrameSequenceEngine.GetSelectionSignature(scene, project, currentTime);
+        var frameSignature = FrameSequenceEngine.GetSelectionSignature(
+            scene, project, simulationTime, displayControlTime);
         var signature = projectChanged || checkLayout
-            ? GetLayoutSignature(project, scene, currentTime)
+            ? GetLayoutSignature(project, scene, simulationTime, displayControlTime)
             : _layoutSignature;
         if (projectChanged || !ReferenceEquals(_scene, scene) || _frameSignature != frameSignature ||
             signature != _layoutSignature)
@@ -37,18 +42,18 @@ public partial class BoardPreviewControl : UserControl
             _scene = scene;
             _frameSignature = frameSignature;
             _layoutSignature = signature;
-            Render(currentTime);
+            Render(simulationTime, displayControlTime);
             return;
         }
-        var contentUpdateSecond = (long)Math.Floor(currentTime.TotalSeconds);
+        var contentUpdateSecond = (long)Math.Floor(simulationTime.TotalSeconds);
         if (!checkLayout && contentUpdateSecond == _lastContentUpdateSecond) return;
         _lastContentUpdateSecond = contentUpdateSecond;
-        UpdateTexts(currentTime);
+        UpdateTexts(simulationTime, displayControlTime);
     }
 
-    private void Render(TimeSpan currentTime)
+    private void Render(TimeSpan simulationTime, TimeSpan displayControlTime)
     {
-        _lastContentUpdateSecond = (long)Math.Floor(currentTime.TotalSeconds);
+        _lastContentUpdateSecond = (long)Math.Floor(simulationTime.TotalSeconds);
         PreviewGrid.Children.Clear();
         PreviewGrid.RowDefinitions.Clear();
         PreviewGrid.ColumnDefinitions.Clear();
@@ -62,7 +67,8 @@ public partial class BoardPreviewControl : UserControl
         for (var column = 0; column < _project.Columns; column++)
             PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths.ElementAtOrDefault(column) is > 0 and var width ? width : 180) });
 
-        var activeTiles = FrameSequenceEngine.GetActiveTiles(_scene, _project, currentTime)
+        var activeTiles = FrameSequenceEngine.GetActiveTiles(
+                _scene, _project, simulationTime, displayControlTime)
             .Where(item => item.LayoutRow >= 0 && item.LayoutRow < _project.Rows &&
                            item.Tile.Column >= 0 && item.Tile.Column < _project.Columns)
             .OrderBy(item => item.Tile.Layer).ToList();
@@ -70,7 +76,7 @@ public partial class BoardPreviewControl : UserControl
         foreach (var item in activeTiles)
         {
             var tile = item.Tile;
-            var background = CreateTileBackground(tile, currentTime, item.LayoutRow);
+            var background = CreateTileBackground(tile, simulationTime, item.LayoutRow);
             backgrounds[tile] = background;
             PlaceTile(background, tile, item.LayoutRow);
             Panel.SetZIndex(background, tile.Layer);
@@ -79,7 +85,8 @@ public partial class BoardPreviewControl : UserControl
         foreach (var item in activeTiles)
         {
             var tile = item.Tile;
-            var visual = CreateTile(tile, currentTime, backgrounds[tile], item.Frame, item.LayoutRow);
+            var visual = CreateTile(tile, simulationTime, displayControlTime,
+                backgrounds[tile], item.Frame, item.LayoutRow);
             PlaceTile(visual, tile, item.LayoutRow);
             Panel.SetZIndex(visual, 10000 + tile.Layer);
             PreviewGrid.Children.Add(visual);
@@ -104,8 +111,8 @@ public partial class BoardPreviewControl : UserControl
         return border;
     }
 
-    private Border CreateTile(BoardTile tile, TimeSpan currentTime, Border background, BoardFrame frame,
-        int displayRow)
+    private Border CreateTile(BoardTile tile, TimeSpan currentTime, TimeSpan displayControlTime,
+        Border background, BoardFrame frame, int displayRow)
     {
         var style = TileStyleResolver.Resolve(tile, _project!, currentTime);
         var border = new Border
@@ -143,8 +150,8 @@ public partial class BoardPreviewControl : UserControl
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
-        var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(frame, currentTime);
-        if (tile.ContinueAnimationAcrossFrames) animationElapsed = currentTime.TotalSeconds;
+        var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(frame, displayControlTime);
+        if (tile.ContinueAnimationAcrossFrames) animationElapsed = displayControlTime.TotalSeconds;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
         Image? ledRaster = null;
         if (animationType == TileAnimationType.None && !hasInlineAnimation && primary.Text is not null)
@@ -342,7 +349,7 @@ public partial class BoardPreviewControl : UserControl
         return panel;
     }
 
-    private void UpdateTexts(TimeSpan currentTime)
+    private void UpdateTexts(TimeSpan currentTime, TimeSpan displayControlTime)
     {
         if (_project is null || _scene is null) return;
         foreach (var tile in _tileVisuals.Keys.ToList())
@@ -354,13 +361,13 @@ public partial class BoardPreviewControl : UserControl
             var styleChanged = visual.Style != style;
             if ((textChanged || styleChanged) && visual.LedRasterized)
             {
-                Render(currentTime);
+                Render(currentTime, displayControlTime);
                 return;
             }
             if ((textChanged || styleChanged) &&
                 (tile.UseTimeGlyphForegroundImages || tile.UseDelayGlyphForegroundImages))
             {
-                Render(currentTime);
+                Render(currentTime, displayControlTime);
                 return;
             }
             var animationType = style.AnimationOverride ?? tile.AnimationType;
@@ -371,18 +378,18 @@ public partial class BoardPreviewControl : UserControl
             if (!string.Equals(visual.BackgroundImagePath, backgroundImagePath, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(visual.ForegroundImagePath, foregroundImagePath, StringComparison.OrdinalIgnoreCase))
             {
-                Render(currentTime);
+                Render(currentTime, displayControlTime);
                 return;
             }
             if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
             {
-                Render(currentTime);
+                Render(currentTime, displayControlTime);
                 return;
             }
             if ((textChanged || styleChanged) && BlinkStateAnimationService.HasCustomStates(tile) &&
                 animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
             {
-                Render(currentTime);
+                Render(currentTime, displayControlTime);
                 return;
             }
             if (styleChanged)
@@ -403,8 +410,8 @@ public partial class BoardPreviewControl : UserControl
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, visual.ForegroundVisuals,
                     TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment, !visual.WaitForMarqueeCompletion,
-                    tile.ContinueAnimationAcrossFrames ? currentTime.TotalSeconds :
-                    FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, currentTime));
+                    tile.ContinueAnimationAcrossFrames ? displayControlTime.TotalSeconds :
+                    FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, displayControlTime));
         }
     }
 
@@ -556,11 +563,12 @@ public partial class BoardPreviewControl : UserControl
         _ => TextAlignment.Center
     };
 
-    private static int GetLayoutSignature(BoardProject project, BoardScene? scene, TimeSpan currentTime)
+    private static int GetLayoutSignature(BoardProject project, BoardScene? scene,
+        TimeSpan currentTime, TimeSpan displayControlTime)
     {
         var hash = new HashCode();
         hash.Add(scene?.Id);
-        hash.Add(FrameSequenceEngine.GetSelectionSignature(scene, project, currentTime));
+        hash.Add(FrameSequenceEngine.GetSelectionSignature(scene, project, currentTime, displayControlTime));
         hash.Add(project.Rows);
         hash.Add(project.Columns);
         foreach (var value in project.RowHeights) hash.Add(value);
@@ -568,7 +576,8 @@ public partial class BoardPreviewControl : UserControl
         hash.Add(project.LedModeEnabled); hash.Add(project.LedScale); hash.Add(project.LedDotDiameter);
         hash.Add(project.LedAppearance); hash.Add(project.LedDotShape);
         hash.Add(project.LedInactiveDotBrightness); hash.Add(project.LedGlowIntensity);
-        foreach (var item in FrameSequenceEngine.GetActiveTiles(scene, project, currentTime))
+        foreach (var item in FrameSequenceEngine.GetActiveTiles(
+                     scene, project, currentTime, displayControlTime))
         {
             var tile = item.Tile;
             hash.Add(item.LayoutRow); hash.Add(tile.Column); hash.Add(tile.RowSpan); hash.Add(tile.ColumnSpan); hash.Add(tile.Layer); hash.Add(tile.UseLedEffect);

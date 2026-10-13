@@ -64,6 +64,7 @@ internal static class Program
         display.Show();
         main.Show();
         ValidateManualTimeEntry(main);
+        ValidateArbitrarySimulationSpeed(main);
         ValidateTemplateScopeButtonsAndOudiaUnlink(main);
         ValidateCellAddressSelection(main);
 
@@ -165,6 +166,27 @@ internal static class Program
         if (!clockText.Text.StartsWith("12:34:56", StringComparison.Ordinal))
             throw new InvalidOperationException("手動入力したシミュレーション時刻を適用できませんでした。");
         Console.WriteLine("OK: 手動時刻入力の保持・適用");
+    }
+
+    private static void ValidateArbitrarySimulationSpeed(MainWindow main)
+    {
+        var speed = main.FindName("SpeedCombo") as ComboBox
+            ?? throw new InvalidOperationException("シミュレーション倍率入力欄が見つかりません。");
+        var apply = main.FindName("ApplySpeedButton") as Button
+            ?? throw new InvalidOperationException("倍率適用ボタンが見つかりません。");
+        if (!speed.IsEditable)
+            throw new InvalidOperationException("シミュレーション倍率を任意入力できません。");
+        speed.Text = "2.5";
+        apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var clockField = typeof(MainWindow).GetField("_clock",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("シミュレーション時計が見つかりません。");
+        var clock = (SimulationClock)clockField.GetValue(main)!;
+        if (Math.Abs(clock.SpeedMultiplier - 2.5) > 0.0001)
+            throw new InvalidOperationException("任意のシミュレーション倍率を適用できませんでした。");
+        if (main.FindName("DisplayControlClockText") is not TextBlock)
+            throw new InvalidOperationException("表示制御時刻の表示が見つかりません。");
+        Console.WriteLine("OK: シミュレーション時刻と表示制御時刻の分離・任意倍率入力");
     }
 
     private static void ValidateTemplateScopeButtonsAndOudiaUnlink(MainWindow main)
