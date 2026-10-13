@@ -49,6 +49,8 @@ internal static class Program
         };
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        ValidateRenderingCompatibilityDetection();
+        ValidateChromeRemoteDesktopConnectionDetection();
         ValidateInlineMarkup();
         ValidateLedPixelAlignmentAndForegroundReplacement();
         ValidateBlinkStateStyles();
@@ -88,6 +90,26 @@ internal static class Program
         if (MonitorService.GetMonitors().Count == 0)
             throw new InvalidOperationException("表示先モニターが検出されませんでした。");
         Console.WriteLine("OK: 編集画面、タイムライン画面、LED表示専用画面、モニター検出");
+    }
+
+    private static void ValidateRenderingCompatibilityDetection()
+    {
+        if (!RenderingCompatibilityService.ShouldUseSoftwareRendering(
+                ["--software-rendering"], false) ||
+            !RenderingCompatibilityService.ShouldUseSoftwareRendering(
+                [], true) ||
+            RenderingCompatibilityService.ShouldUseSoftwareRendering(
+                [], false) ||
+            RenderingCompatibilityService.ShouldUseSoftwareRendering(
+                ["--hardware-rendering"], true))
+            throw new InvalidOperationException("リモート操作環境の描画方式を正しく判定できませんでした。");
+        Console.WriteLine("OK: Chromeリモートデスクトップ接続中だけソフトウェア描画");
+    }
+
+    private static void ValidateChromeRemoteDesktopConnectionDetection()
+    {
+        var connected = RenderingCompatibilityService.DetectChromeRemoteDesktopConnection();
+        Console.WriteLine($"OK: chromoting接続イベント読取（現在={(connected ? "接続中" : "未接続")}）");
     }
 
     private static void RenderBoardFixture(string projectPath, string outputPath, TimeSpan currentTime)
