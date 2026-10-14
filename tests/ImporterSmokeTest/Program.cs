@@ -1351,6 +1351,57 @@ Assert(FrameSequenceEngine.GetActiveFrameSelections(separatedClockScene, separat
        .Any(item => item.Frame == separatedPhaseFrame),
     "運行フェーズ判定は表示制御時刻ではなくシミュレーション時刻を使用");
 
+var externalTarget = new Departure
+{
+    SourceKey = "source-before", DepartureTime = new TimeSpan(10, 3, 0), ArrivalTime = new TimeSpan(10, 2, 0),
+    TrainNumber = "1234M", Type = "快速", Destination = "東京", Platform = "1番線"
+};
+var externalProject = new BoardProject
+{
+    Departures =
+    [
+        externalTarget,
+        new Departure { DepartureTime = new TimeSpan(11, 0, 0), TrainNumber = "DUP", Type = "普通", Destination = "大阪" },
+        new Departure { DepartureTime = new TimeSpan(12, 0, 0), TrainNumber = "DUP", Type = "普通", Destination = "神戸" }
+    ]
+};
+var externalByNumber = ExternalTrainProtocol.Process(externalProject,
+    """{"protocol":"departure-board.train-control/1","requestId":"number","command":"updateTrain","selector":{"mode":"trainNumber","trainNumber":"1234m"},"changes":{"sourceKey":"source-after","departureTime":"10:05:30","arrivalTime":null,"trainNumber":"5678M","trainName":"あおば","trainNameNumber":"12","destination":"新宿","platform":"2番線","platformStationIndex":4,"platformTrackIndex":1,"trainType":"特急","delaySeconds":150,"formationCars":10,"remarks":"接続待ち","isPassing":true,"isPassageTimeEstimated":true}}""");
+Assert(externalByNumber.Changed && externalByNumber.Departure == externalTarget &&
+       externalTarget.SourceKey == "source-after" && externalTarget.DepartureTime == new TimeSpan(10, 5, 30) &&
+       externalTarget.ArrivalTime is null && externalTarget.TrainNumber == "5678M" &&
+       externalTarget.TrainName == "あおば" && externalTarget.TrainNameNumber == "12" &&
+       externalTarget.Destination == "新宿" && externalTarget.Platform == "2番線" &&
+       externalTarget.PlatformStationIndex == 4 && externalTarget.PlatformTrackIndex == 1 &&
+       externalTarget.Type == "特急" && externalTarget.DelaySeconds == 150 &&
+       externalTarget.FormationCars == 10 && externalTarget.Remarks == "接続待ち" &&
+       externalTarget.IsPassing && externalTarget.IsPassageTimeEstimated,
+    "外部プロトコルの列車番号指定ですべての列車情報を更新");
+var externalByComposite = ExternalTrainProtocol.Process(externalProject,
+    """{"protocol":"departure-board.train-control/1","requestId":"composite","command":"updateTrain","selector":{"mode":"composite","departureTime":"10:05:30","trainType":"特急","destination":"新宿"},"changes":{"delayMinutes":5,"remarks":"複合指定"}}""");
+Assert(externalByComposite.Changed && externalTarget.DelaySeconds == 300 &&
+       externalTarget.Remarks == "複合指定", "外部プロトコルの発時刻・種別・行先による複合指定");
+var ambiguousExternal = ExternalTrainProtocol.Process(externalProject,
+    """{"protocol":"departure-board.train-control/1","requestId":"ambiguous","command":"updateTrain","selector":{"mode":"trainNumber","trainNumber":"DUP"},"changes":{"remarks":"更新禁止"}}""");
+Assert(!ambiguousExternal.Changed && ambiguousExternal.Response.Contains("AMBIGUOUS_MATCH", StringComparison.Ordinal) &&
+       externalProject.Departures.Skip(1).All(item => item.Remarks != "更新禁止"),
+    "外部プロトコルは複数一致時に誤更新しない");
+var externalClock = new SimulationClock(new DateTime(2026, 1, 1, 8, 0, 0), realBase);
+externalClock.SetSpeed(2.5, realBase);
+var externalClockResult = ExternalTrainProtocol.Process(externalProject,
+    """{"protocol":"departure-board.train-control/1","requestId":"clock","command":"setSimulationTime","simulationTime":"15:24:30"}""",
+    externalClock);
+Assert(externalClockResult.SimulationClockChanged &&
+       externalClock.Current.TimeOfDay == new TimeSpan(15, 24, 30) &&
+       Math.Abs(externalClock.SpeedMultiplier - 2.5) < 0.0001 && externalClock.IsRunning,
+    "外部プロトコルで再生状態と倍率を維持したままシミュレーション時刻を変更");
+var externalClockRead = ExternalTrainProtocol.Process(externalProject,
+    """{"protocol":"departure-board.train-control/1","requestId":"clock-read","command":"getSimulationTime"}""",
+    externalClock);
+Assert(externalClockRead.Response.Contains("15:24:30", StringComparison.Ordinal) &&
+       externalClockRead.Response.Contains("2.5", StringComparison.Ordinal),
+    "外部プロトコルでシミュレーション時刻と倍率を取得");
+
 var normalScene = new BoardScene { Name = "通常" };
 var beforeScene = new BoardScene { Name = "発車前" };
 var afterScene = new BoardScene { Name = "発車後" };

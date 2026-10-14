@@ -65,6 +65,7 @@ internal static class Program
         main.Show();
         ValidateManualTimeEntry(main);
         ValidateArbitrarySimulationSpeed(main);
+        ValidateExternalTrainControlToggle(main);
         ValidateTemplateScopeButtonsAndOudiaUnlink(main);
         ValidateCellAddressSelection(main);
 
@@ -186,7 +187,32 @@ internal static class Program
             throw new InvalidOperationException("任意のシミュレーション倍率を適用できませんでした。");
         if (main.FindName("DisplayControlClockText") is not TextBlock)
             throw new InvalidOperationException("表示制御時刻の表示が見つかりません。");
+        if (main.FindName("ExternalTrainControlStatusText") is not TextBlock)
+            throw new InvalidOperationException("外部列車情報連携の接続先表示が見つかりません。");
         Console.WriteLine("OK: シミュレーション時刻と表示制御時刻の分離・任意倍率入力");
+    }
+
+    private static void ValidateExternalTrainControlToggle(MainWindow main)
+    {
+        var toggle = main.FindName("ExternalTrainControlEnabledCheck") as CheckBox
+            ?? throw new InvalidOperationException("外部列車情報制御の有効切替が見つかりません。");
+        var status = main.FindName("ExternalTrainControlStatusText") as TextBlock
+            ?? throw new InvalidOperationException("外部列車情報制御の状態表示が見つかりません。");
+        var serverField = typeof(MainWindow).GetField("_externalTrainControlServer",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("外部列車情報制御サーバーが見つかりません。");
+        if (toggle.IsChecked == true || serverField.GetValue(main) is not null ||
+            !status.Text.Contains("無効", StringComparison.Ordinal))
+            throw new InvalidOperationException("起動時に外部列車情報制御パイプが無効になっていません。");
+        toggle.IsChecked = false;
+        toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        if (serverField.GetValue(main) is not null || !status.Text.Contains("無効", StringComparison.Ordinal))
+            throw new InvalidOperationException("外部列車情報制御パイプを無効化できませんでした。");
+        toggle.IsChecked = true;
+        toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        if (serverField.GetValue(main) is null || !status.Text.Contains("待受中", StringComparison.Ordinal))
+            throw new InvalidOperationException("外部列車情報制御パイプを再び有効化できませんでした。");
+        Console.WriteLine("OK: 外部列車情報制御パイプの有効化・無効化・再有効化");
     }
 
     private static void ValidateTemplateScopeButtonsAndOudiaUnlink(MainWindow main)

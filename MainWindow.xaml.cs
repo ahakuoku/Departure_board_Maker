@@ -24,6 +24,8 @@ public partial class MainWindow : Window
     private readonly SimulationClock _clock = new();
     private readonly SimulationClock _displayControlClock = new();
     private readonly DispatcherTimer _timer;
+    private ExternalTrainControlServer? _externalTrainControlServer;
+    private bool _externalTrainControlEnabled;
     private readonly List<BindingOption> _bindingOptions =
     [
         new(TileContentSource.StaticText, "固定文字"),
@@ -180,6 +182,34 @@ public partial class MainWindow : Window
         RefreshAll();
     }
 
+    private Task<string> HandleExternalTrainRequestAsync(string requestLine) =>
+        Dispatcher.InvokeAsync(() =>
+        {
+            var before = ProjectStore.Serialize(_project);
+            var selectedSceneId = (SceneList.SelectedItem as BoardScene)?.Id;
+            var result = ExternalTrainProtocol.Process(_project, requestLine, _clock);
+            if (result.SimulationClockChanged)
+            {
+                _simulationTimeInputDirty = false;
+                UpdateClockAndPreview();
+            }
+            if (!result.Changed) return result.Response;
+
+            _undoHistory.Push(new HistoryEntry(before, selectedSceneId));
+            _redoHistory.Clear();
+            UpdateHistoryButtons();
+            _project.Departures = _project.Departures.OrderBy(item => item.DepartureTime).ToList();
+            DepartureList.ItemsSource = null;
+            DepartureList.ItemsSource = _project.Departures;
+            DepartureList.SelectedItem = result.Departure;
+            RefreshPhaseOutput();
+            RenderCurrentScene();
+            var activeScene = _clock.GetActiveScene(_project) ?? _project.Scenes.FirstOrDefault();
+            _displayWindow?.UpdateDisplay(_project, activeScene, _clock.Current,
+                _displayControlClock.Current.TimeOfDay);
+            return result.Response;
+        }).Task;
+
     private void RefreshAll(BoardScene? selectedScene = null)
     {
         ProjectStore.Normalize(_project);
@@ -242,6 +272,8 @@ public partial class MainWindow : Window
         LedDotShapeCombo.SelectedItem = _ledDotShapeOptions.First(option => option.Shape == _project.LedDotShape);
         LedInactiveBrightnessBox.Text = (_project.LedInactiveDotBrightness * 100).ToString("0", CultureInfo.InvariantCulture);
         LedGlowIntensityBox.Text = (_project.LedGlowIntensity * 100).ToString("0", CultureInfo.InvariantCulture);
+        ExternalTrainControlEnabledCheck.IsChecked = _externalTrainControlEnabled;
+        UpdateExternalTrainControlState();
         RenderCurrentScene();
         UpdateCellEditor();
         UpdateRuleEditor();
@@ -2185,6 +2217,36 @@ public partial class MainWindow : Window
         DepartureIsPassingCheck.IsChecked = departure?.IsPassing ?? false;
     }
 
+    private void ExternalTrainControlEnabledCheck_Click(object sender, RoutedEventArgs e)
+    {
+        var enabled = ExternalTrainControlEnabledCheck.IsChecked == true;
+        if (_externalTrainControlEnabled == enabled) return;
+        _externalTrainControlEnabled = enabled;
+        UpdateExternalTrainControlState();
+    }
+
+    private void UpdateExternalTrainControlState()
+    {
+        if (_externalTrainControlEnabled)
+        {
+            if (_externalTrainControlServer is null)
+            {
+                _externalTrainControlServer = new ExternalTrainControlServer(HandleExternalTrainRequestAsync);
+                _externalTrainControlServer.Start();
+            }
+            ExternalTrainControlStatusText.Text =
+                @"待受中: \\.\pipe\DepartureBoardSimulator.TrainControl.v1（同一ユーザーのみ）";
+            ExternalTrainControlStatusText.Foreground = Brushes.LightGreen;
+        }
+        else
+        {
+            _externalTrainControlServer?.Dispose();
+            _externalTrainControlServer = null;
+            ExternalTrainControlStatusText.Text = "外部連携は無効です。";
+            ExternalTrainControlStatusText.Foreground = Brushes.Gray;
+        }
+    }
+
     private void ApplyDepartureDetails_Click(object sender, RoutedEventArgs e)
     {
         if (DepartureList.SelectedItem is not Departure departure) return;
@@ -3304,6 +3366,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _externalTrainControlServer?.Dispose();
         _timelineWindow?.Close();
         _displayWindow?.Close();
         base.OnClosed(e);

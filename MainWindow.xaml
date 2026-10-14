@@ -532,6 +532,10 @@
                      Foreground="#AAAAAA" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
 
           <TextBlock Text="列車ごとの内容編集" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
+          <CheckBox x:Name="ExternalTrainControlEnabledCheck" Content="外部ソフトからの列車情報・時刻操作を有効にする"
+                    Foreground="White" Click="ExternalTrainControlEnabledCheck_Click"/>
+          <TextBlock x:Name="ExternalTrainControlStatusText"
+                     Foreground="#80D8FF" FontSize="11" Margin="0,2,0,4" TextWrapping="Wrap"/>
           <ListBox x:Name="DepartureList" Height="110" SelectionChanged="DepartureList_SelectionChanged"/>
           <Grid Margin="0,5,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
