@@ -103,11 +103,15 @@ public static class LedDotRasterService
                         }
                         else
                         {
-                            var centerAmount = (mode == LedAppearanceMode.Realistic ? 0.48 : 0.24) * intensity;
-                            var edgeAmount = mode == LedAppearanceMode.Realistic ? 0.5 : 0.28;
+                            // 白を混ぜると、3色LEDの赤・緑・橙へ本来存在しない色成分が加わり、
+                            // 固定表示だけがスクロール表示より白っぽくなる。RGB比を維持した
+                            // 明暗だけでレンズの立体感を作る。
+                            var centerScale = 1 +
+                                (mode == LedAppearanceMode.Realistic ? 0.42 : 0.2) * intensity;
+                            var edgeScale = mode == LedAppearanceMode.Realistic ? 0.5 : 0.72;
                             brush = LedMaskService.CreateColorGradient(
-                                Mix(sourceColor, Colors.White, centerAmount),
-                                Mix(sourceColor, Colors.Black, edgeAmount), alpha);
+                                ScaleRgb(sourceColor, centerScale),
+                                ScaleRgb(sourceColor, edgeScale), alpha);
                         }
                         brushes[key] = brush;
                     }
@@ -143,7 +147,8 @@ public static class LedDotRasterService
                     {
                         if (!highlightBrushes.TryGetValue(key, out var highlight))
                         {
-                            var highlightColor = Mix(sourceColor, Colors.White, 0.62 * intensity);
+                            // 反射点も白ではなく同色の高輝度発光として描き、色相を崩さない。
+                            var highlightColor = ScaleRgb(sourceColor, 1 + 0.65 * intensity);
                             highlight = new SolidColorBrush(Color.FromArgb(
                                 (byte)Math.Clamp(alpha * 0.36 * intensity, 0, 255),
                                 highlightColor.R, highlightColor.G, highlightColor.B));
@@ -166,12 +171,8 @@ public static class LedDotRasterService
         ? value
         : (byte)Math.Clamp((value * 255 + alpha / 2) / alpha, 0, 255);
 
-    private static Color Mix(Color source, Color target, double amount)
-    {
-        var ratio = Math.Clamp(amount, 0, 1);
-        return Color.FromArgb(source.A,
-            (byte)Math.Clamp(Math.Round(source.R + (target.R - source.R) * ratio), 0, 255),
-            (byte)Math.Clamp(Math.Round(source.G + (target.G - source.G) * ratio), 0, 255),
-            (byte)Math.Clamp(Math.Round(source.B + (target.B - source.B) * ratio), 0, 255));
-    }
+    private static Color ScaleRgb(Color source, double scale) => Color.FromArgb(source.A,
+        (byte)Math.Clamp(Math.Round(source.R * scale), 0, 255),
+        (byte)Math.Clamp(Math.Round(source.G * scale), 0, 255),
+        (byte)Math.Clamp(Math.Round(source.B * scale), 0, 255));
 }

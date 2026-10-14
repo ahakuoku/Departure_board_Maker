@@ -617,6 +617,35 @@ internal static class Program
             .Any(stop => stop.Color.R > stop.Color.G && stop.Color.G > stop.Color.B) == true;
         if (!preservesOrange)
             throw new InvalidOperationException("リアルLED表示で白黒以外の元画像色が失われています。");
+        var orangeLitColors = orangeDrawing?.Children.OfType<GeometryDrawing>()
+            .SelectMany(item => item.Brush switch
+            {
+                RadialGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color),
+                SolidColorBrush solid => [solid.Color],
+                _ => []
+            })
+            .Where(color => color.A > 0).ToList() ?? [];
+        if (orangeLitColors.Count == 0 || orangeLitColors.Any(color => color.B != 0))
+            throw new InvalidOperationException(
+                "リアルLED固定表示の発光処理で、3色LEDの橙に存在しない青成分が混入しています。");
+        var greenSource = new Border
+        {
+            Width = 1, Height = 1, Background = new SolidColorBrush(Color.FromRgb(0, 255, 0))
+        };
+        var greenRaster = LedDotRasterService.Create(ledProject, spacingTile, greenSource)
+                          ?? throw new InvalidOperationException("緑色をLED化できませんでした。");
+        var greenDrawing = (greenRaster.Source as DrawingImage)?.Drawing as DrawingGroup;
+        var greenLitColors = greenDrawing?.Children.OfType<GeometryDrawing>()
+            .SelectMany(item => item.Brush switch
+            {
+                RadialGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color),
+                SolidColorBrush solid => [solid.Color],
+                _ => []
+            })
+            .Where(color => color.A > 0).ToList() ?? [];
+        if (greenLitColors.Count == 0 || greenLitColors.Any(color => color.R != 0 || color.B != 0))
+            throw new InvalidOperationException(
+                "リアルLED固定表示の発光処理で、3色LEDの緑に赤・青成分が混入しています。");
 
         var directory = Path.Combine(Path.GetTempPath(), $"departure-board-foreground-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
