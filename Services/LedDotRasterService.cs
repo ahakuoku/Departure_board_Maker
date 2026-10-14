@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using DepartureBoardSimulator.Models;
 
 namespace DepartureBoardSimulator.Services;
@@ -14,6 +15,15 @@ namespace DepartureBoardSimulator.Services;
 public static class LedDotRasterService
 {
     private const int MaximumRasterDimension = 16384;
+    private const int MaximumCachedRasters = 48;
+    // 小さな文字はその場で確定した方が速いが、行全体の案内などを数万個の
+    // DrawingGeometryへ変換するとUIスレッドを長時間占有する。大きい内容だけ
+    // 軽量なドットマスクを先に表示し、高品質版をバックグラウンドで完成させる。
+    private const int MaximumSynchronousPixelCount = 8192;
+    private static readonly object RasterCacheLock = new();
+    private static readonly Dictionary<RasterCacheKey, RasterCacheEntry> RasterCache = [];
+    private static readonly Queue<RasterCacheKey> RasterCacheOrder = [];
+    private static readonly SemaphoreSlim RasterBuildGate = new(1, 1);
 
     public static Image? Create(BoardProject project, BoardTile tile, FrameworkElement source)
     {
@@ -39,13 +49,52 @@ public static class LedDotRasterService
         var stride = checked(width * 4);
         var pixels = new byte[checked(stride * height)];
         bitmap.CopyPixels(pixels, stride, 0);
-        var drawing = BuildDotDrawing(pixels, width, height, stride,
-            Math.Clamp(project.LedDotDiameter, 0.1, 1), project.LedAppearance,
-            project.LedDotShape, Math.Clamp(project.LedGlowIntensity, 0, 1));
+        var diameter = Math.Clamp(project.LedDotDiameter, 0.1, 1);
+        var glowIntensity = Math.Clamp(project.LedGlowIntensity, 0, 1);
+        var cacheKey = new RasterCacheKey(width, height, ComputePixelHash(pixels), diameter,
+            project.LedAppearance, project.LedDotShape, glowIntensity);
+        RasterCacheEntry entry;
+        lock (RasterCacheLock)
+        {
+            if (!RasterCache.TryGetValue(cacheKey, out entry!))
+            {
+                if (checked(width * height) <= MaximumSynchronousPixelCount)
+                {
+                    entry = new RasterCacheEntry(BuildDotImage(pixels, width, height, stride,
+                        diameter, project.LedAppearance, project.LedDotShape, glowIntensity), true);
+                }
+                else
+                {
+                    // 元の論理1px画像へ既存のタイル状LEDマスクをかければ、完成待ちの間も
+                    // 位置・色・大きさを変えずに表示できる。重い図形群の構築だけをUIから外す。
+                    var preview = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32,
+                        null, pixels, stride);
+                    preview.Freeze();
+                    entry = new RasterCacheEntry(preview, false);
+                    var capturedEntry = entry;
+                    entry.Completion = BuildDotImageDeferredAsync(pixels, width, height, stride,
+                        diameter, project.LedAppearance, project.LedDotShape, glowIntensity);
+                    _ = entry.Completion.ContinueWith(task =>
+                    {
+                        if (!task.IsCompletedSuccessfully) return;
+                        lock (RasterCacheLock)
+                        {
+                            capturedEntry.Source = task.Result;
+                            capturedEntry.IsFinal = true;
+                        }
+                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+                RasterCache[cacheKey] = entry;
+                RasterCacheOrder.Enqueue(cacheKey);
+                while (RasterCacheOrder.Count > MaximumCachedRasters)
+                    RasterCache.Remove(RasterCacheOrder.Dequeue());
+            }
+        }
 
         var result = new Image
         {
-            Source = new DrawingImage(drawing),
+            Source = entry.Source,
             Width = width,
             Height = height,
             Stretch = Stretch.Fill,
@@ -58,7 +107,73 @@ public static class LedDotRasterService
         };
         RenderOptions.SetBitmapScalingMode(result, BitmapScalingMode.NearestNeighbor);
         RenderOptions.SetEdgeMode(result, EdgeMode.Aliased);
+        if (!entry.IsFinal)
+        {
+            // 高品質版ができるまでは安価な反復マスクで同じ論理1px位置へ表示する。
+            LedMaskService.ApplyCellMask(project, tile, result);
+            CompleteDeferredRaster(result, entry);
+        }
         return result;
+    }
+
+    private static void CompleteDeferredRaster(Image target, RasterCacheEntry entry)
+    {
+        var completion = entry.Completion;
+        if (completion is null) return;
+        _ = completion.ContinueWith(task =>
+        {
+            if (!task.IsCompletedSuccessfully || target.Dispatcher.HasShutdownStarted) return;
+            target.Dispatcher.BeginInvoke(() =>
+            {
+                if (target.Dispatcher.HasShutdownStarted) return;
+                target.Source = task.Result;
+                target.OpacityMask = null;
+                target.CacheMode = null;
+                RenderOptions.SetBitmapScalingMode(target, BitmapScalingMode.NearestNeighbor);
+                RenderOptions.SetEdgeMode(target, EdgeMode.Aliased);
+            }, DispatcherPriority.Background);
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private static ImageSource BuildDotImage(byte[] pixels, int width, int height, int stride,
+        double diameter, LedAppearanceMode mode, LedDotShape shape, double glowIntensity)
+    {
+        var drawing = BuildDotDrawing(pixels, width, height, stride, diameter, mode, shape,
+            glowIntensity);
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
+    }
+
+    private static async Task<ImageSource> BuildDotImageDeferredAsync(byte[] pixels, int width,
+        int height, int stride, double diameter, LedAppearanceMode mode, LedDotShape shape,
+        double glowIntensity)
+    {
+        // 複数セルが同時に切り替わってもCPUを占有し尽くさない。仮表示は既に出ているため、
+        // 高品質版は1枚ずつ完成させた方がスクロールの合成スレッドへ余力を残せる。
+        await RasterBuildGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                var thread = Thread.CurrentThread;
+                var previousPriority = thread.Priority;
+                try
+                {
+                    thread.Priority = ThreadPriority.BelowNormal;
+                    return BuildDotImage(pixels, width, height, stride, diameter, mode, shape,
+                        glowIntensity);
+                }
+                finally
+                {
+                    thread.Priority = previousPriority;
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            RasterBuildGate.Release();
+        }
     }
 
     private static DrawingGroup BuildDotDrawing(byte[] pixels, int width, int height, int stride,
@@ -175,4 +290,26 @@ public static class LedDotRasterService
         (byte)Math.Clamp(Math.Round(source.R * scale), 0, 255),
         (byte)Math.Clamp(Math.Round(source.G * scale), 0, 255),
         (byte)Math.Clamp(Math.Round(source.B * scale), 0, 255));
+
+    private static ulong ComputePixelHash(byte[] pixels)
+    {
+        // FNV-1a 64bit。寸法とLED設定もキャッシュキーへ含めるため、同じ描画だけを再利用する。
+        var hash = 14695981039346656037UL;
+        foreach (var value in pixels)
+        {
+            hash ^= value;
+            hash *= 1099511628211UL;
+        }
+        return hash;
+    }
+
+    private readonly record struct RasterCacheKey(int Width, int Height, ulong PixelHash,
+        double Diameter, LedAppearanceMode Appearance, LedDotShape Shape, double GlowIntensity);
+
+    private sealed class RasterCacheEntry(ImageSource source, bool isFinal)
+    {
+        public ImageSource Source { get; set; } = source;
+        public bool IsFinal { get; set; } = isFinal;
+        public Task<ImageSource>? Completion { get; set; }
+    }
 }

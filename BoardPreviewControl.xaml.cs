@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Documents;
+using System.Windows.Threading;
 using DepartureBoardSimulator.Models;
 using DepartureBoardSimulator.Services;
 
@@ -12,11 +13,13 @@ namespace DepartureBoardSimulator;
 public partial class BoardPreviewControl : UserControl
 {
     private readonly Dictionary<BoardTile, TileVisual> _tileVisuals = [];
+    private readonly Dictionary<BoardTile, RenderedTileElements> _renderedTileElements = [];
     private BoardProject? _project;
     private BoardScene? _scene;
     private string _frameSignature = "";
     private int _layoutSignature;
     private long _lastContentUpdateSecond = long.MinValue;
+    private int _renderGeneration;
 
     public BoardPreviewControl() => InitializeComponent();
 
@@ -35,14 +38,17 @@ public partial class BoardPreviewControl : UserControl
         var signature = projectChanged || checkLayout
             ? GetLayoutSignature(project, scene, simulationTime, displayControlTime)
             : _layoutSignature;
-        if (projectChanged || !ReferenceEquals(_scene, scene) || _frameSignature != frameSignature ||
+        var sceneChanged = !ReferenceEquals(_scene, scene);
+        if (projectChanged || sceneChanged || _frameSignature != frameSignature ||
             signature != _layoutSignature)
         {
+            var preserveUnchangedTiles = !projectChanged && !sceneChanged && !checkLayout &&
+                                         signature == _layoutSignature;
             _project = project;
             _scene = scene;
             _frameSignature = frameSignature;
             _layoutSignature = signature;
-            Render(simulationTime, displayControlTime);
+            Render(simulationTime, displayControlTime, preserveUnchangedTiles);
             return;
         }
         var contentUpdateSecond = (long)Math.Floor(simulationTime.TotalSeconds);
@@ -51,31 +57,76 @@ public partial class BoardPreviewControl : UserControl
         UpdateTexts(simulationTime, displayControlTime);
     }
 
-    private void Render(TimeSpan simulationTime, TimeSpan displayControlTime)
+    private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
+        bool preserveUnchangedTiles = false)
     {
+        var renderGeneration = ++_renderGeneration;
         _lastContentUpdateSecond = (long)Math.Floor(simulationTime.TotalSeconds);
-        PreviewGrid.Children.Clear();
-        PreviewGrid.RowDefinitions.Clear();
-        PreviewGrid.ColumnDefinitions.Clear();
-        _tileVisuals.Clear();
+        if (!preserveUnchangedTiles)
+        {
+            PreviewGrid.Children.Clear();
+            PreviewGrid.RowDefinitions.Clear();
+            PreviewGrid.ColumnDefinitions.Clear();
+            _tileVisuals.Clear();
+            _renderedTileElements.Clear();
+        }
         if (_project is null || _scene is null) return;
 
-        PreviewGrid.Width = _project.ColumnWidths.Take(_project.Columns).Sum();
-        PreviewGrid.Height = _project.RowHeights.Take(_project.Rows).Sum();
-        for (var row = 0; row < _project.Rows; row++)
-            PreviewGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(_project.RowHeights.ElementAtOrDefault(row) is > 0 and var height ? height : 96) });
-        for (var column = 0; column < _project.Columns; column++)
-            PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths.ElementAtOrDefault(column) is > 0 and var width ? width : 180) });
+        if (!preserveUnchangedTiles)
+        {
+            PreviewGrid.Width = _project.ColumnWidths.Take(_project.Columns).Sum();
+            PreviewGrid.Height = _project.RowHeights.Take(_project.Rows).Sum();
+            for (var row = 0; row < _project.Rows; row++)
+                PreviewGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(_project.RowHeights.ElementAtOrDefault(row) is > 0 and var height ? height : 96) });
+            for (var column = 0; column < _project.Columns; column++)
+                PreviewGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_project.ColumnWidths.ElementAtOrDefault(column) is > 0 and var width ? width : 180) });
+        }
 
         var activeTiles = FrameSequenceEngine.GetActiveTiles(
                 _scene, _project, simulationTime, displayControlTime)
             .Where(item => item.LayoutRow >= 0 && item.LayoutRow < _project.Rows &&
                            item.Tile.Column >= 0 && item.Tile.Column < _project.Columns)
             .OrderBy(item => item.Tile.Layer).ToList();
+        if (preserveUnchangedTiles)
+            ReuseEquivalentTiles(activeTiles, simulationTime);
+        var activeByTile = activeTiles.GroupBy(item => item.Tile)
+            .ToDictionary(group => group.Key, group => group.First());
+        var staleElements = new List<(BoardTile Tile, RenderedTileElements Rendered)>();
+        foreach (var (tile, rendered) in _renderedTileElements.ToList())
+        {
+            if (activeByTile.TryGetValue(tile, out var active) &&
+                active.LayoutRow == rendered.DisplayRow && ReferenceEquals(active.Frame, rendered.Frame))
+                continue;
+            if (preserveUnchangedTiles)
+            {
+                // 新しいセルが完成するまで旧表示を残し、切替瞬間の黒画面を防ぐ。
+                staleElements.Add((tile, rendered));
+                continue;
+            }
+            PreviewGrid.Children.Remove(rendered.Background);
+            PreviewGrid.Children.Remove(rendered.Foreground);
+            _renderedTileElements.Remove(tile);
+            _tileVisuals.Remove(tile);
+        }
+        if (preserveUnchangedTiles)
+        {
+            var pending = activeTiles.Where(item =>
+                !_renderedTileElements.TryGetValue(item.Tile, out var rendered) ||
+                rendered.DisplayRow != item.LayoutRow || !ReferenceEquals(rendered.Frame, item.Frame)).ToList();
+            _lastContentUpdateSecond = long.MinValue;
+            QueueIncrementalRender(pending, simulationTime, displayControlTime, renderGeneration,
+                _project, _scene, staleElements);
+            return;
+        }
         var backgrounds = new Dictionary<BoardTile, Border>();
         foreach (var item in activeTiles)
         {
             var tile = item.Tile;
+            if (_renderedTileElements.TryGetValue(tile, out var rendered))
+            {
+                backgrounds[tile] = rendered.Background;
+                continue;
+            }
             var background = CreateTileBackground(tile, simulationTime, item.LayoutRow);
             backgrounds[tile] = background;
             PlaceTile(background, tile, item.LayoutRow);
@@ -85,13 +136,184 @@ public partial class BoardPreviewControl : UserControl
         foreach (var item in activeTiles)
         {
             var tile = item.Tile;
+            if (_renderedTileElements.ContainsKey(tile)) continue;
             var visual = CreateTile(tile, simulationTime, displayControlTime,
                 backgrounds[tile], item.Frame, item.LayoutRow);
             PlaceTile(visual, tile, item.LayoutRow);
             Panel.SetZIndex(visual, 10000 + tile.Layer);
             PreviewGrid.Children.Add(visual);
+            _renderedTileElements[tile] = new RenderedTileElements(
+                backgrounds[tile], visual, item.Frame, item.LayoutRow);
         }
     }
+
+    private void QueueIncrementalRender(IReadOnlyList<ActiveFrameTile> pending,
+        TimeSpan simulationTime, TimeSpan displayControlTime, int renderGeneration,
+        BoardProject project, BoardScene scene,
+        List<(BoardTile Tile, RenderedTileElements Rendered)> staleElements)
+    {
+        if (pending.Count == 0)
+        {
+            foreach (var stale in staleElements) RemoveRenderedTile(stale.Tile, stale.Rendered);
+            return;
+        }
+        var index = 0;
+        var prepared = new List<(ActiveFrameTile Item, Border Background, Border Foreground,
+            TileVisual? Visual)>();
+        void DiscardPrepared()
+        {
+            prepared.Clear();
+        }
+        void RenderBatch()
+        {
+            if (renderGeneration != _renderGeneration || !ReferenceEquals(project, _project) ||
+                !ReferenceEquals(scene, _scene))
+            {
+                DiscardPrepared();
+                return;
+            }
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            while (index < pending.Count)
+            {
+                var item = pending[index++];
+                var tile = item.Tile;
+                if (_renderedTileElements.TryGetValue(tile, out var current) &&
+                    current.DisplayRow == item.LayoutRow && ReferenceEquals(current.Frame, item.Frame))
+                    continue;
+                var background = CreateTileBackground(tile, simulationTime, item.LayoutRow);
+                PlaceTile(background, tile, item.LayoutRow);
+                Panel.SetZIndex(background, tile.Layer);
+                _tileVisuals.TryGetValue(tile, out var previousTileVisual);
+                var visual = CreateTile(tile, simulationTime, displayControlTime, background,
+                    item.Frame, item.LayoutRow);
+                PlaceTile(visual, tile, item.LayoutRow);
+                Panel.SetZIndex(visual, 10000 + tile.Layer);
+                _tileVisuals.TryGetValue(tile, out var tileVisual);
+                _tileVisuals.Remove(tile);
+                if (previousTileVisual is not null) _tileVisuals[tile] = previousTileVisual;
+                prepared.Add((item, background, visual, tileVisual));
+                // 1回のDispatcher処理を短くし、Render優先度のスクロール合成を間に通す。
+                if (stopwatch.ElapsedMilliseconds >= 4) break;
+            }
+            if (index < pending.Count)
+                Dispatcher.BeginInvoke(RenderBatch, DispatcherPriority.Background);
+            else
+            {
+                foreach (var item in prepared) PreviewGrid.Children.Add(item.Background);
+                foreach (var item in prepared) PreviewGrid.Children.Add(item.Foreground);
+                foreach (var stale in staleElements) RemoveRenderedTile(stale.Tile, stale.Rendered);
+                staleElements.Clear();
+                foreach (var item in prepared)
+                {
+                    _renderedTileElements[item.Item.Tile] = new RenderedTileElements(
+                        item.Background, item.Foreground, item.Item.Frame, item.Item.LayoutRow);
+                    if (item.Visual is not null) _tileVisuals[item.Item.Tile] = item.Visual;
+                }
+                RemoveOrphanedRenderedElements();
+                _lastContentUpdateSecond = long.MinValue;
+            }
+        }
+        Dispatcher.BeginInvoke(RenderBatch, DispatcherPriority.Background);
+    }
+
+    private void RemoveRenderedTile(BoardTile tile, RenderedTileElements rendered)
+    {
+        // 管理上のキーがフレーム切替中に差し替わっていても、呼出し元が保持している
+        // 旧要素は必ず描画ツリーから外す。ここで早期 return すると押し出し前の行が残る。
+        PreviewGrid.Children.Remove(rendered.Background);
+        PreviewGrid.Children.Remove(rendered.Foreground);
+        if (_renderedTileElements.TryGetValue(tile, out var current) &&
+            ReferenceEquals(current, rendered))
+        {
+            _renderedTileElements.Remove(tile);
+            _tileVisuals.Remove(tile);
+        }
+    }
+
+    private void RemoveOrphanedRenderedElements()
+    {
+        var tracked = _renderedTileElements.Values
+            .SelectMany(item => new UIElement[] { item.Background, item.Foreground })
+            .ToHashSet(ReferenceEqualityComparer.Instance);
+        foreach (var child in PreviewGrid.Children.Cast<UIElement>()
+                     .Where(child => !tracked.Contains(child)).ToList())
+            PreviewGrid.Children.Remove(child);
+    }
+
+    private void ReuseEquivalentTiles(IReadOnlyList<ActiveFrameTile> activeTiles,
+        TimeSpan currentTime)
+    {
+        var activeTileSet = activeTiles.Select(item => item.Tile).ToHashSet();
+        var candidates = _renderedTileElements
+            .Where(pair => !activeTileSet.Contains(pair.Key) &&
+                           _tileVisuals.TryGetValue(pair.Key, out var visual) &&
+                           visual.AnimationType == TileAnimationType.None &&
+                           !TextInlineService.HasAnimatedInline(visual.Text))
+            .Select(pair => (Tile: pair.Key, pair.Value,
+                Fingerprint: GetStaticVisualFingerprint(pair.Key, currentTime)))
+            .ToList();
+        var used = new HashSet<BoardTile>();
+        foreach (var item in activeTiles)
+        {
+            if (_renderedTileElements.TryGetValue(item.Tile, out var existing) &&
+                existing.DisplayRow == item.LayoutRow && ReferenceEquals(existing.Frame, item.Frame)) continue;
+            var style = TileStyleResolver.Resolve(item.Tile, _project!, currentTime);
+            if ((style.AnimationOverride ?? item.Tile.AnimationType) != TileAnimationType.None) continue;
+            var fingerprint = GetStaticVisualFingerprint(item.Tile, currentTime);
+            var match = candidates.FirstOrDefault(candidate => !used.Contains(candidate.Tile) &&
+                candidate.Fingerprint == fingerprint &&
+                IsSameRenderSlot(candidate.Tile, candidate.Value.DisplayRow,
+                    item.Tile, item.LayoutRow));
+            if (match.Tile is null || !_tileVisuals.Remove(match.Tile, out var visual)) continue;
+            used.Add(match.Tile);
+            _renderedTileElements.Remove(match.Tile);
+            _renderedTileElements[item.Tile] = match.Value with
+                { Frame = item.Frame, DisplayRow = item.LayoutRow };
+            _tileVisuals[item.Tile] = visual with { Frame = item.Frame };
+        }
+    }
+
+    private int GetStaticVisualFingerprint(BoardTile tile, TimeSpan currentTime)
+    {
+        var hash = new HashCode();
+        hash.Add(tile.UseLedEffect);
+        hash.Add(tile.TextAlignment);
+        hash.Add(TileStyleResolver.Resolve(tile, _project!, currentTime));
+        hash.Add(TileImageResolver.ResolveBackgroundPath(tile, _project!, currentTime));
+        hash.Add(TileImageResolver.ResolveForegroundPath(tile, _project!, currentTime));
+        hash.Add(tile.UseTimeGlyphForegroundImages);
+        hash.Add(tile.UseDelayGlyphForegroundImages);
+        hash.Add(tile.DelayGlyphMaximumDigits);
+        hash.Add(tile.DelayGlyphPrefixImagePath);
+        hash.Add(tile.DelayGlyphSuffixImagePath);
+        AddDictionaryToHash(ref hash, tile.TimeGlyphForegroundImagePaths);
+        AddDictionaryToHash(ref hash, tile.DelayGlyphForegroundImagePaths);
+        AddDictionaryToHash(ref hash, tile.ForegroundImagePathsByValue);
+        AddDictionaryToHash(ref hash, tile.ForegroundImagePathsByContent);
+        foreach (var run in tile.TextRuns)
+        {
+            hash.Add(run.BreakBefore);
+            hash.Add(TileContentResolver.Resolve(run, _project!, currentTime));
+            hash.Add(ProjectStore.ResolveTextPresentation(run, _project!, currentTime));
+        }
+        return hash.ToHashCode();
+    }
+
+    private static void AddDictionaryToHash(ref HashCode hash,
+        IReadOnlyDictionary<string, string> values)
+    {
+        foreach (var pair in values.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            hash.Add(pair.Key);
+            hash.Add(pair.Value);
+        }
+    }
+
+    private static bool IsSameRenderSlot(BoardTile first, int firstDisplayRow,
+        BoardTile second, int secondDisplayRow) =>
+        firstDisplayRow == secondDisplayRow && first.Column == second.Column &&
+        first.RowSpan == second.RowSpan && first.ColumnSpan == second.ColumnSpan &&
+        first.Layer == second.Layer;
 
     private void PlaceTile(UIElement visual, BoardTile tile, int displayRow)
     {
@@ -620,6 +842,8 @@ public partial class BoardPreviewControl : UserControl
     }
 
     private sealed record ContentLayer(Grid Root, TextBlock? Text, IReadOnlyList<FrameworkElement> ForegroundVisuals);
+    private sealed record RenderedTileElements(Border Background, Border Foreground,
+        BoardFrame Frame, int DisplayRow);
     private sealed record TileVisual(Border Viewport, Border Background, Grid Root, TextBlock Text,
         BoardFrame Frame, TileAnimationType AnimationType, double AnimationIntervalSeconds, bool WaitForMarqueeCompletion,
         EffectiveTileStyle Style, string? BackgroundImagePath, string? ForegroundImagePath,

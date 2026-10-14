@@ -56,6 +56,8 @@ internal static class Program
         ValidateBlinkStateStyles();
         ValidateSvgAndTimeGlyphImages();
         ValidateMarqueeWaitDuration();
+        ValidateUnchangedMarqueeIsRetainedAcrossOtherRowSwitch();
+        ValidateInterruptedRowIsShiftedWithSameTileInstance();
         var timeline = new TimelineWindow(project, () => { }, () => { }) { Opacity = 0, ShowInTaskbar = false };
         var display = new DisplayWindow { Opacity = 0, ShowInTaskbar = false };
         var main = new MainWindow { Opacity = 0, ShowInTaskbar = false };
@@ -108,10 +110,132 @@ internal static class Program
         Console.WriteLine("OK: Chromeリモートデスクトップ接続中だけソフトウェア描画");
     }
 
+    private static void ValidateUnchangedMarqueeIsRetainedAcrossOtherRowSwitch()
+    {
+        var firstRowA = new BoardFrame
+        {
+            Name = "1行目A", TargetRow = 0, DurationSeconds = 1,
+            Tiles =
+            [
+                new BoardTile { Row = 0, Column = 0, TextRuns = [new BoardTextRun { Text = "A" }] },
+                new BoardTile { Row = 0, Column = 1, TextRuns = [new BoardTextRun { Text = "共通" }] }
+            ]
+        };
+        var firstRowB = new BoardFrame
+        {
+            Name = "1行目B", TargetRow = 0, DurationSeconds = 1,
+            Tiles =
+            [
+                new BoardTile { Row = 0, Column = 0, TextRuns = [new BoardTextRun { Text = "B" }] },
+                new BoardTile { Row = 0, Column = 1, TextRuns = [new BoardTextRun { Text = "共通" }] }
+            ]
+        };
+        var scrollingTile = new BoardTile
+        {
+            Row = 1, ColumnSpan = 2, AnimationType = TileAnimationType.Marquee,
+            TextRuns = [new BoardTextRun { Text = "切り替わらない行のスクロール" }]
+        };
+        var scrollingRow = new BoardFrame
+        {
+            Name = "2行目スクロール", TargetRow = 1, DurationSeconds = 100, Tiles = [scrollingTile]
+        };
+        var scene = new BoardScene { Frames = [firstRowA, firstRowB, scrollingRow] };
+        var project = new BoardProject
+        {
+            Rows = 2, Columns = 2, RowHeights = [40, 40], ColumnWidths = [120, 120], Scenes = [scene]
+        };
+        var preview = new BoardPreviewControl();
+        preview.ShowBoard(project, scene, TimeSpan.FromHours(10), TimeSpan.FromSeconds(0.2));
+        var grid = preview.FindName("PreviewGrid") as Grid
+                   ?? throw new InvalidOperationException("表示専用グリッドが見つかりません。");
+        var scrollingVisualBefore = grid.Children.Cast<UIElement>()
+            .Single(element => Grid.GetRow(element) == 1 && Panel.GetZIndex(element) >= 10000);
+        var switchingVisualBefore = grid.Children.Cast<UIElement>()
+            .Single(element => Grid.GetRow(element) == 0 && Grid.GetColumn(element) == 0 &&
+                               Panel.GetZIndex(element) >= 10000);
+        var commonVisualBefore = grid.Children.Cast<UIElement>()
+            .Single(element => Grid.GetRow(element) == 0 && Grid.GetColumn(element) == 1 &&
+                               Panel.GetZIndex(element) >= 10000);
+        preview.ShowBoard(project, scene, TimeSpan.FromHours(10), TimeSpan.FromSeconds(1.2),
+            checkLayout: false);
+        var scrollingVisualAfter = grid.Children.Cast<UIElement>()
+            .Single(element => Grid.GetRow(element) == 1 && Panel.GetZIndex(element) >= 10000);
+        if (!ReferenceEquals(scrollingVisualBefore, scrollingVisualAfter))
+            throw new InvalidOperationException(
+                "別行のフレーム切替で、継続中のスクロール描画が作り直されています。");
+        var switchingVisualDuringBuild = grid.Children.Cast<UIElement>()
+            .Single(element => Grid.GetRow(element) == 0 && Grid.GetColumn(element) == 0 &&
+                               Panel.GetZIndex(element) >= 10000);
+        if (!ReferenceEquals(switchingVisualBefore, switchingVisualDuringBuild))
+            throw new InvalidOperationException("新表示の完成前に旧セルが消え、黒画面が発生します。");
+        WaitForDispatcherCondition(() => grid.Children.Cast<UIElement>().Any(element =>
+                Grid.GetRow(element) == 0 && Grid.GetColumn(element) == 0 &&
+                Panel.GetZIndex(element) >= 10000 &&
+                !ReferenceEquals(element, switchingVisualBefore) && element.Opacity > 0.5),
+            TimeSpan.FromSeconds(2), "分割したセル描画が完了しませんでした。");
+        if (grid.Children.Contains(switchingVisualBefore))
+            throw new InvalidOperationException("新旧フレームが同時に表示されています。");
+        var commonVisualAfter = grid.Children.Cast<UIElement>()
+            .Single(element => Grid.GetRow(element) == 0 && Grid.GetColumn(element) == 1 &&
+                               Panel.GetZIndex(element) >= 10000);
+        if (!ReferenceEquals(commonVisualBefore, commonVisualAfter))
+            throw new InvalidOperationException("見た目が同じセルまでフレーム切替時に再生成されています。");
+        if (!ReferenceEquals(scrollingVisualBefore, scrollingVisualAfter))
+            throw new InvalidOperationException("分割描画中にスクロール行が置換されました。");
+        Console.WriteLine("OK: 別行の切替を分割描画し、スクロール行の描画・アニメーションを保持");
+    }
+
     private static void ValidateChromeRemoteDesktopConnectionDetection()
     {
         var connected = RenderingCompatibilityService.DetectChromeRemoteDesktopConnection();
         Console.WriteLine($"OK: chromoting接続イベント読取（現在={(connected ? "接続中" : "未接続")}）");
+    }
+
+    private static void ValidateInterruptedRowIsShiftedWithSameTileInstance()
+    {
+        var normalTile = new BoardTile
+        {
+            Row = 0, TextRuns = [new BoardTextRun { Text = "通常行" }]
+        };
+        var normal = new BoardFrame
+        {
+            Name = "通常", DurationSeconds = 100, Tiles = [normalTile]
+        };
+        var interrupt = new BoardFrame
+        {
+            Name = "割り込み", TargetRow = 0, ShiftRowsDownOnInterrupt = true,
+            ShiftRowsDownCount = 1, PeriodicIntervalSeconds = 10, DurationSeconds = 1,
+            Tiles =
+            [
+                new BoardTile
+                {
+                    Row = 0, TextRuns = [new BoardTextRun { Text = "割り込み表示" }]
+                }
+            ]
+        };
+        var scene = new BoardScene { Frames = [normal], PeriodicFrames = [interrupt] };
+        var project = new BoardProject
+        {
+            Rows = 2, Columns = 1, RowHeights = [40, 40], ColumnWidths = [240], Scenes = [scene]
+        };
+        var preview = new BoardPreviewControl();
+        preview.ShowBoard(project, scene, TimeSpan.Zero, TimeSpan.FromSeconds(9));
+        var grid = preview.FindName("PreviewGrid") as Grid
+                   ?? throw new InvalidOperationException("押し出し確認用グリッドが見つかりません。");
+        var normalBefore = grid.Children.Cast<UIElement>()
+            .Single(element => Grid.GetRow(element) == 0 && Panel.GetZIndex(element) >= 10000);
+        var normalBackgroundBefore = grid.Children.Cast<UIElement>()
+            .Single(element => Grid.GetRow(element) == 0 && Panel.GetZIndex(element) < 10000);
+        preview.ShowBoard(project, scene, TimeSpan.Zero, TimeSpan.FromSeconds(10.1),
+            checkLayout: false);
+        WaitForDispatcherCondition(() => grid.Children.Cast<UIElement>().Any(element =>
+                Grid.GetRow(element) == 1 && Panel.GetZIndex(element) >= 10000),
+            TimeSpan.FromSeconds(2), "割り込みによって押し出された行が表示されませんでした。");
+        if (grid.Children.Contains(normalBefore) || grid.Children.Contains(normalBackgroundBefore))
+            throw new InvalidOperationException("押し出し前の位置に同じ行が残っています。");
+        if (grid.Children.Count != 4)
+            throw new InvalidOperationException($"割り込み切替後に追跡外の描画要素が残っています: {grid.Children.Count}個");
+        Console.WriteLine("OK: 割り込みフレームで同一タイルを次の行へ押し出して表示");
     }
 
     private static void RenderBoardFixture(string projectPath, string outputPath, TimeSpan currentTime)
@@ -610,6 +734,10 @@ internal static class Program
         };
         var orangeRaster = LedDotRasterService.Create(ledProject, spacingTile, orangeSource)
                            ?? throw new InvalidOperationException("色付き前面画像をLED化できませんでした。");
+        var orangeRasterCached = LedDotRasterService.Create(ledProject, spacingTile, orangeSource)
+                                 ?? throw new InvalidOperationException("LEDラスタの再生成に失敗しました。");
+        if (!ReferenceEquals(orangeRaster.Source, orangeRasterCached.Source))
+            throw new InvalidOperationException("同じ固定LED描画のキャッシュが再利用されていません。");
         var orangeDrawing = (orangeRaster.Source as DrawingImage)?.Drawing as DrawingGroup;
         var preservesOrange = orangeDrawing?.Children.OfType<GeometryDrawing>()
             .Select(item => item.Brush).OfType<RadialGradientBrush>()
@@ -646,6 +774,17 @@ internal static class Program
         if (greenLitColors.Count == 0 || greenLitColors.Any(color => color.R != 0 || color.B != 0))
             throw new InvalidOperationException(
                 "リアルLED固定表示の発光処理で、3色LEDの緑に赤・青成分が混入しています。");
+
+        var largeSource = new Border
+        {
+            Width = 128, Height = 65, Background = new SolidColorBrush(Color.FromRgb(17, 83, 149))
+        };
+        var deferredRaster = LedDotRasterService.Create(ledProject, spacingTile, largeSource)
+                             ?? throw new InvalidOperationException("大きなLED内容を変換できませんでした。");
+        if (deferredRaster.Source is DrawingImage)
+            throw new InvalidOperationException("大きなLED内容がUIスレッド上で同期生成されています。");
+        WaitForDispatcherCondition(() => deferredRaster.Source is DrawingImage,
+            TimeSpan.FromSeconds(10), "バックグラウンドLED生成が完了しませんでした。");
 
         var directory = Path.Combine(Path.GetTempPath(), $"departure-board-foreground-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -750,6 +889,21 @@ internal static class Program
             Directory.Delete(directory, true);
         }
         Console.WriteLine("OK: LED文字のカーニングを論理1pxへ固定、前面画像へ文字と同じ運行フェーズ演出・非表示を適用");
+    }
+
+    private static void WaitForDispatcherCondition(Func<bool> condition, TimeSpan timeout,
+        string errorMessage)
+    {
+        var limit = DateTime.UtcNow + timeout;
+        while (!condition() && DateTime.UtcNow < limit)
+        {
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background,
+                new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
+            Thread.Sleep(5);
+        }
+        if (!condition()) throw new InvalidOperationException(errorMessage);
     }
 
     private static void ValidateSvgAndTimeGlyphImages()
