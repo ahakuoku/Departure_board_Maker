@@ -17,7 +17,8 @@ public static class TextInlineService
 
     public static string Populate(TextBlock block, BoardTile tile, BoardProject project,
         TimeSpan currentTime, EffectiveTileStyle style,
-        Func<BoardTextRun, FrameworkElement?>? replacementFactory = null)
+        Func<BoardTextRun, FrameworkElement?>? replacementFactory = null,
+        TimeSpan? displayControlTime = null)
     {
         ProjectStore.Normalize(tile);
         var values = new List<string>();
@@ -44,6 +45,10 @@ public static class TextInlineService
             var effectiveColor = runIndex == 0 && !string.Equals(style.TextColor, tile.TextColor, StringComparison.OrdinalIgnoreCase)
                 ? style.TextColor
                 : presentation.TextColor;
+            var scopedBlink = displayControlTime.HasValue
+                ? style.ScopedBlinks?.Runs.FirstOrDefault(item => item.Index == runIndex) : null;
+            if (scopedBlink is not null && !string.IsNullOrWhiteSpace(scopedBlink.Phase.TextColor))
+                effectiveColor = scopedBlink.Phase.TextColor;
             var baseStyle = new InlineStyle(
                 new FontFamily(presentation.FontFamily),
                 effectiveSize,
@@ -54,14 +59,19 @@ public static class TextInlineService
                 0);
             if (Math.Abs(presentation.VerticalCharacterSpacing) > 0.001) hasVerticalSpacing = true;
             lineHeight = Math.Max(lineHeight, effectiveSize + presentation.VerticalCharacterSpacing);
+            var previous = block.Inlines.LastInline;
             if (replacementFactory?.Invoke(run) is { } replacement)
             {
                 block.Inlines.Add(new InlineUIContainer(replacement)
                     { BaselineAlignment = BaselineAlignment.Center });
-                continue;
             }
-            AddMarkupText(block, value, baseStyle, presentation.CharacterSpacingOverrides,
-                currentTime.TotalSeconds, project.LedModeEnabled && tile.UseLedEffect);
+            else
+                AddMarkupText(block, value, baseStyle, presentation.CharacterSpacingOverrides,
+                    currentTime.TotalSeconds, project.LedModeEnabled && tile.UseLedEffect);
+
+            if (scopedBlink is not null)
+                BlinkStateAnimationService.ApplyScoped(tile, project, scopedBlink,
+                    previous is null ? block.Inlines.FirstInline : previous.NextInline, displayControlTime!.Value);
         }
         TrimTrailingSpacing(block);
         if (hasVerticalSpacing)
@@ -129,9 +139,10 @@ public static class TextInlineService
         };
     }
 
-    public static bool HasAnimatedInline(TextBlock? block) => block?.Inlines
-        .OfType<InlineUIContainer>()
-        .Any(inline => inline.Child is UIElement { HasAnimatedProperties: true }) == true;
+    public static bool HasAnimatedInline(TextBlock? block) => block?.Inlines.Any(inline =>
+        inline.Foreground is { HasAnimatedProperties: true } ||
+        inline is InlineUIContainer { Child: UIElement { HasAnimatedProperties: true } } ||
+        inline is InlineUIContainer { Child: TextBlock { Foreground.HasAnimatedProperties: true } }) == true;
 
     private static void AccumulateDrawingBounds(Visual visual, Visual root, ref Rect bounds)
     {

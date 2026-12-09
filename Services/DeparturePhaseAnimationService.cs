@@ -26,14 +26,17 @@ public static class DeparturePhaseAnimationService
         var departure = TileStyleResolver.GetDeparture(tile, project, simulationTime);
         if (departure is null) return null;
         var phase = DeparturePhaseEngine.GetActivePhase(project, departure, simulationTime);
+        if (phase is null || phase.AnimationType is not (TileAnimationType.Blink or TileAnimationType.BlinkDiscrete))
+            return null;
+        return GetElapsedSeconds(project, departure, phase, displayControlTime);
+    }
+
+    internal static double GetElapsedSeconds(BoardProject project, Departure departure,
+        DeparturePhaseRule phase, TimeSpan displayControlTime)
+    {
         var clocks = Clocks.GetOrCreateValue(project);
         lock (clocks)
         {
-            if (phase is null || phase.AnimationType is not (TileAnimationType.Blink or TileAnimationType.BlinkDiscrete))
-            {
-                clocks.Remove(departure);
-                return null;
-            }
             if (!clocks.TryGetValue(departure, out var clock) || !ReferenceEquals(clock.Phase, phase))
             {
                 clock = new PhaseClock(phase, displayControlTime.TotalSeconds);

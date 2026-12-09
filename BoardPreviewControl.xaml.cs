@@ -57,8 +57,8 @@ public partial class BoardPreviewControl : UserControl
         UpdateTexts(simulationTime, displayControlTime);
     }
 
-    private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
-        bool preserveUnchangedTiles = false)
+private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
+        bool preserveUnchangedTiles = false, HashSet<BoardTile>? refreshTiles = null)
     {
         var renderGeneration = ++_renderGeneration;
         _lastContentUpdateSecond = (long)Math.Floor(simulationTime.TotalSeconds);
@@ -94,7 +94,7 @@ public partial class BoardPreviewControl : UserControl
         var staleElements = new List<(BoardTile Tile, RenderedTileElements Rendered)>();
         foreach (var (tile, rendered) in _renderedTileElements.ToList())
         {
-            if (activeByTile.TryGetValue(tile, out var active) &&
+            if (refreshTiles?.Contains(tile) != true && activeByTile.TryGetValue(tile, out var active) &&
                 active.LayoutRow == rendered.DisplayRow && ReferenceEquals(active.Frame, rendered.Frame))
                 continue;
             if (preserveUnchangedTiles)
@@ -111,6 +111,7 @@ public partial class BoardPreviewControl : UserControl
         if (preserveUnchangedTiles)
         {
             var pending = activeTiles.Where(item =>
+                refreshTiles?.Contains(item.Tile) == true ||
                 !_renderedTileElements.TryGetValue(item.Tile, out var rendered) ||
                 rendered.DisplayRow != item.LayoutRow || !ReferenceEquals(rendered.Frame, item.Frame)).ToList();
             _lastContentUpdateSecond = long.MinValue;
@@ -177,9 +178,6 @@ public partial class BoardPreviewControl : UserControl
             {
                 var item = pending[index++];
                 var tile = item.Tile;
-                if (_renderedTileElements.TryGetValue(tile, out var current) &&
-                    current.DisplayRow == item.LayoutRow && ReferenceEquals(current.Frame, item.Frame))
-                    continue;
                 var background = CreateTileBackground(tile, simulationTime, item.LayoutRow);
                 PlaceTile(background, tile, item.LayoutRow);
                 Panel.SetZIndex(background, tile.Layer);
@@ -258,7 +256,8 @@ public partial class BoardPreviewControl : UserControl
             if (_renderedTileElements.TryGetValue(item.Tile, out var existing) &&
                 existing.DisplayRow == item.LayoutRow && ReferenceEquals(existing.Frame, item.Frame)) continue;
             var style = TileStyleResolver.Resolve(item.Tile, _project!, currentTime);
-            if ((style.AnimationOverride ?? item.Tile.AnimationType) != TileAnimationType.None) continue;
+            if (style.ScopedBlinks is not null ||
+                (style.AnimationOverride ?? item.Tile.AnimationType) != TileAnimationType.None) continue;
             var fingerprint = GetStaticVisualFingerprint(item.Tile, currentTime);
             var match = candidates.FirstOrDefault(candidate => !used.Contains(candidate.Tile) &&
                 candidate.Fingerprint == fingerprint &&
@@ -356,7 +355,7 @@ public partial class BoardPreviewControl : UserControl
         var primary = CreateContentLayer(tile, currentTime, null,
             foregroundImagePath, style, true,
             !string.Equals(foregroundImagePath, normalForegroundImagePath,
-                StringComparison.OrdinalIgnoreCase), displayRow);
+                StringComparison.OrdinalIgnoreCase), displayRow, displayControlTime);
         if (LedMaskService.CreateInactiveDotLayer(_project!, tile) is { } inactiveDots)
             layers.Children.Add(inactiveDots);
         layers.Children.Add(primary.Root);
@@ -386,7 +385,8 @@ public partial class BoardPreviewControl : UserControl
                 primary.Root.Children.Add(ledRaster);
             }
         }
-        if (animationType != TileAnimationType.Marquee)
+        var usesMarquee = TileAnimationEngine.UsesMarquee(tile, animationType);
+        if (!usesMarquee)
         {
             if (ledRaster is not null)
                 LedMaskService.SnapContentOrigin(_project!, tile, ledRaster, primary.Root);
@@ -409,13 +409,12 @@ public partial class BoardPreviewControl : UserControl
                 LedMaskService.ApplyAnimatedSourceMask(_project!, tile, foreground);
         }
         border.ClipToBounds = false;
+        if (usesMarquee && (primary.Text is not null || primary.ForegroundVisuals.Count > 0))
+            StartMarquee(border, primary.Root, primary.Text, primary.ForegroundVisuals,
+                TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment, !frame.WaitForMarqueeCompletion,
+                TileAnimationEngine.GetFrameElapsedSeconds(tile, frame, displayControlTime));
         switch (animationType)
         {
-            case TileAnimationType.Marquee when primary.Text is not null || primary.ForegroundVisuals.Count > 0:
-                StartMarquee(border, primary.Root, primary.Text, primary.ForegroundVisuals,
-                    TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment,
-                    !frame.WaitForMarqueeCompletion, animationElapsed);
-                break;
             case TileAnimationType.Blink:
                 if (customBlinkStates)
                     BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
@@ -451,7 +450,7 @@ public partial class BoardPreviewControl : UserControl
 
     private ContentLayer CreateContentLayer(BoardTile tile, TimeSpan currentTime, string? imagePath,
         string? foregroundImagePath, EffectiveTileStyle style, bool ensureText,
-        bool forceWholeForegroundReplacement = false, int? displayRow = null)
+        bool forceWholeForegroundReplacement = false, int? displayRow = null, TimeSpan? displayControlTime = null)
     {
         var root = new Grid
         {
@@ -482,7 +481,7 @@ public partial class BoardPreviewControl : UserControl
                            ? DelayGlyphImageService.CreatePanel(delayImageContent, tile, _project!, style, currentTime)
                            : ReferenceEquals(run, timeImageRun)
                                ? CreateTimeGlyphPanel(tile, run, timeImagePaths, currentTime)
-                               : null));
+                               : null), displayControlTime);
             if (ForegroundImageContentService.ContainsOnlyForegroundImage(block))
                 block.Padding = new Thickness(0);
             LedMaskService.ApplySourcePixelRasterization(_project!, tile, block);
@@ -557,6 +556,7 @@ public partial class BoardPreviewControl : UserControl
     private void UpdateTexts(TimeSpan currentTime, TimeSpan displayControlTime)
     {
         if (_project is null || _scene is null) return;
+        var refreshTiles = new HashSet<BoardTile>();
         foreach (var tile in _tileVisuals.Keys.ToList())
         {
             if (!_tileVisuals.TryGetValue(tile, out var visual)) continue;
@@ -564,16 +564,22 @@ public partial class BoardPreviewControl : UserControl
             var textChanged = !Equals(visual.Text.Tag, value);
             var style = TileStyleResolver.Resolve(tile, _project, currentTime);
             var styleChanged = visual.Style != style;
+            if (!Equals(visual.Style.ScopedBlinks, style.ScopedBlinks) ||
+                (textChanged || styleChanged) && style.ScopedBlinks is not null)
+            {
+                refreshTiles.Add(tile);
+                continue;
+            }
             if ((textChanged || styleChanged) && visual.LedRasterized)
             {
-                Render(currentTime, displayControlTime);
-                return;
+                refreshTiles.Add(tile);
+                continue;
             }
             if ((textChanged || styleChanged) &&
                 (tile.UseTimeGlyphForegroundImages || tile.UseDelayGlyphForegroundImages))
             {
-                Render(currentTime, displayControlTime);
-                return;
+                refreshTiles.Add(tile);
+                continue;
             }
             var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
@@ -583,19 +589,19 @@ public partial class BoardPreviewControl : UserControl
             if (!string.Equals(visual.BackgroundImagePath, backgroundImagePath, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(visual.ForegroundImagePath, foregroundImagePath, StringComparison.OrdinalIgnoreCase))
             {
-                Render(currentTime, displayControlTime);
-                return;
+                refreshTiles.Add(tile);
+                continue;
             }
             if (visual.AnimationType != animationType || Math.Abs(visual.AnimationIntervalSeconds - animationInterval) > 0.001)
             {
-                Render(currentTime, displayControlTime);
-                return;
+                refreshTiles.Add(tile);
+                continue;
             }
             if ((styleChanged || textChanged && BlinkStateAnimationService.HasCustomStates(tile)) &&
                 animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
             {
-                Render(currentTime, displayControlTime);
-                return;
+                refreshTiles.Add(tile);
+                continue;
             }
             if (styleChanged)
             {
@@ -608,15 +614,17 @@ public partial class BoardPreviewControl : UserControl
             {
                 PopulateRuns(visual.Text, tile, currentTime, style);
                 LedMaskService.ApplySourcePixelRasterization(_project, tile, visual.Text);
-                if (animationType != TileAnimationType.Marquee)
+                if (!TileAnimationEngine.UsesMarquee(tile, animationType))
                     LedMaskService.SnapContentOrigin(_project, tile, visual.Text, visual.Root);
                 _tileVisuals[tile] = visual with { Style = style };
             }
-            if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
+            if ((textChanged || styleChanged) && TileAnimationEngine.UsesMarquee(tile, animationType))
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, visual.ForegroundVisuals,
                     TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment, !visual.WaitForMarqueeCompletion,
-                    TileAnimationEngine.GetElapsedSeconds(tile, visual.Frame, _project, currentTime, displayControlTime));
+                    TileAnimationEngine.GetFrameElapsedSeconds(tile, visual.Frame, displayControlTime));
         }
+        if (refreshTiles.Count > 0)
+            Render(currentTime, displayControlTime, preserveUnchangedTiles: true, refreshTiles: refreshTiles);
     }
 
     private static void StartMarquee(Border viewport, Grid root, TextBlock? text,

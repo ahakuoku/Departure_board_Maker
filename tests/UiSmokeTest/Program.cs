@@ -56,6 +56,8 @@ internal static class Program
         ValidateLedPixelAlignmentAndForegroundReplacement();
         ValidateBlinkStateStyles();
         ValidatePhaseBlinkAcrossDisplayFrames();
+        ValidatePhaseBlinkWithMarquee();
+        ValidateMixedDeparturePhaseBlink();
         ValidateSvgAndTimeGlyphImages();
         ValidateMarqueeWaitDuration();
         ValidateUnchangedMarqueeIsRetainedAcrossOtherRowSwitch();
@@ -170,6 +172,91 @@ internal static class Program
                 throw new InvalidOperationException("終了後に再び入った運行フェーズの点滅が初期化されません。");
         }
         Console.WriteLine("OK: 運行フェーズの点滅がフレームを越えて継続（非対称時間・フェード・状態別表示・倍速）");
+    }
+
+    private static void ValidatePhaseBlinkWithMarquee()
+    {
+        var departure = new Departure
+        {
+            DepartureTime = TimeSpan.FromHours(10), Destination = "東京",
+            Remarks = new string('案', 100)
+        };
+        var blinkingTile = new BoardTile
+        {
+            TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Destination }]
+        };
+        var marqueeTile = new BoardTile
+        {
+            Row = 1, AnimationType = TileAnimationType.Marquee,
+            TextRuns = [new BoardTextRun { Text = new string('知', 100) }]
+        };
+        var remarksTile = new BoardTile
+        {
+            Row = 2, AnimationType = TileAnimationType.Marquee,
+            TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Remarks }]
+        };
+        var scene = new BoardScene { Frames = [new BoardFrame { Tiles = [blinkingTile, marqueeTile, remarksTile] }] };
+        var project = new BoardProject
+        {
+            Rows = 3, Columns = 1, RowHeights = [24, 24, 24], ColumnWidths = [100],
+            LedModeEnabled = true, Scenes = [scene], Departures = [departure],
+            DeparturePhaseRules = [new DeparturePhaseRule
+            {
+                RelativeStartSeconds = -10, RelativeEndSeconds = 0, AnimationType = TileAnimationType.BlinkDiscrete
+            }]
+        };
+        var preview = new BoardPreviewControl();
+        preview.ShowBoard(project, scene, departure.DepartureTime.Add(TimeSpan.FromSeconds(-11)), TimeSpan.FromSeconds(1));
+        var grid = (Grid)preview.FindName("PreviewGrid");
+        Border Foreground(int row) => grid.Children.OfType<Border>()
+            .Single(element => Grid.GetRow(element) == row && Panel.GetZIndex(element) >= 10000);
+        var before = Foreground(0);
+        var announcement = Foreground(1);
+        preview.ShowBoard(project, scene, departure.DepartureTime.Add(TimeSpan.FromSeconds(-9)),
+            TimeSpan.FromSeconds(2), checkLayout: false);
+        WaitForDispatcherCondition(() => !ReferenceEquals(Foreground(0), before), TimeSpan.FromSeconds(2),
+            "運行フェーズに入っても点滅対象のセルが更新されません。");
+        if (!ReferenceEquals(Foreground(1), announcement))
+            throw new InvalidOperationException("運行フェーズの切替で別行のスクロールが再生成されました。");
+        var layers = (Grid)Foreground(2).Child;
+        var content = layers.Children.OfType<Grid>().Single();
+        if (content.HasAnimatedProperties || !content.Children.OfType<Canvas>().Any())
+            throw new InvalidOperationException("備考スクロールに列車の運行フェーズ点滅が波及しています。");
+        Console.WriteLine("OK: 運行フェーズ中も備考・別行のスクロールは点滅せず継続");
+    }
+
+    private static void ValidateMixedDeparturePhaseBlink()
+    {
+        var time = TimeSpan.FromHours(10);
+        var first = new Departure { DepartureTime = time.Add(TimeSpan.FromSeconds(5)), Destination = "東京" };
+        var second = new Departure { DepartureTime = time.Add(TimeSpan.FromMinutes(5)), Destination = "新宿" };
+        var phase = new DeparturePhaseRule { RelativeStartSeconds = -10, AnimationType = TileAnimationType.BlinkDiscrete };
+        var project = new BoardProject { Departures = [first, second], DeparturePhaseRules = [phase] };
+        var imageRun = new BoardTextRun { ContentSource = TileContentSource.DepartureTime };
+        var tile = new BoardTile
+        {
+            TextRuns =
+            [
+                new BoardTextRun { Text = "案内" },
+                new BoardTextRun { ContentSource = TileContentSource.Destination },
+                imageRun,
+                new BoardTextRun { ContentSource = TileContentSource.Destination, DepartureOffset = 1 }
+            ]
+        };
+        var style = TileStyleResolver.Resolve(tile, project, time);
+        var block = new TextBlock();
+        var image = new Image();
+        TextInlineService.Populate(block, tile, project, time, style,
+            run => ReferenceEquals(run, imageRun) ? image : null, TimeSpan.FromSeconds(1));
+        var inlines = block.Inlines.OfType<System.Windows.Documents.Run>().ToArray();
+        if (style.AnimationOverride is not null || block.HasAnimatedProperties ||
+            inlines.Length != 3 || inlines[0].Foreground.HasAnimatedProperties ||
+            !inlines[1].Foreground.HasAnimatedProperties || inlines[2].Foreground.HasAnimatedProperties ||
+            !image.HasAnimatedProperties)
+            throw new InvalidOperationException("運行フェーズの点滅が対象列車の文字・前面画像に限定されていません。");
+        if (TileStyleResolver.Resolve(tile, project, time.Add(TimeSpan.FromSeconds(7))).ScopedBlinks is not null)
+            throw new InvalidOperationException("運行フェーズ終了後も項目別の点滅が残っています。");
+        Console.WriteLine("OK: 混在セルで対象列車の文字・前面画像だけを点滅");
     }
 
     private static void ValidateUnchangedMarqueeIsRetainedAcrossOtherRowSwitch()
@@ -1001,6 +1088,15 @@ internal static class Program
                 throw new InvalidOperationException("SVGがセルの論理解像度でラスタ化されませんでした。");
 
             var paths = "0123456789:".ToDictionary(character => character.ToString(), _ => svgPath);
+            var blackBackgroundPath = Path.Combine(directory, "black-background.svg");
+            File.WriteAllText(blackBackgroundPath,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"1\"><rect width=\"2\" height=\"1\" fill=\"black\"/><rect x=\"1\" width=\"1\" height=\"1\" fill=\"#ff8000\"/></svg>");
+            var ledForeground = (BitmapSource)ImageAssetService.LoadLedForeground(blackBackgroundPath, 0, 0)!;
+            var foregroundPixels = new byte[8];
+            ledForeground.CopyPixels(foregroundPixels, 8, 0);
+            if (foregroundPixels[3] != 0 || foregroundPixels[5] != 128 ||
+                foregroundPixels[6] != 255 || foregroundPixels[7] != 255)
+                throw new InvalidOperationException("LED前面画像の黒背景が消灯にならないか、点灯色が変わっています。");
             var timeRun = new BoardTextRun { ContentSource = TileContentSource.DepartureTime };
             var tile = new BoardTile
             {

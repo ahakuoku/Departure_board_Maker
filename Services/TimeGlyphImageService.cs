@@ -57,7 +57,8 @@ public static class TimeGlyphImageService
         var panel = new TimeGlyphPanel { Orientation = Orientation.Horizontal };
         foreach (var glyph in glyphs)
         {
-            var source = ImageAssetService.Load(glyph.Path, 0, led ? 0 : textHeight, preserveAspect: true);
+            var source = led ? ImageAssetService.LoadLedForeground(glyph.Path, 0, 0) :
+                ImageAssetService.Load(glyph.Path, 0, textHeight, preserveAspect: true);
             if (source is null) return null;
 
             // LED表示では原画像の1pxを1ドットに対応させ、桁の境界を論理整数座標に置く。

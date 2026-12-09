@@ -5,7 +5,24 @@ namespace DepartureBoardMaker.Services;
 public sealed record EffectiveTileStyle(string TextColor, string BackgroundColor, double FontSize, bool Bold,
     TileAnimationType? AnimationOverride = null, double AnimationIntervalSeconds = 1,
     double? BlinkVisibleSeconds = null, double? BlinkHiddenSeconds = null,
-    string? AnimationPhaseId = null, Departure? AnimationDeparture = null);
+    string? AnimationPhaseId = null, Departure? AnimationDeparture = null,
+    ScopedPhaseBlinks? ScopedBlinks = null);
+
+public sealed record PhaseBlinkRun(int Index, Departure Departure, DeparturePhaseRule Phase);
+
+public sealed class ScopedPhaseBlinks(IReadOnlyList<PhaseBlinkRun> runs) : IEquatable<ScopedPhaseBlinks>
+{
+    public IReadOnlyList<PhaseBlinkRun> Runs { get; } = runs;
+
+    public bool Equals(ScopedPhaseBlinks? other) => other is not null && Runs.SequenceEqual(other.Runs);
+    public override bool Equals(object? obj) => obj is ScopedPhaseBlinks other && Equals(other);
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach (var run in Runs) hash.Add(run);
+        return hash.ToHashCode();
+    }
+}
 
 public static class TileStyleResolver
 {
@@ -13,9 +30,7 @@ public static class TileStyleResolver
     {
         var fallback = new EffectiveTileStyle(tile.TextColor, tile.BackgroundColor, Math.Max(6, tile.FontSize), false);
         var departure = GetDeparture(tile, project, currentTime);
-        if (departure is null) return fallback;
-
-        var rule = project.TrainStyleRules
+        var rule = departure is null ? null : project.TrainStyleRules
             .Select((item, index) => (item, index))
             .Where(pair => pair.item.Enabled && Matches(pair.item, departure))
             .OrderByDescending(pair => pair.item.Priority)
@@ -27,7 +42,35 @@ public static class TileStyleResolver
             string.IsNullOrWhiteSpace(rule.BackgroundColor) ? fallback.BackgroundColor : rule.BackgroundColor,
             Math.Max(6, fallback.FontSize * Math.Clamp(rule.FontSizeMultiplier, 0.25, 4)),
             rule.Bold);
-        var phase = DeparturePhaseEngine.GetActivePhase(project, departure, currentTime);
+        var phase = departure is null ? null : DeparturePhaseEngine.GetActivePhase(project, departure, currentTime);
+        var firstBlinkRun = tile.TextRuns.FirstOrDefault(run => UsesPhaseBlink(run.ContentSource));
+        if (firstBlinkRun is null)
+            return phase?.AnimationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete
+                ? styled : ApplyPhase(styled, phase, departure);
+        if (tile.TextRuns.Any(run => !UsesPhaseBlink(run.ContentSource) ||
+                                    run.DepartureOffset != firstBlinkRun.DepartureOffset))
+        {
+            // 同じセルに案内文や別列車があるとき、運行フェーズの点滅は項目単位で適用する。
+            var upcoming = TileContentResolver.GetUpcoming(project, currentTime).ToList();
+            var scoped = new List<PhaseBlinkRun>();
+            for (var index = 0; index < tile.TextRuns.Count; index++)
+            {
+                var run = tile.TextRuns[index];
+                if (!UsesPhaseBlink(run.ContentSource)) continue;
+                var target = upcoming.ElementAtOrDefault(Math.Max(0, run.DepartureOffset));
+                if (target is not null && DeparturePhaseEngine.GetActivePhase(project, target, currentTime) is
+                    { AnimationType: TileAnimationType.Blink or TileAnimationType.BlinkDiscrete } blink)
+                    scoped.Add(new PhaseBlinkRun(index, target, blink));
+            }
+            if (scoped.Count > 0 || phase?.AnimationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
+                return styled with { ScopedBlinks = scoped.Count > 0 ? new ScopedPhaseBlinks(scoped) : null };
+        }
+        return ApplyPhase(styled, phase, departure);
+    }
+
+    private static EffectiveTileStyle ApplyPhase(EffectiveTileStyle styled, DeparturePhaseRule? phase,
+        Departure? departure)
+    {
         if (phase is null) return styled;
         return styled with
         {
@@ -51,11 +94,9 @@ public static class TileStyleResolver
     {
         ProjectStore.Normalize(tile);
         var run = tile.TextRuns.FirstOrDefault(item => UsesDeparture(item.ContentSource));
-        var source = run?.ContentSource ?? tile.ContentSource;
-        if (!UsesDeparture(source)) return null;
-        var offset = run?.DepartureOffset ?? tile.DepartureOffset;
+        if (run is null) return null;
         return TileContentResolver.GetUpcoming(project, currentTime)
-            .ElementAtOrDefault(Math.Max(0, offset));
+            .ElementAtOrDefault(Math.Max(0, run.DepartureOffset));
     }
 
     private static bool UsesDeparture(TileContentSource source) => source is
@@ -65,4 +106,7 @@ public static class TileStyleResolver
         TileContentSource.DelayOrDepartureTime or TileContentSource.DeparturePhase or
         TileContentSource.FormationCars or TileContentSource.Remarks or TileContentSource.PlatformLeftArrow or
         TileContentSource.PlatformRightArrow;
+
+    private static bool UsesPhaseBlink(TileContentSource source) =>
+        source != TileContentSource.Remarks && UsesDeparture(source);
 }

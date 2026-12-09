@@ -75,7 +75,9 @@ public static class ForegroundImageContentService
     private static Image? CreateImage(string path, BoardProject project, BoardTile tile,
         bool alignInCell)
     {
-        var source = ImageAssetService.Load(path, 0, 0, preserveAspect: true);
+        var source = project.LedModeEnabled && tile.UseLedEffect
+            ? ImageAssetService.LoadLedForeground(path, 0, 0)
+            : ImageAssetService.Load(path, 0, 0, preserveAspect: true);
         if (source is null) return null;
         var width = source.Width;
         var height = source.Height;

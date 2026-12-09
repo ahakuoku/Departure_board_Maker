@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SkiaSharp;
@@ -9,6 +10,35 @@ namespace DepartureBoardMaker.Services;
 
 public static class ImageAssetService
 {
+    private static readonly ConditionalWeakTable<BitmapSource, BitmapSource> LedForegrounds = new();
+
+    public static ImageSource? LoadLedForeground(string? path, double logicalWidth, double logicalHeight) =>
+        Load(path, logicalWidth, logicalHeight, preserveAspect: true) is BitmapSource bitmap
+            ? LedForegrounds.GetValue(bitmap, RemoveUnlitPixels)
+            : null;
+
+    private static BitmapSource RemoveUnlitPixels(BitmapSource source)
+    {
+        var premultiplied = source.Format == PixelFormats.Pbgra32 ? source :
+            new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+        var stride = checked(source.PixelWidth * 4);
+        var pixels = new byte[checked(stride * source.PixelHeight)];
+        premultiplied.CopyPixels(pixels, stride, 0);
+        ClearUnlitPixels(pixels);
+        var result = BitmapSource.Create(source.PixelWidth, source.PixelHeight, source.DpiX, source.DpiY,
+            PixelFormats.Pbgra32, null, pixels, stride);
+        result.Freeze();
+        return result;
+    }
+
+    internal static void ClearUnlitPixels(byte[] pixels)
+    {
+        for (var index = 0; index < pixels.Length; index += 4)
+            if (Math.Max(pixels[index], Math.Max(pixels[index + 1], pixels[index + 2])) <=
+                pixels[index + 3] * 0.015)
+                Array.Clear(pixels, index, 4);
+    }
+
     private static readonly ConcurrentDictionary<string, ImageSource> Cache =
         new(StringComparer.OrdinalIgnoreCase);
 

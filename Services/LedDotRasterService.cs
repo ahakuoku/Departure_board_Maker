@@ -37,10 +37,7 @@ public static class LedDotRasterService
         var pixels = new byte[checked(stride * height)];
         bitmap.CopyPixels(pixels, stride, 0);
         // 不透明な黒の前面画像も消灯画素として扱い、背面のレンズを残す。
-        for (var index = 0; index < pixels.Length; index += 4)
-            if (Math.Max(pixels[index], Math.Max(pixels[index + 1], pixels[index + 2])) <=
-                pixels[index + 3] * 0.015)
-                Array.Clear(pixels, index, 4);
+        ImageAssetService.ClearUnlitPixels(pixels);
 
         var key = new RasterCacheKey(width, height, ComputePixelHash(pixels));
         BitmapSource cached;

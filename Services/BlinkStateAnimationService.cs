@@ -9,6 +9,40 @@ namespace DepartureBoardMaker.Services;
 
 public static class BlinkStateAnimationService
 {
+    internal static void ApplyScoped(BoardTile tile, BoardProject project, PhaseBlinkRun target,
+        Inline? first, TimeSpan displayControlTime)
+    {
+        var phase = target.Phase;
+        var interval = Math.Clamp(phase.AnimationIntervalSeconds, 0.2, 3600);
+        var discrete = phase.AnimationType == TileAnimationType.BlinkDiscrete;
+        var timing = BlinkTimingService.ResolveTile(tile, new EffectiveTileStyle("", "", 0, false,
+            BlinkVisibleSeconds: phase.BlinkVisibleSeconds, BlinkHiddenSeconds: phase.BlinkHiddenSeconds));
+        var elapsed = DeparturePhaseAnimationService.GetElapsedSeconds(project, target.Departure, phase, displayControlTime);
+        var animation = BlinkTimingService.CreateOpacity(timing,
+            discrete || BlinkTimingService.HasCustomTiming(timing) ? interval : interval / 2, discrete);
+        var clock = (AnimationClock)animation.CreateClock(true);
+        for (var inline = first; inline is not null; inline = inline.NextInline)
+        {
+            switch (inline)
+            {
+                case Run run:
+                    var runBrush = run.Foreground.CloneCurrentValue();
+                    runBrush.ApplyAnimationClock(Brush.OpacityProperty, clock);
+                    run.Foreground = runBrush;
+                    break;
+                case InlineUIContainer { Child: TextBlock text }:
+                    var textBrush = text.Foreground.CloneCurrentValue();
+                    textBrush.ApplyAnimationClock(Brush.OpacityProperty, clock);
+                    text.Foreground = textBrush;
+                    break;
+                case InlineUIContainer { Child: UIElement element }:
+                    element.ApplyAnimationClock(UIElement.OpacityProperty, clock);
+                    break;
+            }
+        }
+        Seek(clock, elapsed, animation.Duration.TimeSpan.TotalSeconds);
+    }
+
     public static bool HasCustomStates(BoardTile tile) =>
         !string.IsNullOrWhiteSpace(tile.AnimationState1TextColor) ||
         !string.IsNullOrWhiteSpace(tile.AnimationState1BackgroundColor) ||

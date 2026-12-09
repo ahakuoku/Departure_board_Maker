@@ -92,7 +92,9 @@ public static class DelayGlyphImageService
             height, foreground, fontWeight, project.LedModeEnabled && tile.UseLedEffect);
         foreach (var path in content.ImagePaths)
         {
-            var source = ImageAssetService.Load(path, 0, height, preserveAspect: true);
+            var source = project.LedModeEnabled && tile.UseLedEffect
+                ? ImageAssetService.LoadLedForeground(path, 0, height)
+                : ImageAssetService.Load(path, 0, height, preserveAspect: true);
             if (source is null) continue;
             var image = new Image { Source = source, Height = height, Stretch = Stretch.Uniform };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
@@ -114,7 +116,8 @@ public static class DelayGlyphImageService
     {
         if (string.IsNullOrEmpty(text)) return;
         if (imagePath is not null &&
-            ImageAssetService.Load(imagePath, 0, imageHeight, preserveAspect: true) is { } source)
+            (snapToLogicalPixels ? ImageAssetService.LoadLedForeground(imagePath, 0, imageHeight) :
+                ImageAssetService.Load(imagePath, 0, imageHeight, preserveAspect: true)) is { } source)
         {
             var image = new Image { Source = source, Height = imageHeight, Stretch = Stretch.Uniform };
             RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
