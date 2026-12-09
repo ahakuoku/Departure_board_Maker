@@ -1,7 +1,7 @@
 using System.Windows;
-using DepartureBoardSimulator.Services;
+using DepartureBoardMaker.Services;
 
-namespace DepartureBoardSimulator;
+namespace DepartureBoardMaker;
 
 public partial class App : Application
 {

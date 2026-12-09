@@ -1,7 +1,8 @@
-<Window x:Class="DepartureBoardSimulator.MainWindow"
+<Window x:Class="DepartureBoardMaker.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="発車標シミュレーター" Width="1420" Height="860" MinWidth="1050" MinHeight="680"
+        xmlns:services="clr-namespace:DepartureBoardMaker.Services"
+        Title="発車標メーカー" Width="1420" Height="860" MinWidth="1050" MinHeight="680"
         Background="#202020" PreviewKeyDown="Window_PreviewKeyDown">
   <Window.Resources>
     <Style x:Key="InlineFormatButton" TargetType="Button">
@@ -16,6 +17,8 @@
       <Button Click="OpenProject_Click">開く</Button>
       <Button Click="SaveProject_Click" ToolTip="Ctrl+S">保存</Button>
       <Button Click="SaveProjectAs_Click" ToolTip="Ctrl+Shift+S">名前を付けて保存</Button>
+      <CheckBox x:Name="RelativePathsCheck" Content="パスを相対形式で保存" IsChecked="True" Click="RelativePaths_Click"
+                ToolTip="DBSの保存フォルダー基準。オフにすると絶対パスで保存します。"/>
       <Button x:Name="UndoButton" Click="Undo_Click" IsEnabled="False">元に戻す</Button>
       <Button x:Name="RedoButton" Click="Redo_Click" IsEnabled="False">やり直す</Button>
       <Separator/>
@@ -335,19 +338,20 @@
               <TextBlock x:Name="ImageContentValueText" Foreground="#AAAAAA" TextWrapping="Wrap" Margin="0,0,0,5"/>
 
               <TextBlock Text="背景画像" Foreground="White"/>
-              <TextBox x:Name="ImagePathBox" Margin="0,3,0,4" IsReadOnly="True" TextWrapping="Wrap"/>
+              <TextBox x:Name="ImagePathBox" Margin="0,3,0,4" TextWrapping="Wrap" ToolTip="絶対パス、またはDBSフォルダー基準の相対パス"/>
               <StackPanel Orientation="Horizontal">
                 <Button Click="BrowseImage_Click" Padding="8,3">画像を選択</Button>
                 <Button Click="ClearImage_Click" Padding="8,3" Margin="6,0,0,0">画像を解除</Button>
               </StackPanel>
 
               <TextBlock Text="前面画像" Foreground="White" Margin="0,8,0,0"/>
-              <TextBox x:Name="ForegroundImagePathBox" Margin="0,3,0,4" IsReadOnly="True" TextWrapping="Wrap"/>
+              <TextBox x:Name="ForegroundImagePathBox" Margin="0,3,0,4" TextWrapping="Wrap" ToolTip="絶対パス、またはDBSフォルダー基準の相対パス"/>
               <StackPanel Orientation="Horizontal">
                 <Button Click="BrowseForegroundImage_Click" Padding="8,3">画像を選択</Button>
                 <Button Click="ClearForegroundImage_Click" Padding="8,3" Margin="6,0,0,0">画像を解除</Button>
               </StackPanel>
               <CheckBox x:Name="TimeGlyphImagesCheck" Content="時刻を0～9とコロンの前面画像で表示" Foreground="White" Margin="0,9,0,3"/>
+              <CheckBox x:Name="BlankLeadingHourZeroCheck" Content="時の十の位の0を空白にする" Foreground="White" Margin="0,0,0,3"/>
               <TextBlock x:Name="TimeGlyphImagesSummary" Foreground="#AAAAAA" TextWrapping="Wrap" Margin="0,0,0,4"/>
               <StackPanel Orientation="Horizontal">
                 <Button Click="BrowseTimeGlyphImages_Click" Padding="8,3">0～9・コロン画像を選択</Button>
@@ -364,13 +368,13 @@
                 <Button Click="ClearDelayGlyphImages_Click" Padding="8,3" Margin="6,0,0,0">すべて解除</Button>
               </StackPanel>
               <TextBlock Text="前置文字の代用画像" Foreground="White" Margin="0,7,0,0"/>
-              <TextBox x:Name="DelayGlyphPrefixImagePathBox" Margin="0,3,0,3" IsReadOnly="True" TextWrapping="Wrap"/>
+              <TextBox x:Name="DelayGlyphPrefixImagePathBox" Margin="0,3,0,3" TextWrapping="Wrap"/>
               <StackPanel Orientation="Horizontal">
                 <Button Click="BrowseDelayDecorationImage_Click" Tag="prefix" Padding="8,3">画像を選択</Button>
                 <Button Click="ClearDelayDecorationImage_Click" Tag="prefix" Padding="8,3" Margin="6,0,0,0">解除</Button>
               </StackPanel>
               <TextBlock Text="後置文字の代用画像" Foreground="White" Margin="0,7,0,0"/>
-              <TextBox x:Name="DelayGlyphSuffixImagePathBox" Margin="0,3,0,3" IsReadOnly="True" TextWrapping="Wrap"/>
+              <TextBox x:Name="DelayGlyphSuffixImagePathBox" Margin="0,3,0,3" TextWrapping="Wrap"/>
               <StackPanel Orientation="Horizontal">
                 <Button Click="BrowseDelayDecorationImage_Click" Tag="suffix" Padding="8,3">画像を選択</Button>
                 <Button Click="ClearDelayDecorationImage_Click" Tag="suffix" Padding="8,3" Margin="6,0,0,0">解除</Button>
@@ -389,6 +393,11 @@
                   <TextBox x:Name="ScrollSpeedBox" Text="60" Margin="0,3,0,7"/>
                 </StackPanel>
               </Grid>
+              <TextBlock Text="点滅：表示／状態1の秒数・非表示／状態2の秒数" Foreground="White"/>
+              <StackPanel Orientation="Horizontal">
+                <TextBox x:Name="BlinkVisibleSecondsBox" Width="90" Margin="0,3,8,7" ToolTip="空欄は従来の点滅間隔を使用"/>
+                <TextBox x:Name="BlinkHiddenSecondsBox" Width="90" Margin="0,3,0,7" ToolTip="空欄は従来の点滅間隔を使用"/>
+              </StackPanel>
               <CheckBox x:Name="ContinueAnimationAcrossFramesCheck"
                         Content="フレーム切替後もスクロール・点滅位置を継続する"
                         Foreground="White" Margin="0,0,0,7"
@@ -402,14 +411,14 @@
                       <TextBlock Text="状態1 文字色" Foreground="White"/><TextBox x:Name="AnimationState1TextColorBox" Margin="0,2,0,4"/>
                       <TextBlock Text="状態1 背景色" Foreground="White"/><TextBox x:Name="AnimationState1BackgroundColorBox" Margin="0,2,0,4"/>
                       <TextBlock Text="状態1 前面画像" Foreground="White"/>
-                      <TextBox x:Name="AnimationState1ForegroundImagePathBox" Margin="0,2,0,3" IsReadOnly="True" TextWrapping="Wrap"/>
+                      <TextBox x:Name="AnimationState1ForegroundImagePathBox" Margin="0,2,0,3" TextWrapping="Wrap"/>
                       <WrapPanel><Button Click="BrowseAnimationStateForeground_Click" Tag="1" Padding="6,2">選択</Button><Button Click="ClearAnimationStateForeground_Click" Tag="1" Padding="6,2" Margin="4,0,0,0">解除</Button></WrapPanel>
                     </StackPanel>
                     <StackPanel Grid.Column="2">
                       <TextBlock Text="状態2 文字色" Foreground="White"/><TextBox x:Name="AnimationState2TextColorBox" Margin="0,2,0,4"/>
                       <TextBlock Text="状態2 背景色" Foreground="White"/><TextBox x:Name="AnimationState2BackgroundColorBox" Margin="0,2,0,4"/>
                       <TextBlock Text="状態2 前面画像" Foreground="White"/>
-                      <TextBox x:Name="AnimationState2ForegroundImagePathBox" Margin="0,2,0,3" IsReadOnly="True" TextWrapping="Wrap"/>
+                      <TextBox x:Name="AnimationState2ForegroundImagePathBox" Margin="0,2,0,3" TextWrapping="Wrap"/>
                       <WrapPanel><Button Click="BrowseAnimationStateForeground_Click" Tag="2" Padding="6,2">選択</Button><Button Click="ClearAnimationStateForeground_Click" Tag="2" Padding="6,2" Margin="4,0,0,0">解除</Button></WrapPanel>
                     </StackPanel>
                   </Grid>
@@ -595,6 +604,26 @@
             </StackPanel>
           </Border>
 
+          <Border BorderBrush="#555" BorderThickness="1" Padding="7" Margin="0,7,0,0">
+            <StackPanel>
+              <TextBlock Text="編成両数を同じ属性の列車へコピー" Foreground="White" FontWeight="Bold"/>
+              <WrapPanel x:Name="FormationMatchAttributesPanel" Margin="0,5,0,2">
+                <CheckBox Content="種別" Tag="{x:Static services:DepartureMatchAttributes.TrainType}" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox Content="行先" Tag="{x:Static services:DepartureMatchAttributes.Destination}" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox Content="番線" Tag="{x:Static services:DepartureMatchAttributes.Platform}" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox Content="列車名" Tag="{x:Static services:DepartureMatchAttributes.TrainName}" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox Content="停車／通過" Tag="{x:Static services:DepartureMatchAttributes.StopOrPass}" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox Content="備考" Tag="{x:Static services:DepartureMatchAttributes.Remarks}" Foreground="White" Margin="0,0,8,3"/>
+                <CheckBox Content="編成両数" Tag="{x:Static services:DepartureMatchAttributes.FormationCars}" Foreground="White" Margin="0,0,8,3"/>
+              </WrapPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                <RadioButton x:Name="FormationMatchAndRadio" GroupName="FormationMatchMode" Content="AND（すべて一致）" Foreground="White" IsChecked="True" Margin="0,0,10,0"/>
+                <RadioButton x:Name="FormationMatchOrRadio" GroupName="FormationMatchMode" Content="OR（どれか一致）" Foreground="White"/>
+              </StackPanel>
+              <Button x:Name="CopyFormationCarsButton" Click="CopyFormationCarsToMatchingDepartures_Click" Padding="8,4" Margin="0,6,0,0">条件に一致する列車へ編成両数をコピー</Button>
+            </StackPanel>
+          </Border>
+
           <TextBlock Text="列車種別ごとの表示設定" Foreground="White" FontWeight="Bold" Margin="0,14,0,4"/>
           <ListBox x:Name="TypeDisplayRuleList" Height="82" DisplayMemberPath="TrainType" SelectionChanged="TypeDisplayRuleList_SelectionChanged"/>
           <StackPanel Orientation="Horizontal" Margin="0,5,0,5">
@@ -662,6 +691,11 @@
                 <StackPanel Grid.Column="0"><TextBlock Text="表示演出" Foreground="White"/><ComboBox x:Name="PhaseAnimationCombo" DisplayMemberPath="Label" Margin="0,3,0,5"/></StackPanel>
                 <StackPanel Grid.Column="2"><TextBlock Text="点滅間隔（秒）" Foreground="White"/><TextBox x:Name="PhaseAnimationIntervalBox" Text="1" Margin="0,3,0,5"/></StackPanel>
               </Grid>
+              <TextBlock Text="点滅：表示／状態1の秒数・非表示／状態2の秒数" Foreground="White"/>
+              <StackPanel Orientation="Horizontal">
+                <TextBox x:Name="PhaseBlinkVisibleSecondsBox" Width="90" Margin="0,3,8,7" ToolTip="空欄はセルの指定または点滅間隔を使用"/>
+                <TextBox x:Name="PhaseBlinkHiddenSecondsBox" Width="90" Margin="0,3,0,7" ToolTip="空欄はセルの指定または点滅間隔を使用"/>
+              </StackPanel>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <CheckBox Grid.Column="0" x:Name="PhaseBoldCheck" Content="太字にする" Foreground="White"/>

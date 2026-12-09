@@ -1,7 +1,7 @@
 using System.IO;
 using System.Text.Json;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public sealed class AppSettings
 {
@@ -12,7 +12,7 @@ public static class AppSettingsStore
 {
     private static readonly string SettingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DepartureBoardSimulator", "settings.json");
+        "DepartureBoardMaker", "settings.json");
 
     public static AppSettings Load()
     {

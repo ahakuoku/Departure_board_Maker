@@ -1,9 +1,12 @@
 using System.Text.Json.Serialization;
 
-namespace DepartureBoardSimulator.Models;
+namespace DepartureBoardMaker.Models;
 
 public sealed class BoardProject
 {
+    public bool UseRelativePaths { get; set; } = true;
+    [JsonIgnore]
+    public string ProjectDirectory { get; set; } = AppContext.BaseDirectory;
     public string OudiaFilePath { get; set; } = "";
     public string OudiaDiagramName { get; set; } = "";
     public string OudiaStationName { get; set; } = "";
@@ -91,6 +94,8 @@ public sealed class DeparturePhaseRule
     public bool Bold { get; set; }
     public TileAnimationType AnimationType { get; set; }
     public double AnimationIntervalSeconds { get; set; } = 1;
+    public double? BlinkVisibleSeconds { get; set; }
+    public double? BlinkHiddenSeconds { get; set; }
     public bool UseSceneOverride { get; set; }
     public bool HideDeparture { get; set; }
     public string SceneId { get; set; } = "";
@@ -212,6 +217,7 @@ public sealed class BoardTile
     public Dictionary<string, string> ForegroundImagePathsByContent { get; set; } = [];
     /// <summary>発時刻を0～9とコロンの前面画像で組み立てる。</summary>
     public bool UseTimeGlyphForegroundImages { get; set; }
+    public bool BlankLeadingHourZeroInTimeGlyphImages { get; set; }
     public Dictionary<string, string> TimeGlyphForegroundImagePaths { get; set; } = [];
     /// <summary>数値の遅延時分を、固定桁の0～9とブランクの前面画像で組み立てる。</summary>
     public bool UseDelayGlyphForegroundImages { get; set; }
@@ -231,6 +237,8 @@ public sealed class BoardTile
     public TileTextAlignment TextAlignment { get; set; } = TileTextAlignment.Center;
     public TileAnimationType AnimationType { get; set; }
     public double AnimationIntervalSeconds { get; set; } = 2;
+    public double? BlinkVisibleSeconds { get; set; }
+    public double? BlinkHiddenSeconds { get; set; }
     public double ScrollSpeed { get; set; } = 60;
     /// <summary>フレームが切り替わっても共通時刻を基準にアニメーション位置を維持する。</summary>
     public bool ContinueAnimationAcrossFrames { get; set; }

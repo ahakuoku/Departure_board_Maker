@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public sealed record MonitorDescriptor(string DeviceName, string Label, int Left, int Top, int Width, int Height, bool IsPrimary);
 

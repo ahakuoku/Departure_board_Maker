@@ -2,9 +2,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator;
+namespace DepartureBoardMaker;
 
 public partial class TimelineWindow : Window
 {

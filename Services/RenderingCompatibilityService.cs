@@ -5,7 +5,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 /// <summary>
 /// Chromeリモートデスクトップの接続中だけソフトウェア描画へ退避し、

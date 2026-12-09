@@ -1,10 +1,12 @@
-# Departure Board Simulator 開発者向けドキュメント
+# 発車標メーカー 開発者向けドキュメント
 
 この文書は、実装状況、開発環境、動作確認方法をまとめた開発者向けの資料です。アプリケーションの使い方は [README.md](README.md) を参照してください。
 
 ## 技術概要
 
-Windows 用の発車標シミュレーターです。C# / WPF（.NET 10）を採用し、画像タイル・セル結合・レイヤー・シーン・時刻に基づく表示切替をプロジェクト（`.dbs` JSON）で保持します。
+Windows用の発車標作成・表示アプリケーションです。C# / WPF（.NET 10）を採用し、画像タイル・セル結合・レイヤー・シーン・時刻に基づく表示切替をプロジェクト（`.dbs` JSON）で保持します。
+
+製品名は「発車標メーカー」、コード上の識別名は `DepartureBoardMaker` です。プロジェクトは `DepartureBoardMaker.csproj`、実行ファイルは `DepartureBoardMaker.exe`、名前空間は `DepartureBoardMaker` を使用します。名前付きパイプ名は `DepartureBoardMaker.TrainControl.v1`、プロトコル識別子は `departure-board-maker.train-control/1`、アプリ設定の保存先は `%LOCALAPPDATA%\DepartureBoardMaker\settings.json` です。
 
 OuDiaSecond Ver.2.06.24 のソース実装と同梱サンプル（`OuDiaSecond.1.17`）を基準に `.oud2` 読み込みを実装しています。
 

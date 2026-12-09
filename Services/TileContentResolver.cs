@@ -1,6 +1,6 @@
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public static class TileContentResolver
 {

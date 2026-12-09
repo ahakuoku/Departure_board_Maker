@@ -1,5 +1,5 @@
-using DepartureBoardSimulator.Models;
-using DepartureBoardSimulator.Services;
+using DepartureBoardMaker.Models;
+using DepartureBoardMaker.Services;
 
 if (args.Length != 2)
     throw new ArgumentException("sample.oud2 と sample2.oud2 のパスを指定してください。");
@@ -964,6 +964,16 @@ Assert(DepartureRemarksCopyService.CopyRemarks([orSource, orTypeMatch, orDestina
            DepartureMatchMode.Or) == 3 && orTypeMatch.Remarks == "OR一致" &&
        orDestinationMatch.Remarks == "OR一致" && orNoMatch.Remarks.Length == 0,
     "選択属性のOR一致で列車備考をコピー");
+Assert(DepartureRemarksCopyService.CopyFormationCars(remarksCopyDepartures, remarksCopySource, 8,
+           allRemarksAttributes, DepartureMatchMode.And) == 2 &&
+       remarksCopySource.FormationCars == 8 && remarksCopySame.FormationCars == 8 &&
+       remarksCopyDifferent.FormationCars == 16 && remarksCopySame.Remarks == "新備考",
+    "編成両数を条件に含めても更新前の値で全対象を確定し、備考を保持");
+Assert(DepartureRemarksCopyService.CopyFormationCars([orSource, orTypeMatch, orDestinationMatch, orNoMatch],
+           orSource, 6, DepartureMatchAttributes.TrainType | DepartureMatchAttributes.Destination,
+           DepartureMatchMode.Or) == 3 && orSource.FormationCars == 6 && orTypeMatch.FormationCars == 6 &&
+       orDestinationMatch.FormationCars == 6 && orNoMatch.FormationCars == 0,
+    "選択属性のOR一致で編成両数をコピー");
 var advancingNormalA = new BoardFrame { Name = "割込み背後A", DurationSeconds = 1 };
 var advancingNormalB = new BoardFrame { Name = "割込み背後B", DurationSeconds = 1 };
 var rowPeriodic = new BoardFrame
@@ -1366,7 +1376,7 @@ var externalProject = new BoardProject
     ]
 };
 var externalByNumber = ExternalTrainProtocol.Process(externalProject,
-    """{"protocol":"departure-board.train-control/1","requestId":"number","command":"updateTrain","selector":{"mode":"trainNumber","trainNumber":"1234m"},"changes":{"sourceKey":"source-after","departureTime":"10:05:30","arrivalTime":null,"trainNumber":"5678M","trainName":"あおば","trainNameNumber":"12","destination":"新宿","platform":"2番線","platformStationIndex":4,"platformTrackIndex":1,"trainType":"特急","delaySeconds":150,"formationCars":10,"remarks":"接続待ち","isPassing":true,"isPassageTimeEstimated":true}}""");
+    """{"protocol":"departure-board-maker.train-control/1","requestId":"number","command":"updateTrain","selector":{"mode":"trainNumber","trainNumber":"1234m"},"changes":{"sourceKey":"source-after","departureTime":"10:05:30","arrivalTime":null,"trainNumber":"5678M","trainName":"あおば","trainNameNumber":"12","destination":"新宿","platform":"2番線","platformStationIndex":4,"platformTrackIndex":1,"trainType":"特急","delaySeconds":150,"formationCars":10,"remarks":"接続待ち","isPassing":true,"isPassageTimeEstimated":true}}""");
 Assert(externalByNumber.Changed && externalByNumber.Departure == externalTarget &&
        externalTarget.SourceKey == "source-after" && externalTarget.DepartureTime == new TimeSpan(10, 5, 30) &&
        externalTarget.ArrivalTime is null && externalTarget.TrainNumber == "5678M" &&
@@ -1378,25 +1388,25 @@ Assert(externalByNumber.Changed && externalByNumber.Departure == externalTarget 
        externalTarget.IsPassing && externalTarget.IsPassageTimeEstimated,
     "外部プロトコルの列車番号指定ですべての列車情報を更新");
 var externalByComposite = ExternalTrainProtocol.Process(externalProject,
-    """{"protocol":"departure-board.train-control/1","requestId":"composite","command":"updateTrain","selector":{"mode":"composite","departureTime":"10:05:30","trainType":"特急","destination":"新宿"},"changes":{"delayMinutes":5,"remarks":"複合指定"}}""");
+    """{"protocol":"departure-board-maker.train-control/1","requestId":"composite","command":"updateTrain","selector":{"mode":"composite","departureTime":"10:05:30","trainType":"特急","destination":"新宿"},"changes":{"delayMinutes":5,"remarks":"複合指定"}}""");
 Assert(externalByComposite.Changed && externalTarget.DelaySeconds == 300 &&
        externalTarget.Remarks == "複合指定", "外部プロトコルの発時刻・種別・行先による複合指定");
 var ambiguousExternal = ExternalTrainProtocol.Process(externalProject,
-    """{"protocol":"departure-board.train-control/1","requestId":"ambiguous","command":"updateTrain","selector":{"mode":"trainNumber","trainNumber":"DUP"},"changes":{"remarks":"更新禁止"}}""");
+    """{"protocol":"departure-board-maker.train-control/1","requestId":"ambiguous","command":"updateTrain","selector":{"mode":"trainNumber","trainNumber":"DUP"},"changes":{"remarks":"更新禁止"}}""");
 Assert(!ambiguousExternal.Changed && ambiguousExternal.Response.Contains("AMBIGUOUS_MATCH", StringComparison.Ordinal) &&
        externalProject.Departures.Skip(1).All(item => item.Remarks != "更新禁止"),
     "外部プロトコルは複数一致時に誤更新しない");
 var externalClock = new SimulationClock(new DateTime(2026, 1, 1, 8, 0, 0), realBase);
 externalClock.SetSpeed(2.5, realBase);
 var externalClockResult = ExternalTrainProtocol.Process(externalProject,
-    """{"protocol":"departure-board.train-control/1","requestId":"clock","command":"setSimulationTime","simulationTime":"15:24:30"}""",
+    """{"protocol":"departure-board-maker.train-control/1","requestId":"clock","command":"setSimulationTime","simulationTime":"15:24:30"}""",
     externalClock);
 Assert(externalClockResult.SimulationClockChanged &&
        externalClock.Current.TimeOfDay == new TimeSpan(15, 24, 30) &&
        Math.Abs(externalClock.SpeedMultiplier - 2.5) < 0.0001 && externalClock.IsRunning,
     "外部プロトコルで再生状態と倍率を維持したままシミュレーション時刻を変更");
 var externalClockRead = ExternalTrainProtocol.Process(externalProject,
-    """{"protocol":"departure-board.train-control/1","requestId":"clock-read","command":"getSimulationTime"}""",
+    """{"protocol":"departure-board-maker.train-control/1","requestId":"clock-read","command":"getSimulationTime"}""",
     externalClock);
 Assert(externalClockRead.Response.Contains("15:24:30", StringComparison.Ordinal) &&
        externalClockRead.Response.Contains("2.5", StringComparison.Ordinal),

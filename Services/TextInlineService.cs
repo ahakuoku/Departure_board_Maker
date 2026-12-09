@@ -5,9 +5,9 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public static class TextInlineService
 {
@@ -63,6 +63,7 @@ public static class TextInlineService
             AddMarkupText(block, value, baseStyle, presentation.CharacterSpacingOverrides,
                 currentTime.TotalSeconds, project.LedModeEnabled && tile.UseLedEffect);
         }
+        TrimTrailingSpacing(block);
         if (hasVerticalSpacing)
         {
             block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -85,6 +86,7 @@ public static class TextInlineService
         AddMarkupText(block, value,
             new InlineStyle(new FontFamily(fontFamily), Math.Max(1, fontSize), foreground, fontWeight,
                 characterSpacing, baselineOffset, 0), "", 0, snapToLogicalPixels);
+        TrimTrailingSpacing(block);
         if (Math.Abs(verticalCharacterSpacing) > 0.001)
         {
             block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
@@ -158,6 +160,19 @@ public static class TextInlineService
                 animationElapsedSeconds, snapToLogicalPixels, ref characterIndex);
     }
 
+    private static void TrimTrailingSpacing(TextBlock block)
+    {
+        // 字間は文字と文字の間だけに置く。行末の余白を中央揃えの幅に含めない。
+        InlineUIContainer? lastCharacter = null;
+        foreach (var inline in block.Inlines)
+        {
+            if (inline is LineBreak && lastCharacter?.Child is TextBlock previous)
+                previous.Margin = new Thickness(0);
+            lastCharacter = inline as InlineUIContainer;
+        }
+        if (lastCharacter?.Child is TextBlock last) last.Margin = new Thickness(0);
+    }
+
     private static IEnumerable<StyledSegment> ParseMarkup(string text, InlineStyle baseStyle)
     {
         var style = baseStyle;
@@ -220,6 +235,16 @@ public static class TextInlineService
                 return true;
             case "blink" when string.IsNullOrWhiteSpace(value):
                 changed = current with { BlinkIntervalSeconds = 1 };
+                return true;
+            case "blink" when value.Split('/') is { Length: 2 } times &&
+                              double.TryParse(times[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var visible) &&
+                              double.TryParse(times[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var hidden) &&
+                              double.IsFinite(visible) && double.IsFinite(hidden):
+                changed = current with
+                {
+                    BlinkIntervalSeconds = Math.Clamp(visible, 0.05, 3600),
+                    BlinkHiddenSeconds = Math.Clamp(hidden, 0.05, 3600)
+                };
                 return true;
             case "blink" when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture,
                 out var blinkInterval):
@@ -287,6 +312,12 @@ public static class TextInlineService
                 SnapsToDevicePixels = snapToLogicalPixels,
                 UseLayoutRounding = snapToLogicalPixels
             };
+            // 単独TextBlockで空白が末尾扱いになる場合も、本来の送り幅を保持する。
+            var metrics = new FormattedText(character.Text, CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                new Typeface(style.FontFamily, FontStyles.Normal, style.FontWeight, FontStretches.Normal),
+                style.FontSize, style.Foreground, 1);
+            character.Width = Math.Max(0, metrics.WidthIncludingTrailingWhitespace);
             if (snapToLogicalPixels)
             {
                 TextOptions.SetTextRenderingMode(character, TextRenderingMode.Aliased);
@@ -294,7 +325,8 @@ public static class TextInlineService
                 character.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 // 文字ごとの小数幅を累積させない。各字形の送り幅を拡大前の整数pxで
                 // 確定することで、後続文字とLEDドットの位相を常に一致させる。
-                character.Width = Math.Max(1, Math.Ceiling(character.DesiredSize.Width));
+                character.Width = Math.Max(1, Math.Round(metrics.WidthIncludingTrailingWhitespace,
+                    MidpointRounding.AwayFromZero));
             }
             else character.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             if (Math.Abs(baselineOffset) > 0.001)
@@ -302,7 +334,7 @@ public static class TextInlineService
             if (style.BlinkIntervalSeconds > 0)
             {
                 var interval = TimeSpan.FromSeconds(style.BlinkIntervalSeconds);
-                var cycle = interval + interval;
+                var cycle = interval + TimeSpan.FromSeconds(style.BlinkHiddenSeconds ?? style.BlinkIntervalSeconds);
                 var blink = new DoubleAnimationUsingKeyFrames
                     { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
                 blink.KeyFrames.Add(new DiscreteDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.Zero)));
@@ -327,7 +359,8 @@ public static class TextInlineService
         => BrushCacheService.Get(value, fallback);
 
     private sealed record InlineStyle(FontFamily FontFamily, double FontSize, Brush Foreground,
-        FontWeight FontWeight, double CharacterSpacing, double BaselineOffset, double BlinkIntervalSeconds);
+        FontWeight FontWeight, double CharacterSpacing, double BaselineOffset, double BlinkIntervalSeconds,
+        double? BlinkHiddenSeconds = null);
     private sealed record StyledSegment(string Text, InlineStyle Style);
 }
 

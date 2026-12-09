@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public sealed record ExternalTrainProtocolResult(string Response, bool Changed = false,
     Departure? Departure = null, bool SimulationClockChanged = false);
@@ -10,7 +10,7 @@ public sealed record ExternalTrainProtocolResult(string Response, bool Changed =
 /// <summary>外部ソフト向け列車編集プロトコル v1 の検証・適用処理。</summary>
 public static class ExternalTrainProtocol
 {
-    public const string ProtocolName = "departure-board.train-control/1";
+    public const string ProtocolName = "departure-board-maker.train-control/1";
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase

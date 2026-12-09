@@ -6,6 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\DepartureBoardSimulator.csproj" />
+    <ProjectReference Include="..\..\DepartureBoardMaker.csproj" />
   </ItemGroup>
 </Project>

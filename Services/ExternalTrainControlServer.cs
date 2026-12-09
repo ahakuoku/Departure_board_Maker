@@ -2,11 +2,11 @@ using System.IO;
 using System.IO.Pipes;
 using System.Text;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public sealed class ExternalTrainControlServer : IDisposable
 {
-    public const string PipeName = "DepartureBoardSimulator.TrainControl.v1";
+    public const string PipeName = "DepartureBoardMaker.TrainControl.v1";
     public const int MaximumMessageCharacters = 1024 * 1024;
     private readonly Func<string, Task<string>> _requestHandler;
     private readonly CancellationTokenSource _cancellation = new();
@@ -37,7 +37,7 @@ public sealed class ExternalTrainControlServer : IDisposable
                     try
                     {
                         response = line.Length > MaximumMessageCharacters
-                            ? "{\"protocol\":\"departure-board.train-control/1\",\"ok\":false,\"error\":{\"code\":\"MESSAGE_TOO_LARGE\",\"message\":\"1メッセージは1MiB以下にしてください。\"}}"
+                            ? "{\"protocol\":\"departure-board-maker.train-control/1\",\"ok\":false,\"error\":{\"code\":\"MESSAGE_TOO_LARGE\",\"message\":\"1メッセージは1MiB以下にしてください。\"}}"
                             : await _requestHandler(line);
                     }
                     catch (Exception exception)

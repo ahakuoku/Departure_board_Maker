@@ -1,6 +1,6 @@
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 [Flags]
 public enum DepartureMatchAttributes
@@ -24,13 +24,20 @@ public enum DepartureMatchMode
 public static class DepartureRemarksCopyService
 {
     public static int CopyRemarks(IEnumerable<Departure> departures, Departure source, string remarks,
-        DepartureMatchAttributes attributes, DepartureMatchMode mode)
+        DepartureMatchAttributes attributes, DepartureMatchMode mode) =>
+        CopyToMatches(departures, source, attributes, mode, target => target.Remarks = remarks);
+
+    public static int CopyFormationCars(IEnumerable<Departure> departures, Departure source, int formationCars,
+        DepartureMatchAttributes attributes, DepartureMatchMode mode) =>
+        CopyToMatches(departures, source, attributes, mode, target => target.FormationCars = formationCars);
+
+    private static int CopyToMatches(IEnumerable<Departure> departures, Departure source,
+        DepartureMatchAttributes attributes, DepartureMatchMode mode, Action<Departure> apply)
     {
         if (attributes == DepartureMatchAttributes.None) return 0;
-        // 先に対象を確定し、「備考が同じ」を条件にした場合も
-        // コピー中に元列車の備考が書き換わって判定が変わらないようにする。
+        // 備考や編成両数を照合条件に使う場合も、更新前の値で対象を確定する。
         var targets = departures.Where(target => Matches(source, target, attributes, mode)).ToList();
-        foreach (var target in targets) target.Remarks = remarks;
+        foreach (var target in targets) apply(target);
         return targets.Count;
     }
 

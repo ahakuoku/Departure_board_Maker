@@ -1,9 +1,9 @@
 using System.Windows;
 using System.Windows.Input;
-using DepartureBoardSimulator.Models;
-using DepartureBoardSimulator.Services;
+using DepartureBoardMaker.Models;
+using DepartureBoardMaker.Services;
 
-namespace DepartureBoardSimulator;
+namespace DepartureBoardMaker;
 
 public partial class DisplayWindow : Window
 {

@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.IO;
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 [Flags]
 public enum TextTemplateApplyParts
@@ -41,6 +41,7 @@ public static class ProjectStore
 
     public static void Normalize(BoardProject project)
     {
+        ProjectPathService.ResolvePaths(project);
         project.OudiaFilePath ??= "";
         project.OudiaDiagramName ??= "";
         project.OudiaStationName ??= "";
@@ -516,8 +517,21 @@ public static class ProjectStore
         foreach (var tile in clone.Tiles) Normalize(tile);
         return clone;
     }
-    public static async Task SaveAsync(string path, BoardProject project) =>
-        await File.WriteAllTextAsync(path, Serialize(project));
-    public static async Task<BoardProject> LoadAsync(string path) =>
-        Deserialize(await File.ReadAllTextAsync(path));
+    public static async Task SaveAsync(string path, BoardProject project)
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Serialize(project))!;
+        if (project.UseRelativePaths) ProjectPathService.Relativize(json, directory);
+        await File.WriteAllTextAsync(path, json.ToJsonString(Options));
+        project.ProjectDirectory = directory;
+    }
+
+    public static async Task<BoardProject> LoadAsync(string path)
+    {
+        var project = JsonSerializer.Deserialize<BoardProject>(await File.ReadAllTextAsync(path), Options)
+            ?? throw new InvalidDataException("プロジェクトを読み込めませんでした。");
+        project.ProjectDirectory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        Normalize(project);
+        return project;
+    }
 }

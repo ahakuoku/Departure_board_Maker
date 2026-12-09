@@ -1,13 +1,13 @@
 # 外部列車情報制御プロトコル v1
 
-発車標シミュレーターを起動すると、同じWindowsユーザーから接続できる名前付きパイプを開きます。
+発車標メーカーを起動すると、同じWindowsユーザーから接続できる名前付きパイプを開きます。
 
-- パイプ名: `\\.\pipe\DepartureBoardSimulator.TrainControl.v1`
+- パイプ名: `\\.\pipe\DepartureBoardMaker.TrainControl.v1`
 - 方式: UTF-8、1行につき1つのJSON（NDJSON）
 - 通信: 1つの接続で複数の要求を送信可能。各要求に対して同じ順序で1行の応答を返す
 - 最大メッセージ長: 1 MiB
 - アクセス範囲: アプリを起動したWindowsユーザーのみ
-- プロトコル識別子: `departure-board.train-control/1`
+- プロトコル識別子: `departure-board-maker.train-control/1`
 
 アプリの「列車ごとの内容編集」にある
 「外部ソフトからの列車情報・時刻操作を有効にする」で、パイプの待受を切り替えられます。
@@ -19,19 +19,19 @@
 要求には、呼出元が応答を対応付けるための任意の `requestId` を指定できます。
 
 ```json
-{"protocol":"departure-board.train-control/1","requestId":"req-001","command":"ping"}
+{"protocol":"departure-board-maker.train-control/1","requestId":"req-001","command":"ping"}
 ```
 
 成功応答:
 
 ```json
-{"protocol":"departure-board.train-control/1","requestId":"req-001","ok":true,"command":"ping","data":{"serverTime":"2026-10-14T12:34:56.0000000+09:00"}}
+{"protocol":"departure-board-maker.train-control/1","requestId":"req-001","ok":true,"command":"ping","data":{"serverTime":"2026-10-14T12:34:56.0000000+09:00"}}
 ```
 
 失敗応答:
 
 ```json
-{"protocol":"departure-board.train-control/1","requestId":"req-001","ok":false,"error":{"code":"NOT_FOUND","message":"条件に一致する列車がありません。","matched":0}}
+{"protocol":"departure-board-maker.train-control/1","requestId":"req-001","ok":false,"error":{"code":"NOT_FOUND","message":"条件に一致する列車がありません。","matched":0}}
 ```
 
 更新は一致する列車が1本の場合だけ実行します。0本なら `NOT_FOUND`、2本以上なら
@@ -42,19 +42,19 @@
 現在のシミュレーション時刻を取得します。
 
 ```json
-{"protocol":"departure-board.train-control/1","requestId":"clock-1","command":"getSimulationTime"}
+{"protocol":"departure-board-maker.train-control/1","requestId":"clock-1","command":"getSimulationTime"}
 ```
 
 応答の `data` には `simulationTime`、`isRunning`、`speedMultiplier` が含まれます。
 
 ```json
-{"protocol":"departure-board.train-control/1","requestId":"clock-1","ok":true,"command":"getSimulationTime","data":{"simulationTime":"10:03:00","isRunning":true,"speedMultiplier":2.5}}
+{"protocol":"departure-board-maker.train-control/1","requestId":"clock-1","ok":true,"command":"getSimulationTime","data":{"simulationTime":"10:03:00","isRunning":true,"speedMultiplier":2.5}}
 ```
 
 シミュレーション時刻を変更します。設定後も時計の再生／一時停止状態と倍率は維持されます。
 
 ```json
-{"protocol":"departure-board.train-control/1","requestId":"clock-2","command":"setSimulationTime","simulationTime":"15:24:30"}
+{"protocol":"departure-board-maker.train-control/1","requestId":"clock-2","command":"setSimulationTime","simulationTime":"15:24:30"}
 ```
 
 時刻は `HH:mm` または `HH:mm:ss` 形式で指定します。変更はアプリの時計、列車選択、
@@ -90,7 +90,7 @@
 ## 列車情報の取得
 
 ```json
-{"protocol":"departure-board.train-control/1","requestId":"get-1","command":"getTrain","selector":{"mode":"trainNumber","trainNumber":"1234M"}}
+{"protocol":"departure-board-maker.train-control/1","requestId":"get-1","command":"getTrain","selector":{"mode":"trainNumber","trainNumber":"1234M"}}
 ```
 
 ## 列車情報の更新
@@ -99,7 +99,7 @@
 
 ```json
 {
-  "protocol":"departure-board.train-control/1",
+  "protocol":"departure-board-maker.train-control/1",
   "requestId":"update-1",
   "command":"updateTrain",
   "selector":{"mode":"trainNumber","trainNumber":"1234M"},
@@ -149,18 +149,18 @@
 `describe` は使用可能な照合方式と更新項目を返します。
 
 ```json
-{"protocol":"departure-board.train-control/1","requestId":"describe-1","command":"describe"}
+{"protocol":"departure-board-maker.train-control/1","requestId":"describe-1","command":"describe"}
 ```
 
 ## PowerShellからの最小例
 
 ```powershell
-$pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'DepartureBoardSimulator.TrainControl.v1', [System.IO.Pipes.PipeDirection]::InOut)
+$pipe = [System.IO.Pipes.NamedPipeClientStream]::new('.', 'DepartureBoardMaker.TrainControl.v1', [System.IO.Pipes.PipeDirection]::InOut)
 $pipe.Connect(3000)
 $writer = [System.IO.StreamWriter]::new($pipe, [System.Text.UTF8Encoding]::new($false), 4096, $true)
 $reader = [System.IO.StreamReader]::new($pipe, [System.Text.UTF8Encoding]::new($false), $false, 4096, $true)
 $writer.AutoFlush = $true
-$writer.WriteLine('{"protocol":"departure-board.train-control/1","requestId":"ps-1","command":"updateTrain","selector":{"mode":"composite","departureTime":"10:03:00","trainType":"快速","destination":"東京"},"changes":{"delaySeconds":120,"remarks":"2分遅れ"}}')
+$writer.WriteLine('{"protocol":"departure-board-maker.train-control/1","requestId":"ps-1","command":"updateTrain","selector":{"mode":"composite","departureTime":"10:03:00","trainType":"快速","destination":"東京"},"changes":{"delaySeconds":120,"remarks":"2分遅れ"}}')
 $reader.ReadLine()
 $reader.Dispose()
 $writer.Dispose()

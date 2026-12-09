@@ -1,10 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <AssemblyName>DepartureBoardMaker</AssemblyName>
+    <RootNamespace>DepartureBoardMaker</RootNamespace>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <Title>発車標メーカー</Title>
+    <AssemblyTitle>発車標メーカー</AssemblyTitle>
+    <Product>発車標メーカー</Product>
+    <Description>駅の発車標を自由に作成・編集・表示するWindowsアプリケーション</Description>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests\**\*.cs" />

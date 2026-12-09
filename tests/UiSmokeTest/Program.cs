@@ -4,9 +4,9 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using DepartureBoardSimulator;
-using DepartureBoardSimulator.Models;
-using DepartureBoardSimulator.Services;
+using DepartureBoardMaker;
+using DepartureBoardMaker.Models;
+using DepartureBoardMaker.Services;
 
 internal static class Program
 {
@@ -52,8 +52,10 @@ internal static class Program
         ValidateRenderingCompatibilityDetection();
         ValidateChromeRemoteDesktopConnectionDetection();
         ValidateInlineMarkup();
+        ValidatePathsBlinkAndMonospacedSpacing();
         ValidateLedPixelAlignmentAndForegroundReplacement();
         ValidateBlinkStateStyles();
+        ValidatePhaseBlinkAcrossDisplayFrames();
         ValidateSvgAndTimeGlyphImages();
         ValidateMarqueeWaitDuration();
         ValidateUnchangedMarqueeIsRetainedAcrossOtherRowSwitch();
@@ -77,7 +79,7 @@ internal static class Program
         foreach (var font in testFonts.Where(installedFonts.Contains))
         {
             var outputPath = Path.Combine(Path.GetTempPath(),
-                $"departure-board-led-font-{font.Replace(' ', '-')}.png");
+                $"departure-board-maker-led-font-{font.Replace(' ', '-')}.png");
             RenderLedFontSample(project, font, outputPath);
             Console.WriteLine($"OK: LEDフォント描画 {font} -> {outputPath}");
         }
@@ -108,6 +110,66 @@ internal static class Program
                 ["--hardware-rendering"], true))
             throw new InvalidOperationException("リモート操作環境の描画方式を正しく判定できませんでした。");
         Console.WriteLine("OK: Chromeリモートデスクトップ接続中だけソフトウェア描画");
+    }
+
+    private static void ValidatePhaseBlinkAcrossDisplayFrames()
+    {
+        foreach (var animation in new[] { TileAnimationType.BlinkDiscrete, TileAnimationType.Blink })
+        foreach (var custom in new[] { false, true })
+        {
+            BoardTile MakeTile() => new()
+            {
+                AnimationState1BackgroundColor = custom ? "#FF001122" : "",
+                TextRuns = [new BoardTextRun { ContentSource = TileContentSource.Destination }]
+            };
+            var firstTile = MakeTile();
+            var secondTile = MakeTile();
+            var first = new BoardFrame { DurationSeconds = 0.6, Tiles = [firstTile] };
+            var second = new BoardFrame { DurationSeconds = 0.6, Tiles = [secondTile] };
+            var scene = new BoardScene { Frames = [first, second] };
+            var phase = new DeparturePhaseRule
+            {
+                RelativeStartSeconds = -60, RelativeEndSeconds = 0, AnimationType = animation,
+                BlinkVisibleSeconds = 0.4, BlinkHiddenSeconds = 0.8
+            };
+            var project = new BoardProject
+            {
+                Rows = 1, Columns = 1, RowHeights = [40], ColumnWidths = [240], Scenes = [scene],
+                DeparturePhaseRules = [phase],
+                Departures = [new Departure { DepartureTime = TimeSpan.FromHours(10), Destination = "東京" }]
+            };
+            var simulation = TimeSpan.FromHours(10) - TimeSpan.FromSeconds(30);
+            var preview = new BoardPreviewControl();
+            preview.ShowBoard(project, scene, simulation, TimeSpan.FromSeconds(0.1));
+            preview.ShowBoard(project, scene, simulation, TimeSpan.FromSeconds(0.8), checkLayout: false);
+            var visuals = (System.Collections.IDictionary)typeof(BoardPreviewControl)
+                .GetField("_tileVisuals", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .GetValue(preview)!;
+            WaitForDispatcherCondition(() => visuals.Contains(secondTile), TimeSpan.FromSeconds(2),
+                "点滅確認用の表示フレームへ切り替わりません。");
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
+                new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
+            var visual = visuals[secondTile]!;
+            var target = (UIElement)visual.GetType().GetProperty(custom ? "Text" : "Root")!.GetValue(visual)!;
+            if (target.Opacity >= 0.7)
+                throw new InvalidOperationException($"フレーム切替で運行フェーズの点滅が先頭へ戻りました: {animation}, 状態別={custom}, opacity={target.Opacity}");
+            var elapsed = TileAnimationEngine.GetElapsedSeconds(secondTile, second, project, simulation,
+                TimeSpan.FromSeconds(0.8));
+            if (Math.Abs(elapsed - 0.7) > 0.001)
+                throw new InvalidOperationException("運行フェーズの開始時刻が表示フレームに依存しています。");
+            elapsed = TileAnimationEngine.GetElapsedSeconds(firstTile, first, project,
+                simulation + TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(0.9));
+            if (Math.Abs(elapsed - 0.8) > 0.001)
+                throw new InvalidOperationException("運行フェーズの点滅がシミュレーション倍速の影響を受けています。");
+            FrameSequenceEngine.GetActiveFrameSelections(scene, project, TimeSpan.FromHours(10.1), TimeSpan.FromSeconds(1));
+            elapsed = TileAnimationEngine.GetElapsedSeconds(firstTile, first, project, simulation,
+                TimeSpan.FromSeconds(1.1));
+            if (elapsed != 0)
+                throw new InvalidOperationException("終了後に再び入った運行フェーズの点滅が初期化されません。");
+        }
+        Console.WriteLine("OK: 運行フェーズの点滅がフレームを越えて継続（非対称時間・フェード・状態別表示・倍速）");
     }
 
     private static void ValidateUnchangedMarqueeIsRetainedAcrossOtherRowSwitch()
@@ -191,6 +253,81 @@ internal static class Program
         Console.WriteLine($"OK: chromoting接続イベント読取（現在={(connected ? "接続中" : "未接続")}）");
     }
 
+    private static void ValidatePathsBlinkAndMonospacedSpacing()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "board-path-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var tile = new BoardTile
+            {
+                ImagePath = "images/background.png", ForegroundImagePath = "images/front.svg",
+                AnimationState2ForegroundImagePath = "images/off.gif",
+                BlinkVisibleSeconds = 0.7, BlinkHiddenSeconds = 0.2,
+                TimeGlyphForegroundImagePaths = new() { ["0"] = "images/0.png" }
+            };
+            var project = new BoardProject
+            {
+                ProjectDirectory = directory, OudiaFilePath = "diagram.oud2",
+                Scenes = [new BoardScene { Frames = [new BoardFrame { Tiles = [tile] }] }]
+            };
+            var path = Path.Combine(directory, "test.dbs");
+            ProjectStore.SaveAsync(path, project).GetAwaiter().GetResult();
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            if (Path.IsPathFullyQualified(json["OudiaFilePath"]!.GetValue<string>()) ||
+                Path.IsPathFullyQualified(json["Scenes"]![0]!["Frames"]![0]!["Tiles"]![0]!["TimeGlyphForegroundImagePaths"]!["0"]!.GetValue<string>()))
+                throw new InvalidOperationException("パスが既定で相対形式になっていません。");
+            var restored = ProjectStore.LoadAsync(path).GetAwaiter().GetResult();
+            var restoredTile = restored.Scenes[0].Frames[0].Tiles[0];
+            if (restoredTile.ImagePath != Path.Combine(directory, "images", "background.png") ||
+                restoredTile.TimeGlyphForegroundImagePaths["0"] != Path.Combine(directory, "images", "0.png"))
+                throw new InvalidOperationException("DBSフォルダー基準のパス復元に失敗しました。");
+            var moved = Path.Combine(directory, "sub");
+            Directory.CreateDirectory(moved);
+            var movedPath = Path.Combine(moved, "copy.dbs");
+            ProjectStore.SaveAsync(movedPath, restored).GetAwaiter().GetResult();
+            if (ProjectStore.LoadAsync(movedPath).GetAwaiter().GetResult().Scenes[0].Frames[0].Tiles[0].ImagePath != tile.ImagePath)
+                throw new InvalidOperationException("名前を付けて保存で画像参照先が変わりました。");
+            restored.UseRelativePaths = false;
+            ProjectStore.SaveAsync(path, restored).GetAwaiter().GetResult();
+            json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            if (!Path.IsPathFullyQualified(json["OudiaFilePath"]!.GetValue<string>()))
+                throw new InvalidOperationException("絶対パス保存を選べません。");
+            var blink = BlinkTimingService.CreateOpacity(restoredTile, 1, true);
+            if (Math.Abs(blink.Duration.TimeSpan.TotalSeconds - 0.9) > 0.0001 ||
+                Math.Abs(blink.KeyFrames[1].KeyTime.TimeSpan.TotalSeconds - 0.7) > 0.0001)
+                throw new InvalidOperationException("表示・非表示の個別点滅時間が反映されていません。");
+            var phaseTiming = BlinkTimingService.ResolveTile(restoredTile,
+                new EffectiveTileStyle("#FFFFFF", "#000000", 24, false,
+                    TileAnimationType.BlinkDiscrete, 1, 0.3, 0.9));
+            if (BlinkTimingService.GetDurations(phaseTiming, 1) != (0.3, 0.9))
+                throw new InvalidOperationException("運行フェーズの個別点滅時間が優先されていません。");
+            var partial = new TextBlock();
+            TextInlineService.PopulateLiteral(partial, "[blink=0.7/0.2]点滅[/blink]", "Yu Gothic UI",
+                24, Brushes.White, FontWeights.Normal);
+            if (partial.Inlines.Count != 2 || !TextInlineService.HasAnimatedInline(partial))
+                throw new InvalidOperationException("非対称時間の部分点滅構文を描画できません。");
+        }
+        finally { Directory.Delete(directory, true); }
+
+        foreach (var font in new[] { "JF Dot jiskan24", "HGDot_GothicB24-23" }
+                     .Where(name => Fonts.SystemFontFamilies.Any(font => font.Source == name)))
+        foreach (var value in new[] { "鵜　坂", "爾薩体" })
+        {
+            var block = new TextBlock();
+            TextInlineService.PopulateLiteral(block, value, font, 24, Brushes.White, FontWeights.Normal,
+                characterSpacing: 3, snapToLogicalPixels: true);
+            var chars = block.Inlines.OfType<System.Windows.Documents.InlineUIContainer>()
+                .Select(inline => (TextBlock)inline.Child).ToList();
+            block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            if (chars.Count != 3 || chars.Any(character => character.Width != chars[0].Width) ||
+                chars[^1].Margin.Right != 0 ||
+                Math.Abs(block.DesiredSize.Width - (chars.Sum(character => character.Width) + 6)) > 0.01)
+                throw new InvalidOperationException($"等幅文字列の空白幅・末尾字間が不正です: {font} {value} {block.DesiredSize.Width}");
+        }
+        Console.WriteLine("OK: 相対・絶対パス保存と保存先変更、点滅の個別時間、等幅フォントの空白と字間");
+    }
+
     private static void ValidateInterruptedRowIsShiftedWithSameTileInstance()
     {
         var normalTile = new BoardTile
@@ -240,7 +377,7 @@ internal static class Program
 
     private static void RenderBoardFixture(string projectPath, string outputPath, TimeSpan currentTime)
     {
-        var project = ProjectStore.Deserialize(File.ReadAllText(projectPath));
+        var project = ProjectStore.LoadAsync(projectPath).GetAwaiter().GetResult();
         var scene = project.Scenes.FirstOrDefault(item => item.IsDepartureBoard) ?? project.Scenes.First();
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var preview = new BoardPreviewControl();
@@ -353,6 +490,15 @@ internal static class Program
             main.FindName("RemarksMatchOrRadio") is not RadioButton ||
             main.FindName("RemarksMatchFormationCheck") is not CheckBox)
             throw new InvalidOperationException("列車備考コピーの属性・AND/OR選択UIが見つかりません。");
+        if (main.FindName("FormationMatchAttributesPanel") is not WrapPanel formationAttributes ||
+            formationAttributes.Children.OfType<CheckBox>().Count() != 7 ||
+            main.FindName("FormationMatchOrRadio") is not RadioButton formationOr ||
+            main.FindName("RemarksMatchAndRadio") is not RadioButton remarksAnd ||
+            main.FindName("CopyFormationCarsButton") is not Button)
+            throw new InvalidOperationException("独立した編成両数コピーの選択UIが見つかりません。");
+        formationOr.IsChecked = true;
+        if (remarksAnd.IsChecked != true)
+            throw new InvalidOperationException("編成両数コピーのOR選択で備考コピーの条件が変わりました。");
         if (!Equals(sameDisplay.Content, "同じ表示の全セルに適用") ||
             !Equals(allDisplays.Content, "このセルの全表示に適用") ||
             !Equals(allFrames.Content, "すべての表示フレームに適用"))
@@ -474,7 +620,7 @@ internal static class Program
             .Select(inline => inline.Child).OfType<TextBlock>().ToList();
         if (characters.Count != 2 || characters.Any(character => character.FontFamily.Source != "JF Dot jiskan24") ||
             characters.Any(character => Math.Abs(character.FontSize - 24) > 0.001) ||
-            characters.Any(character => Math.Abs(character.Margin.Right - 2) > 0.001) ||
+            Math.Abs(characters[0].Margin.Right - 2) > 0.001 || Math.Abs(characters[^1].Margin.Right) > 0.001 ||
             Math.Abs(((characters.ElementAtOrDefault(0)?.RenderTransform as TranslateTransform)?.Y ?? 0) + 3) > 0.001 ||
             Math.Abs(((characters.ElementAtOrDefault(1)?.RenderTransform as TranslateTransform)?.Y ?? 0)) > 0.001 ||
             characters.Any(character => !character.HasAnimatedProperties) ||
@@ -702,18 +848,10 @@ internal static class Program
 
         var raster = LedDotRasterService.Create(ledProject, spacingTile, spacingBlock)
                      ?? throw new InvalidOperationException("LED文字を論理1pxドットへ変換できませんでした。");
-        var dotDrawing = (raster.Source as DrawingImage)?.Drawing as DrawingGroup;
-        var dotCenters = dotDrawing?.Children.OfType<GeometryDrawing>()
-            .Select(item => item.Geometry).OfType<EllipseGeometry>()
-            // リアル表示の小さな反射ハイライトは意図的に中心からずらす。
-            .Where(ellipse => ellipse.RadiusX >= 0.1)
-            .Select(ellipse => ellipse.Center).ToList() ?? [];
-        if (dotDrawing is null || Math.Abs(dotDrawing.Bounds.Width - raster.Width) > 0.001 ||
-            Math.Abs(dotDrawing.Bounds.Height - raster.Height) > 0.001 || dotCenters.Count == 0 ||
-            dotCenters.Any(center =>
-                Math.Abs(center.X - Math.Floor(center.X) - 0.5) > 0.001 ||
-                Math.Abs(center.Y - Math.Floor(center.Y) - 0.5) > 0.001))
-            throw new InvalidOperationException("LEDドットが元画像の各論理1px中央へ固定されていません。");
+        if (raster.Source is not BitmapSource sourcePixels ||
+            sourcePixels.PixelWidth != (int)raster.Width || sourcePixels.PixelHeight != (int)raster.Height ||
+            raster.OpacityMask is not DrawingBrush mask || mask.Viewport != new Rect(0, 0, 1, 1))
+            throw new InvalidOperationException("LEDの元画像とマスクの論理1pxが一致していません。");
         if (LedMaskService.CreateInactiveDotLayer(ledProject, spacingTile) is not Border standardLens ||
             standardLens.Background is not DrawingBrush)
             throw new InvalidOperationException("標準LED表示の消灯レンズ層を生成できませんでした。");
@@ -727,66 +865,9 @@ internal static class Program
         if (LedMaskService.CreateInactiveDotLayer(ledProject, spacingTile) is not Border realisticLens ||
             realisticLens.Background is not DrawingBrush)
             throw new InvalidOperationException("リアルLED表示のレンズ反射層を生成できませんでした。");
-        ledProject.LedDotShape = LedDotShape.Circle;
-        var orangeSource = new Border
-        {
-            Width = 1, Height = 1, Background = new SolidColorBrush(Color.FromRgb(255, 75, 0))
-        };
-        var orangeRaster = LedDotRasterService.Create(ledProject, spacingTile, orangeSource)
-                           ?? throw new InvalidOperationException("色付き前面画像をLED化できませんでした。");
-        var orangeRasterCached = LedDotRasterService.Create(ledProject, spacingTile, orangeSource)
-                                 ?? throw new InvalidOperationException("LEDラスタの再生成に失敗しました。");
-        if (!ReferenceEquals(orangeRaster.Source, orangeRasterCached.Source))
-            throw new InvalidOperationException("同じ固定LED描画のキャッシュが再利用されていません。");
-        var orangeDrawing = (orangeRaster.Source as DrawingImage)?.Drawing as DrawingGroup;
-        var preservesOrange = orangeDrawing?.Children.OfType<GeometryDrawing>()
-            .Select(item => item.Brush).OfType<RadialGradientBrush>()
-            .SelectMany(brush => brush.GradientStops)
-            .Any(stop => stop.Color.R > stop.Color.G && stop.Color.G > stop.Color.B) == true;
-        if (!preservesOrange)
-            throw new InvalidOperationException("リアルLED表示で白黒以外の元画像色が失われています。");
-        var orangeLitColors = orangeDrawing?.Children.OfType<GeometryDrawing>()
-            .SelectMany(item => item.Brush switch
-            {
-                RadialGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color),
-                SolidColorBrush solid => [solid.Color],
-                _ => []
-            })
-            .Where(color => color.A > 0).ToList() ?? [];
-        if (orangeLitColors.Count == 0 || orangeLitColors.Any(color => color.B != 0))
-            throw new InvalidOperationException(
-                "リアルLED固定表示の発光処理で、3色LEDの橙に存在しない青成分が混入しています。");
-        var greenSource = new Border
-        {
-            Width = 1, Height = 1, Background = new SolidColorBrush(Color.FromRgb(0, 255, 0))
-        };
-        var greenRaster = LedDotRasterService.Create(ledProject, spacingTile, greenSource)
-                          ?? throw new InvalidOperationException("緑色をLED化できませんでした。");
-        var greenDrawing = (greenRaster.Source as DrawingImage)?.Drawing as DrawingGroup;
-        var greenLitColors = greenDrawing?.Children.OfType<GeometryDrawing>()
-            .SelectMany(item => item.Brush switch
-            {
-                RadialGradientBrush gradient => gradient.GradientStops.Select(stop => stop.Color),
-                SolidColorBrush solid => [solid.Color],
-                _ => []
-            })
-            .Where(color => color.A > 0).ToList() ?? [];
-        if (greenLitColors.Count == 0 || greenLitColors.Any(color => color.R != 0 || color.B != 0))
-            throw new InvalidOperationException(
-                "リアルLED固定表示の発光処理で、3色LEDの緑に赤・青成分が混入しています。");
+        ValidateStaticAndScrollingLedColors();
 
-        var largeSource = new Border
-        {
-            Width = 128, Height = 65, Background = new SolidColorBrush(Color.FromRgb(17, 83, 149))
-        };
-        var deferredRaster = LedDotRasterService.Create(ledProject, spacingTile, largeSource)
-                             ?? throw new InvalidOperationException("大きなLED内容を変換できませんでした。");
-        if (deferredRaster.Source is DrawingImage)
-            throw new InvalidOperationException("大きなLED内容がUIスレッド上で同期生成されています。");
-        WaitForDispatcherCondition(() => deferredRaster.Source is DrawingImage,
-            TimeSpan.FromSeconds(10), "バックグラウンドLED生成が完了しませんでした。");
-
-        var directory = Path.Combine(Path.GetTempPath(), $"departure-board-foreground-{Guid.NewGuid():N}");
+        var directory = Path.Combine(Path.GetTempPath(), $"departure-board-maker-foreground-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {
@@ -908,7 +989,7 @@ internal static class Program
 
     private static void ValidateSvgAndTimeGlyphImages()
     {
-        var directory = Path.Combine(Path.GetTempPath(), $"departure-board-svg-{Guid.NewGuid():N}");
+        var directory = Path.Combine(Path.GetTempPath(), $"departure-board-maker-svg-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {
@@ -936,6 +1017,37 @@ internal static class Program
             if (!TimeGlyphImageService.TryResolve(tile, project, TimeSpan.Zero, out var resolvedRun,
                     out var glyphPaths) || !ReferenceEquals(resolvedRun, timeRun) || glyphPaths.Count != 5)
                 throw new InvalidOperationException("発時刻を0～9とコロンの画像に分解できませんでした。");
+            var colonPath = Path.Combine(directory, "colon.svg");
+            File.WriteAllText(colonPath,
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"3\" height=\"5\"><rect width=\"3\" height=\"5\" fill=\"white\"/></svg>");
+            paths[":"] = colonPath;
+            foreach (var hour in new[] { 0, 8, 18 })
+            foreach (var blankLeadingZero in new[] { false, true })
+            {
+                tile.BlankLeadingHourZeroInTimeGlyphImages = blankLeadingZero;
+                var departureTime = new TimeSpan(hour, 25, 0);
+                project.Departures[0].DepartureTime = departureTime;
+                if (!TimeGlyphImageService.TryResolve(tile, project, departureTime - TimeSpan.FromMinutes(1),
+                        out _, out var glyphs) || glyphs.Count != 5 ||
+                    glyphs[0].IsBlank != (blankLeadingZero && hour < 10) ||
+                    glyphs.Skip(1).Any(glyph => glyph.IsBlank))
+                    throw new InvalidOperationException($"発車時刻の時の十の位が正しく処理されません: {hour:00}:25");
+
+                var panel = (StackPanel)TimeGlyphImageService.CreatePanel(tile, timeRun,
+                    glyphs, project, departureTime - TimeSpan.FromMinutes(1))!;
+                panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                panel.Arrange(new Rect(panel.DesiredSize));
+                double[] expectedX = [0, 9, 18, 22, 31];
+                for (var index = 0; index < expectedX.Length; index++)
+                {
+                    var origin = panel.Children[index].TranslatePoint(new Point(), panel);
+                    if (origin != new Point(expectedX[index], index == 2 ? 3 : 0))
+                        throw new InvalidOperationException($"時刻画像が1ドット間隔で配置されません: {index}, {origin}");
+                }
+                if ((panel.Children[0] is Border) != (blankLeadingZero && hour < 10) ||
+                    panel.Children[1] is not Image)
+                    throw new InvalidOperationException("時の十の位の空白幅または一の位の表示が失われています。");
+            }
             var delayRun = new BoardTextRun
             {
                 ContentSource = TileContentSource.DelayDuration, Prefix = "遅れ", Suffix = "分"
@@ -1083,6 +1195,94 @@ internal static class Program
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var stream = File.Create(outputPath);
         encoder.Save(stream);
+    }
+
+    private static void ValidateStaticAndScrollingLedColors()
+    {
+        var tile = new BoardTile { UseLedEffect = true };
+        foreach (var mode in Enum.GetValues<LedAppearanceMode>())
+        foreach (var shape in Enum.GetValues<LedDotShape>())
+        foreach (var color in new[] { Color.FromRgb(255, 75, 0), Colors.Lime, Colors.White,
+                     Color.FromArgb(128, 17, 83, 149) })
+        foreach (var scale in new[] { 8d, 6.75 })
+        {
+            var project = new BoardProject
+            {
+                LedModeEnabled = true, LedAppearance = mode, LedDotShape = shape, LedGlowIntensity = 0.6
+            };
+            var fixedSource = new Border { Width = 4, Height = 3, Background = new SolidColorBrush(color) };
+            var fixedImage = LedDotRasterService.Create(project, tile, fixedSource)!;
+            var repeated = LedDotRasterService.Create(project, tile, fixedSource)!;
+            if (!ReferenceEquals(fixedImage.Source, repeated.Source))
+                throw new InvalidOperationException("固定LEDの画素キャッシュが再利用されていません。");
+            var scrollingSource = new Border { Width = 4, Height = 3, Background = new SolidColorBrush(color) };
+            LedMaskService.ApplyAnimatedSourceMask(project, tile, scrollingSource);
+            var fixedPixels = RenderLedColorPixels(fixedImage, scale);
+            var scrollingPixels = RenderLedColorPixels(scrollingSource, scale);
+            var maximumDifference = fixedPixels.Zip(scrollingPixels, (a, b) => Math.Abs(a - b)).Max();
+            if (maximumDifference > 1)
+                throw new InvalidOperationException($"固定／スクロールのLED色に差があります: {mode}/{shape}/{color}, 倍率{scale}, 差{maximumDifference}");
+            if (!fixedPixels.Where((_, index) => index % 4 != 3).Any(value => value > 0))
+                throw new InvalidOperationException("色比較用LEDが消灯しています。");
+            if (color.B == 0 && fixedPixels.Where((_, index) => index % 4 == 0).Any(value => value != 0))
+                throw new InvalidOperationException("赤・緑・橙のLEDへ青色が混入しています。");
+        }
+        foreach (var mode in Enum.GetValues<LedAppearanceMode>())
+        foreach (var font in new[] { "Yu Gothic UI", "JF Dot jiskan24" })
+        {
+            var project = new BoardProject { LedModeEnabled = true, LedAppearance = mode };
+            TextBlock MakeText()
+            {
+                var text = new TextBlock();
+                TextInlineService.PopulateLiteral(text, "普通 鵜坂", font, 24,
+                    new SolidColorBrush(Color.FromRgb(255, 75, 0)), FontWeights.Normal,
+                    characterSpacing: -1, snapToLogicalPixels: true);
+                LedMaskService.ApplySourcePixelRasterization(project, tile, text);
+                return text;
+            }
+            var fixedText = LedDotRasterService.Create(project, tile, MakeText())!;
+            var movingText = MakeText();
+            LedMaskService.ApplyAnimatedSourceMask(project, tile, movingText);
+            var fixedPixels = RenderLedColorPixels(fixedText, 6.75);
+            var movingPixels = RenderLedColorPixels(movingText, 6.75);
+            // 生文字と等倍スナップショットでは輪郭の丸めに数階調の差が生じる。
+            // 単色画素の厳密比較に加え、文字全体のRGB各成分と明るさも比較する。
+            if (fixedPixels.Length != movingPixels.Length)
+                throw new InvalidOperationException($"固定／スクロールの文字描画が異なります: {mode}/{font}");
+            for (var component = 0; component < 3; component++)
+            {
+                var fixedTotal = fixedPixels.Where((_, i) => i % 4 == component).Sum(value => (long)value);
+                var movingTotal = movingPixels.Where((_, i) => i % 4 == component).Sum(value => (long)value);
+                // 異なるラスタ経路の輪郭・半透明画素の丸めは1%まで許容する。
+                // 設定色の増幅やチャンネルの飽和による色差は許容しない。
+                if (Math.Abs(fixedTotal - movingTotal) > Math.Max(1, fixedTotal * 0.01))
+                    throw new InvalidOperationException($"固定／スクロールの文字色・明るさが異なります: {mode}/{font}, 成分{component}, 固定{fixedTotal}, 移動{movingTotal}");
+            }
+        }
+        var large = new Border { Width = 128, Height = 65, Background = Brushes.Orange };
+        var largeRaster = LedDotRasterService.Create(new BoardProject { LedModeEnabled = true }, tile, large)!;
+        if (largeRaster.Source is not BitmapSource || largeRaster.OpacityMask is null)
+            throw new InvalidOperationException("大きいLED内容で描画方式が切り替わっています。");
+        Console.WriteLine("OK: 全LEDモード・形状・整数／非整数倍率で固定／スクロールの描画色が一致");
+    }
+
+    private static byte[] RenderLedColorPixels(FrameworkElement content, double scale)
+    {
+        var host = new Border
+        {
+            Width = content.Width, Height = content.Height, Background = Brushes.Black,
+            Child = content, LayoutTransform = new ScaleTransform(scale, scale)
+        };
+        var size = new Size(Math.Ceiling(host.Width * scale), Math.Ceiling(host.Height * scale));
+        host.Measure(size);
+        host.Arrange(new Rect(size));
+        host.UpdateLayout();
+        var bitmap = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(host);
+        var pixels = new byte[(int)size.Width * (int)size.Height * 4];
+        bitmap.CopyPixels(pixels, (int)size.Width * 4, 0);
+        host.Child = null;
+        return pixels;
     }
 
     private static Int32Rect RenderInkBounds(FrameworkElement content, int width, int height)

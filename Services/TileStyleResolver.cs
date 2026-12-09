@@ -1,9 +1,11 @@
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public sealed record EffectiveTileStyle(string TextColor, string BackgroundColor, double FontSize, bool Bold,
-    TileAnimationType? AnimationOverride = null, double AnimationIntervalSeconds = 1);
+    TileAnimationType? AnimationOverride = null, double AnimationIntervalSeconds = 1,
+    double? BlinkVisibleSeconds = null, double? BlinkHiddenSeconds = null,
+    string? AnimationPhaseId = null, Departure? AnimationDeparture = null);
 
 public static class TileStyleResolver
 {
@@ -33,7 +35,11 @@ public static class TileStyleResolver
             BackgroundColor = string.IsNullOrWhiteSpace(phase.BackgroundColor) ? styled.BackgroundColor : phase.BackgroundColor,
             Bold = styled.Bold || phase.Bold,
             AnimationOverride = phase.AnimationType,
-            AnimationIntervalSeconds = Math.Clamp(phase.AnimationIntervalSeconds, 0.2, 3600)
+            AnimationIntervalSeconds = Math.Clamp(phase.AnimationIntervalSeconds, 0.2, 3600),
+            BlinkVisibleSeconds = phase.BlinkVisibleSeconds,
+            BlinkHiddenSeconds = phase.BlinkHiddenSeconds,
+            AnimationPhaseId = phase.Id,
+            AnimationDeparture = departure
         };
     }
 
@@ -41,7 +47,7 @@ public static class TileStyleResolver
         (string.IsNullOrWhiteSpace(rule.TrainType) || string.Equals(rule.TrainType.Trim(), departure.Type, StringComparison.OrdinalIgnoreCase)) &&
         departure.EffectiveDelaySeconds >= Math.Max(0, rule.MinimumDelayMinutes) * 60;
 
-    private static Departure? GetDeparture(BoardTile tile, BoardProject project, TimeSpan currentTime)
+    internal static Departure? GetDeparture(BoardTile tile, BoardProject project, TimeSpan currentTime)
     {
         ProjectStore.Normalize(tile);
         var run = tile.TextRuns.FirstOrDefault(item => UsesDeparture(item.ContentSource));

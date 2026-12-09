@@ -5,10 +5,10 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Documents;
 using System.Windows.Threading;
-using DepartureBoardSimulator.Models;
-using DepartureBoardSimulator.Services;
+using DepartureBoardMaker.Models;
+using DepartureBoardMaker.Services;
 
-namespace DepartureBoardSimulator;
+namespace DepartureBoardMaker;
 
 public partial class BoardPreviewControl : UserControl
 {
@@ -282,6 +282,7 @@ public partial class BoardPreviewControl : UserControl
         hash.Add(TileImageResolver.ResolveBackgroundPath(tile, _project!, currentTime));
         hash.Add(TileImageResolver.ResolveForegroundPath(tile, _project!, currentTime));
         hash.Add(tile.UseTimeGlyphForegroundImages);
+        hash.Add(tile.BlankLeadingHourZeroInTimeGlyphImages);
         hash.Add(tile.UseDelayGlyphForegroundImages);
         hash.Add(tile.DelayGlyphMaximumDigits);
         hash.Add(tile.DelayGlyphPrefixImagePath);
@@ -372,8 +373,8 @@ public partial class BoardPreviewControl : UserControl
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
-        var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(frame, displayControlTime);
-        if (tile.ContinueAnimationAcrossFrames) animationElapsed = displayControlTime.TotalSeconds;
+        var animationElapsed = TileAnimationEngine.GetElapsedSeconds(tile, frame, _project!,
+            currentTime, displayControlTime);
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
         Image? ledRaster = null;
         if (animationType == TileAnimationType.None && !hasInlineAnimation && primary.Text is not null)
@@ -420,14 +421,14 @@ public partial class BoardPreviewControl : UserControl
                     BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
                         primary.ForegroundVisuals, secondaryForegrounds, animationInterval, false, animationElapsed);
                 else
-                    StartBlink(primary.Root, animationInterval, false, animationElapsed);
+                    StartBlink(primary.Root, animationInterval, false, animationElapsed, BlinkTimingService.ResolveTile(tile, style));
                 break;
             case TileAnimationType.BlinkDiscrete:
                 if (customBlinkStates)
                     BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
                         primary.ForegroundVisuals, secondaryForegrounds, animationInterval, true, animationElapsed);
                 else
-                    StartBlink(primary.Root, animationInterval, true, animationElapsed);
+                    StartBlink(primary.Root, animationInterval, true, animationElapsed, BlinkTimingService.ResolveTile(tile, style));
                 break;
             case TileAnimationType.Alternate:
                 var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath,
@@ -549,27 +550,9 @@ public partial class BoardPreviewControl : UserControl
         return image;
     }
 
-    private FrameworkElement CreateTimeGlyphPanel(BoardTile tile, BoardTextRun run,
-        IReadOnlyList<string> paths, TimeSpan currentTime)
-    {
-        var presentation = ProjectStore.ResolveTextPresentation(run, _project!, currentTime);
-        var height = Math.Max(1, presentation.FontSize * 1.2);
-        var panel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        foreach (var path in paths)
-        {
-            var source = ImageAssetService.Load(path, 0, height, preserveAspect: true);
-            if (source is null) continue;
-            var image = new Image { Source = source, Height = height, Stretch = Stretch.Uniform };
-            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
-            panel.Children.Add(image);
-        }
-        return panel;
-    }
+    private FrameworkElement? CreateTimeGlyphPanel(BoardTile tile, BoardTextRun run,
+        IReadOnlyList<TimeGlyphImage> glyphs, TimeSpan currentTime) =>
+        TimeGlyphImageService.CreatePanel(tile, run, glyphs, _project!, currentTime);
 
     private void UpdateTexts(TimeSpan currentTime, TimeSpan displayControlTime)
     {
@@ -608,7 +591,7 @@ public partial class BoardPreviewControl : UserControl
                 Render(currentTime, displayControlTime);
                 return;
             }
-            if ((textChanged || styleChanged) && BlinkStateAnimationService.HasCustomStates(tile) &&
+            if ((styleChanged || textChanged && BlinkStateAnimationService.HasCustomStates(tile)) &&
                 animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
             {
                 Render(currentTime, displayControlTime);
@@ -632,8 +615,7 @@ public partial class BoardPreviewControl : UserControl
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, visual.ForegroundVisuals,
                     TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment, !visual.WaitForMarqueeCompletion,
-                    tile.ContinueAnimationAcrossFrames ? displayControlTime.TotalSeconds :
-                    FrameSequenceEngine.GetFrameAnimationElapsedSeconds(visual.Frame, displayControlTime));
+                    TileAnimationEngine.GetElapsedSeconds(tile, visual.Frame, _project, currentTime, displayControlTime));
         }
     }
 
@@ -716,8 +698,16 @@ public partial class BoardPreviewControl : UserControl
     }
 
     private static void StartBlink(UIElement content, double interval, bool discrete,
-        double elapsedSeconds = 0)
+        double elapsedSeconds = 0, BoardTile? tile = null)
     {
+        if (tile is not null && BlinkTimingService.HasCustomTiming(tile))
+        {
+            var custom = BlinkTimingService.CreateOpacity(tile, interval, discrete);
+            var customClock = (AnimationClock)custom.CreateClock(true);
+            content.ApplyAnimationClock(OpacityProperty, customClock);
+            SeekAnimationClock(customClock, elapsedSeconds, custom.Duration.TimeSpan.TotalSeconds, true);
+            return;
+        }
         if (!discrete)
         {
             var fadeAnimation = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(interval / 2))
@@ -806,6 +796,7 @@ public partial class BoardPreviewControl : UserControl
             hash.Add(tile.ImagePath); hash.Add(tile.ForegroundImagePath); hash.Add(tile.Text); hash.Add(tile.ContentSource); hash.Add(tile.DepartureOffset);
             hash.Add(tile.UseContentSpecificImages);
             hash.Add(tile.UseTimeGlyphForegroundImages);
+            hash.Add(tile.BlankLeadingHourZeroInTimeGlyphImages);
             foreach (var pair in tile.TimeGlyphForegroundImagePaths.OrderBy(pair => pair.Key))
             {
                 hash.Add(pair.Key);

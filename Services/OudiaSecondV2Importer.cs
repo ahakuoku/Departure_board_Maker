@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.IO;
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 /// <summary>OuDiaSecond V2 の .oud2 ファイルを発車標用の列車一覧へ変換します。</summary>
 public sealed class OudiaSecondV2Importer

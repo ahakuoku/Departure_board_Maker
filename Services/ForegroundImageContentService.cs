@@ -3,9 +3,9 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 /// <summary>
 /// 前面画像をセル全面の装飾ではなく、解決済み文字列の代替コンテンツとして生成する。
@@ -20,7 +20,7 @@ public static class ForegroundImageContentService
             if (inline is Run run && !string.IsNullOrEmpty(run.Text)) return false;
             if (inline is LineBreak) continue;
             if (inline is not InlineUIContainer container) return false;
-            if (container.Child is Image)
+            if (container.Child is Image or TimeGlyphImageService.TimeGlyphPanel)
             {
                 hasImage = true;
                 continue;

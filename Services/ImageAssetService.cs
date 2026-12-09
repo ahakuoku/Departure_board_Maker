@@ -5,7 +5,7 @@ using System.Windows.Media.Imaging;
 using SkiaSharp;
 using Svg.Skia;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public static class ImageAssetService
 {

@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Windows.Media;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 /// <summary>同じ色のFreezableを再利用し、定期更新時の割り当てと描画負荷を抑える。</summary>
 public static class BrushCacheService

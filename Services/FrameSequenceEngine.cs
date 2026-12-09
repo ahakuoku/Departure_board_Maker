@@ -1,11 +1,11 @@
-using DepartureBoardSimulator.Models;
+using DepartureBoardMaker.Models;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Threading;
 
-namespace DepartureBoardSimulator.Services;
+namespace DepartureBoardMaker.Services;
 
 public sealed record ActiveFrameSelection(BoardFrame Frame, int TargetRow);
 public sealed record ActiveFrameTile(BoardFrame Frame, BoardTile Tile, int DisplayRow = -1)
@@ -47,6 +47,7 @@ public static class FrameSequenceEngine
         BoardScene? scene, BoardProject? project, TimeSpan simulationTime, TimeSpan displayControlTime)
     {
         if (scene is null) return [];
+        if (project is not null) DeparturePhaseAnimationService.Update(project, simulationTime);
         ProjectStore.Normalize(scene);
         var now = NormalizeSeconds(displayControlTime.TotalSeconds);
         var normalFrames = scene.Frames.Where(frame => string.IsNullOrWhiteSpace(frame.RequiredPhaseRuleId)).ToList();

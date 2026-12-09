@@ -9,11 +9,11 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Documents;
 using System.Windows.Threading;
-using DepartureBoardSimulator.Models;
-using DepartureBoardSimulator.Services;
+using DepartureBoardMaker.Models;
+using DepartureBoardMaker.Services;
 using Microsoft.Win32;
 
-namespace DepartureBoardSimulator;
+namespace DepartureBoardMaker;
 
 public partial class MainWindow : Window
 {
@@ -275,6 +275,7 @@ public partial class MainWindow : Window
         var trainTypes = (_oudia?.TrainTypes ?? _project.Departures.Select(item => item.Type).Distinct().ToList()).ToList();
         TypeDisplayTrainTypeBox.ItemsSource = trainTypes;
         LedModeCheck.IsChecked = _project.LedModeEnabled;
+        RelativePathsCheck.IsChecked = _project.UseRelativePaths;
         LedScaleBox.Text = _project.LedScale.ToString(CultureInfo.InvariantCulture);
         LedDotDiameterBox.Text = (_project.LedDotDiameter * 100).ToString("0", CultureInfo.InvariantCulture);
         LedAppearanceCombo.SelectedItem = _ledAppearanceOptions.First(option => option.Mode == _project.LedAppearance);
@@ -586,6 +587,7 @@ public partial class MainWindow : Window
         hash.Add(TileImageResolver.ResolveBackgroundPath(tile, _project, currentTime));
         hash.Add(TileImageResolver.ResolveForegroundPath(tile, _project, currentTime));
         hash.Add(tile.UseTimeGlyphForegroundImages);
+        hash.Add(tile.BlankLeadingHourZeroInTimeGlyphImages);
         hash.Add(tile.UseDelayGlyphForegroundImages);
         hash.Add(tile.DelayGlyphMaximumDigits);
         hash.Add(tile.DelayGlyphPrefixImagePath);
@@ -680,10 +682,8 @@ public partial class MainWindow : Window
         var animationInterval = style.AnimationOverride is not null
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
-        var animationElapsed = FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
-            frame, _displayControlClock.Current.TimeOfDay);
-        if (tile.ContinueAnimationAcrossFrames)
-            animationElapsed = _displayControlClock.Current.TimeOfDay.TotalSeconds;
+        var animationElapsed = TileAnimationEngine.GetElapsedSeconds(tile, frame, _project,
+            _clock.Current.TimeOfDay, _displayControlClock.Current.TimeOfDay);
         border.ClipToBounds = _isEditing;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
         Image? ledRaster = null;
@@ -734,14 +734,14 @@ public partial class MainWindow : Window
                         BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
                             primary.ForegroundVisuals, secondaryForegrounds, animationInterval, false, animationElapsed);
                     else
-                        StartBlink(primary.Root, animationInterval, animationElapsed);
+                        StartBlink(primary.Root, animationInterval, animationElapsed, BlinkTimingService.ResolveTile(tile, style));
                     break;
                 case TileAnimationType.BlinkDiscrete:
                     if (customBlinkStates)
                         BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
                             primary.ForegroundVisuals, secondaryForegrounds, animationInterval, true, animationElapsed);
                     else
-                        StartDiscreteBlink(primary.Root, animationInterval, animationElapsed);
+                        StartDiscreteBlink(primary.Root, animationInterval, animationElapsed, BlinkTimingService.ResolveTile(tile, style));
                     break;
                 case TileAnimationType.Alternate:
                     var alternate = CreateLegacyContentLayer(tile, tile.AlternateText, tile.AlternateImagePath,
@@ -876,27 +876,9 @@ public partial class MainWindow : Window
         return image;
     }
 
-    private FrameworkElement CreateTimeGlyphPanel(BoardTile tile, BoardTextRun run,
-        IReadOnlyList<string> paths, TimeSpan currentTime)
-    {
-        var presentation = ProjectStore.ResolveTextPresentation(run, _project, currentTime);
-        var height = Math.Max(1, presentation.FontSize * 1.2);
-        var panel = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        foreach (var path in paths)
-        {
-            var source = ImageAssetService.Load(path, 0, height, preserveAspect: true);
-            if (source is null) continue;
-            var image = new Image { Source = source, Height = height, Stretch = Stretch.Uniform };
-            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
-            panel.Children.Add(image);
-        }
-        return panel;
-    }
+    private FrameworkElement? CreateTimeGlyphPanel(BoardTile tile, BoardTextRun run,
+        IReadOnlyList<TimeGlyphImage> glyphs, TimeSpan currentTime) =>
+        TimeGlyphImageService.CreatePanel(tile, run, glyphs, _project, currentTime);
 
     private static void StartMarquee(Border viewport, Grid root, TextBlock? text,
         IReadOnlyList<FrameworkElement> foregroundVisuals,
@@ -983,8 +965,20 @@ public partial class MainWindow : Window
         else viewport.Loaded += (_, _) => Configure();
     }
 
-    private static void StartBlink(UIElement content, double intervalSeconds, double elapsedSeconds = 0)
+    private static double? ParseBlinkDuration(string text) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value)
+            ? Math.Clamp(value, 0.05, 3600) : null;
+
+    private static void StartBlink(UIElement content, double intervalSeconds, double elapsedSeconds = 0, BoardTile? tile = null)
     {
+        if (tile is not null && BlinkTimingService.HasCustomTiming(tile))
+        {
+            var custom = BlinkTimingService.CreateOpacity(tile, intervalSeconds, false);
+            var customClock = (AnimationClock)custom.CreateClock(true);
+            content.ApplyAnimationClock(OpacityProperty, customClock);
+            SeekAnimationClock(customClock, elapsedSeconds, custom.Duration.TimeSpan.TotalSeconds, true);
+            return;
+        }
         var animation = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(intervalSeconds / 2))
         {
             AutoReverse = true,
@@ -995,8 +989,16 @@ public partial class MainWindow : Window
         SeekAnimationClock(clock, elapsedSeconds, intervalSeconds, true);
     }
 
-    private static void StartDiscreteBlink(UIElement content, double intervalSeconds, double elapsedSeconds = 0)
+    private static void StartDiscreteBlink(UIElement content, double intervalSeconds, double elapsedSeconds = 0, BoardTile? tile = null)
     {
+        if (tile is not null && BlinkTimingService.HasCustomTiming(tile))
+        {
+            var custom = BlinkTimingService.CreateOpacity(tile, intervalSeconds, true);
+            var customClock = (AnimationClock)custom.CreateClock(true);
+            content.ApplyAnimationClock(OpacityProperty, customClock);
+            SeekAnimationClock(customClock, elapsedSeconds, custom.Duration.TimeSpan.TotalSeconds, true);
+            return;
+        }
         var cycle = TimeSpan.FromSeconds(intervalSeconds * 2);
         var switchTime = TimeSpan.FromSeconds(intervalSeconds);
         var animation = new DoubleAnimationUsingKeyFrames
@@ -1050,7 +1052,7 @@ public partial class MainWindow : Window
                 RenderCurrentScene();
                 return;
             }
-            if ((textChanged || styleChanged) && BlinkStateAnimationService.HasCustomStates(tile) &&
+            if ((styleChanged || textChanged && BlinkStateAnimationService.HasCustomStates(tile)) &&
                 animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
             {
                 RenderCurrentScene();
@@ -1074,9 +1076,8 @@ public partial class MainWindow : Window
             if ((textChanged || styleChanged) && tile.AnimationType == TileAnimationType.Marquee)
                 StartMarquee(visual.Viewport, visual.Root, visual.Text, visual.ForegroundVisuals,
                     TileAnimationEngine.GetScrollSpeed(tile), tile.TextAlignment, !visual.WaitForMarqueeCompletion,
-                    tile.ContinueAnimationAcrossFrames ? _displayControlClock.Current.TimeOfDay.TotalSeconds :
-                    FrameSequenceEngine.GetFrameAnimationElapsedSeconds(
-                        visual.Frame, _displayControlClock.Current.TimeOfDay));
+                    TileAnimationEngine.GetElapsedSeconds(tile, visual.Frame, _project, now,
+                        _displayControlClock.Current.TimeOfDay));
         }
     }
 
@@ -1332,27 +1333,30 @@ public partial class MainWindow : Window
         ContentSpecificImagesCheck.IsChecked = tile?.UseContentSpecificImages ?? false;
         LoadImageEditor(tile, selectedRun);
         TimeGlyphImagesCheck.IsChecked = tile?.UseTimeGlyphForegroundImages ?? false;
+        BlankLeadingHourZeroCheck.IsChecked = tile?.BlankLeadingHourZeroInTimeGlyphImages ?? false;
         UpdateTimeGlyphImagesSummary(tile);
         DelayGlyphImagesCheck.IsChecked = tile?.UseDelayGlyphForegroundImages ?? false;
         DelayGlyphMaximumDigitsBox.Text = (tile?.DelayGlyphMaximumDigits ?? 2).ToString(CultureInfo.InvariantCulture);
-        DelayGlyphPrefixImagePathBox.Text = tile?.DelayGlyphPrefixImagePath ?? "";
-        DelayGlyphSuffixImagePathBox.Text = tile?.DelayGlyphSuffixImagePath ?? "";
+        DelayGlyphPrefixImagePathBox.Text = DisplayAssetPath(tile?.DelayGlyphPrefixImagePath);
+        DelayGlyphSuffixImagePathBox.Text = DisplayAssetPath(tile?.DelayGlyphSuffixImagePath);
         UpdateDelayGlyphImagesSummary(tile);
         CellLedEffectCheck.IsChecked = tile?.UseLedEffect ?? true;
         RowHeightBox.Text = _project.RowHeights[bounds.Row1].ToString("0.##", CultureInfo.InvariantCulture);
         ColumnWidthBox.Text = _project.ColumnWidths[bounds.Column1].ToString("0.##", CultureInfo.InvariantCulture);
         AnimationTypeCombo.SelectedItem = _animationOptions.FirstOrDefault(option => option.AnimationType == (tile?.AnimationType ?? TileAnimationType.None)) ?? _animationOptions[0];
         AnimationIntervalBox.Text = (tile?.AnimationIntervalSeconds ?? 2).ToString("0.##", CultureInfo.InvariantCulture);
+        BlinkVisibleSecondsBox.Text = tile?.BlinkVisibleSeconds?.ToString("0.###", CultureInfo.InvariantCulture) ?? "";
+        BlinkHiddenSecondsBox.Text = tile?.BlinkHiddenSeconds?.ToString("0.###", CultureInfo.InvariantCulture) ?? "";
         ScrollSpeedBox.Text = (tile?.ScrollSpeed ?? 60).ToString("0.##", CultureInfo.InvariantCulture);
         TextAlignmentCombo.SelectedItem = _textAlignmentOptions.First(option =>
             option.Alignment == (tile?.TextAlignment ?? TileTextAlignment.Center));
         ContinueAnimationAcrossFramesCheck.IsChecked = tile?.ContinueAnimationAcrossFrames ?? false;
         AnimationState1TextColorBox.Text = tile?.AnimationState1TextColor ?? "";
         AnimationState1BackgroundColorBox.Text = tile?.AnimationState1BackgroundColor ?? "";
-        AnimationState1ForegroundImagePathBox.Text = tile?.AnimationState1ForegroundImagePath ?? "";
+        AnimationState1ForegroundImagePathBox.Text = DisplayAssetPath(tile?.AnimationState1ForegroundImagePath);
         AnimationState2TextColorBox.Text = tile?.AnimationState2TextColor ?? "";
         AnimationState2BackgroundColorBox.Text = tile?.AnimationState2BackgroundColor ?? "";
-        AnimationState2ForegroundImagePathBox.Text = tile?.AnimationState2ForegroundImagePath ?? "";
+        AnimationState2ForegroundImagePathBox.Text = DisplayAssetPath(tile?.AnimationState2ForegroundImagePath);
     }
 
     private void ApplyCellProperties_Click(object sender, RoutedEventArgs e) =>
@@ -1447,6 +1451,7 @@ public partial class MainWindow : Window
         tile.Layer = int.TryParse(LayerBox.Text, out var layer) ? layer : 0;
         tile.BackgroundColor = NormalizeColor(BackgroundColorBox.Text, "#FF000000");
         tile.UseTimeGlyphForegroundImages = TimeGlyphImagesCheck.IsChecked == true;
+        tile.BlankLeadingHourZeroInTimeGlyphImages = BlankLeadingHourZeroCheck.IsChecked == true;
         tile.UseDelayGlyphForegroundImages = DelayGlyphImagesCheck.IsChecked == true;
         tile.DelayGlyphMaximumDigits = int.TryParse(DelayGlyphMaximumDigitsBox.Text, out var delayDigits)
             ? Math.Clamp(delayDigits, 1, 6)
@@ -1504,6 +1509,8 @@ public partial class MainWindow : Window
         tile.UseLedEffect = CellLedEffectCheck.IsChecked == true;
         tile.AnimationType = (AnimationTypeCombo.SelectedItem as AnimationOption)?.AnimationType ?? TileAnimationType.None;
         tile.AnimationIntervalSeconds = double.TryParse(AnimationIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval) ? interval : 2;
+        tile.BlinkVisibleSeconds = ParseBlinkDuration(BlinkVisibleSecondsBox.Text);
+        tile.BlinkHiddenSeconds = ParseBlinkDuration(BlinkHiddenSecondsBox.Text);
         tile.ScrollSpeed = double.TryParse(ScrollSpeedBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var scrollSpeed) ? scrollSpeed : 60;
         tile.TextAlignment = (TextAlignmentCombo.SelectedItem as TextAlignmentOption)?.Alignment ?? TileTextAlignment.Center;
         tile.ContinueAnimationAcrossFrames = ContinueAnimationAcrossFramesCheck.IsChecked == true;
@@ -1529,6 +1536,7 @@ public partial class MainWindow : Window
         }
         TextRunList.Items.Refresh();
         LoadTextRunEditor(run);
+        ProjectPathService.ResolvePaths(_project);
         RenderCurrentScene();
     }
 
@@ -1583,6 +1591,17 @@ public partial class MainWindow : Window
         BaselineOffsetBox.Text = presentation.BaselineOffset.ToString("0.##", CultureInfo.InvariantCulture);
     }
 
+    private void RelativePaths_Click(object sender, RoutedEventArgs e) =>
+        _project.UseRelativePaths = RelativePathsCheck.IsChecked == true;
+
+    private string DisplayAssetPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        var absolute = Path.GetFullPath(path, _project.ProjectDirectory);
+        return RelativePathsCheck.IsChecked != false
+            ? Path.GetRelativePath(_project.ProjectDirectory, absolute) : absolute;
+    }
+
     private void LoadImageEditor(BoardTile? tile, BoardTextRun? run)
     {
         if (tile is null || run is null)
@@ -1597,10 +1616,10 @@ public partial class MainWindow : Window
             : TileContentResolver.GetTemplateKey(run, _project, _clock.Current.TimeOfDay);
         ImageContentValueText.Text = $"現在の表示項目: {run.Name} / " +
                                      (string.IsNullOrWhiteSpace(key) ? "（空の表示）" : key);
-        ImagePathBox.Text = TileImageResolver.ResolveBackgroundPath(
-            tile, run, _project, _clock.Current.TimeOfDay) ?? "";
-        ForegroundImagePathBox.Text = TileImageResolver.ResolveForegroundPath(
-            tile, run, _project, _clock.Current.TimeOfDay) ?? "";
+        ImagePathBox.Text = DisplayAssetPath(TileImageResolver.ResolveBackgroundPath(
+            tile, run, _project, _clock.Current.TimeOfDay));
+        ForegroundImagePathBox.Text = DisplayAssetPath(TileImageResolver.ResolveForegroundPath(
+            tile, run, _project, _clock.Current.TimeOfDay));
     }
 
     private void MarkupTextBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -1646,11 +1665,13 @@ public partial class MainWindow : Window
             ? Math.Clamp(baselineOffset, -1000, 1000).ToString("0.##", CultureInfo.InvariantCulture)
             : "0");
 
-    private void InsertBlinkMarkup_Click(object sender, RoutedEventArgs e) =>
-        InsertMarkup("blink", double.TryParse(AnimationIntervalBox.Text, NumberStyles.Float,
-                CultureInfo.InvariantCulture, out var interval)
-            ? Math.Clamp(interval, 0.05, 3600).ToString("0.##", CultureInfo.InvariantCulture)
-            : "1");
+    private void InsertBlinkMarkup_Click(object sender, RoutedEventArgs e)
+    {
+        var interval = ParseBlinkDuration(AnimationIntervalBox.Text) ?? 1;
+        var visible = ParseBlinkDuration(BlinkVisibleSecondsBox.Text) ?? interval;
+        var hidden = ParseBlinkDuration(BlinkHiddenSecondsBox.Text) ?? interval;
+        InsertMarkup("blink", $"{visible.ToString("0.###", CultureInfo.InvariantCulture)}/{hidden.ToString("0.###", CultureInfo.InvariantCulture)}");
+    }
 
     private void InsertMarkup(string name, string value)
     {
@@ -1730,7 +1751,7 @@ public partial class MainWindow : Window
     private void BrowseImage_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|すべてのファイル (*.*)|*.*" };
-        if (dialog.ShowDialog() == true) ImagePathBox.Text = dialog.FileName;
+        if (dialog.ShowDialog() == true) ImagePathBox.Text = DisplayAssetPath(dialog.FileName);
     }
 
     private void ClearImage_Click(object sender, RoutedEventArgs e) => ImagePathBox.Text = "";
@@ -1738,7 +1759,7 @@ public partial class MainWindow : Window
     private void BrowseForegroundImage_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog { Filter = "画像 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|すべてのファイル (*.*)|*.*" };
-        if (dialog.ShowDialog() == true) ForegroundImagePathBox.Text = dialog.FileName;
+        if (dialog.ShowDialog() == true) ForegroundImagePathBox.Text = DisplayAssetPath(dialog.FileName);
     }
 
     private void ClearForegroundImage_Click(object sender, RoutedEventArgs e) => ForegroundImagePathBox.Text = "";
@@ -1751,9 +1772,9 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog() != true) return;
         if ((sender as FrameworkElement)?.Tag as string == "2")
-            AnimationState2ForegroundImagePathBox.Text = dialog.FileName;
+            AnimationState2ForegroundImagePathBox.Text = DisplayAssetPath(dialog.FileName);
         else
-            AnimationState1ForegroundImagePathBox.Text = dialog.FileName;
+            AnimationState1ForegroundImagePathBox.Text = DisplayAssetPath(dialog.FileName);
     }
 
     private void ClearAnimationStateForeground_Click(object sender, RoutedEventArgs e)
@@ -1895,9 +1916,9 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog() != true) return;
         if ((sender as FrameworkElement)?.Tag as string == "suffix")
-            DelayGlyphSuffixImagePathBox.Text = dialog.FileName;
+            DelayGlyphSuffixImagePathBox.Text = DisplayAssetPath(dialog.FileName);
         else
-            DelayGlyphPrefixImagePathBox.Text = dialog.FileName;
+            DelayGlyphPrefixImagePathBox.Text = DisplayAssetPath(dialog.FileName);
     }
 
     private void ClearDelayDecorationImage_Click(object sender, RoutedEventArgs e)
@@ -2254,6 +2275,7 @@ public partial class MainWindow : Window
         }
         try
         {
+            _project.UseRelativePaths = RelativePathsCheck.IsChecked == true;
             await ProjectStore.SaveAsync(path, _project);
             _projectPath = path;
             return true;
@@ -2464,7 +2486,7 @@ public partial class MainWindow : Window
                 _externalTrainControlServer.Start();
             }
             ExternalTrainControlStatusText.Text =
-                @"待受中: \\.\pipe\DepartureBoardSimulator.TrainControl.v1（同一ユーザーのみ）";
+                @"待受中: \\.\pipe\DepartureBoardMaker.TrainControl.v1（同一ユーザーのみ）";
             ExternalTrainControlStatusText.Foreground = Brushes.LightGreen;
         }
         else
@@ -2533,6 +2555,40 @@ public partial class MainWindow : Window
         DepartureList.SelectedItem = source;
         RefreshPhaseOutput();
         MessageBox.Show($"選択列車を含む{count}本の列車へ備考をコピーしました。", "列車備考のコピー",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void CopyFormationCarsToMatchingDepartures_Click(object sender, RoutedEventArgs e)
+    {
+        if (DepartureList.SelectedItem is not Departure source) return;
+
+        const string title = "編成両数のコピー";
+        var attributes = DepartureMatchAttributes.None;
+        foreach (var check in FormationMatchAttributesPanel.Children.OfType<CheckBox>())
+            if (check.IsChecked == true && check.Tag is DepartureMatchAttributes attribute)
+                attributes |= attribute;
+
+        if (attributes == DepartureMatchAttributes.None)
+        {
+            MessageBox.Show("一致条件に使用する属性を1つ以上選択してください。", title,
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (!int.TryParse(FormationCarsBox.Text, out var cars) || cars is < 0 or > 99)
+        {
+            MessageBox.Show("編成両数は0～99の整数で入力してください（0は未設定）。", title,
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        CaptureHistory();
+        var mode = FormationMatchOrRadio.IsChecked == true ? DepartureMatchMode.Or : DepartureMatchMode.And;
+        var count = DepartureRemarksCopyService.CopyFormationCars(_project.Departures, source, cars,
+            attributes, mode);
+        DepartureList.Items.Refresh();
+        DepartureList.SelectedItem = source;
+        RefreshPhaseOutput();
+        MessageBox.Show($"選択列車を含む{count}本の列車へ編成両数をコピーしました。", title,
             MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
@@ -3011,6 +3067,8 @@ public partial class MainWindow : Window
         PhaseBoldCheck.IsChecked = rule.Bold;
         PhaseAnimationCombo.SelectedItem = _phaseAnimationOptions.First(option => option.AnimationType == rule.AnimationType);
         PhaseAnimationIntervalBox.Text = rule.AnimationIntervalSeconds.ToString("0.##", CultureInfo.InvariantCulture);
+        PhaseBlinkVisibleSecondsBox.Text = rule.BlinkVisibleSeconds?.ToString("0.###", CultureInfo.InvariantCulture) ?? "";
+        PhaseBlinkHiddenSecondsBox.Text = rule.BlinkHiddenSeconds?.ToString("0.###", CultureInfo.InvariantCulture) ?? "";
         PhaseSceneOverrideCheck.IsChecked = rule.UseSceneOverride;
         PhaseHideDepartureCheck.IsChecked = rule.HideDeparture;
         PhaseSceneCombo.SelectedItem = _project.Scenes.FirstOrDefault(scene => scene.Id == rule.SceneId);
@@ -3079,6 +3137,8 @@ public partial class MainWindow : Window
         rule.AnimationType = (PhaseAnimationCombo.SelectedItem as AnimationOption)?.AnimationType ?? TileAnimationType.None;
         rule.AnimationIntervalSeconds = double.TryParse(PhaseAnimationIntervalBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var interval)
             ? Math.Clamp(interval, 0.2, 3600) : 1;
+        rule.BlinkVisibleSeconds = ParseBlinkDuration(PhaseBlinkVisibleSecondsBox.Text);
+        rule.BlinkHiddenSeconds = ParseBlinkDuration(PhaseBlinkHiddenSecondsBox.Text);
         rule.UseSceneOverride = PhaseSceneOverrideCheck.IsChecked == true;
         rule.HideDeparture = PhaseHideDepartureCheck.IsChecked == true;
         rule.SceneId = (PhaseSceneCombo.SelectedItem as BoardScene)?.Id ?? "";
@@ -3557,7 +3617,9 @@ public partial class MainWindow : Window
     private void RestoreHistory(HistoryEntry entry)
     {
         _timelineWindow?.Close();
+        var directory = _project.ProjectDirectory;
         _project = ProjectStore.Deserialize(entry.ProjectJson);
+        _project.ProjectDirectory = directory;
         _selectionStart = _selectionEnd = null;
         RefreshAll(_project.Scenes.FirstOrDefault(scene => scene.Id == entry.SelectedSceneId));
         UpdateHistoryButtons();
