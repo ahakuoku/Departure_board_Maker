@@ -659,7 +659,8 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var normalForegroundImagePath = TileImageResolver.ResolveForegroundPath(
             tile, _project, _clock.Current.TimeOfDay);
-        var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile, animationType,
+        var blinkStates = style.BlinkPresentation!;
+        var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(blinkStates, animationType,
             normalForegroundImagePath);
         var primary = CreateContentLayer(tile, _clock.Current.TimeOfDay, null, foregroundImagePath, style,
             ensureTextBlock: !_isEditing,
@@ -671,9 +672,9 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         layers.Children.Add(primary.Root);
         var secondaryForegrounds = new List<FrameworkElement>();
         var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
-                                BlinkStateAnimationService.HasCustomStates(tile);
+                                BlinkStateAnimationService.HasCustomStates(blinkStates);
         if (customBlinkStates && ForegroundImageContentService.CreateStandaloneImage(
-                tile.AnimationState2ForegroundImagePath, _project, tile) is { } secondForeground)
+                blinkStates.State2ForegroundImagePath, _project, tile) is { } secondForeground)
         {
             secondForeground.Opacity = 0;
             primary.Root.Children.Add(secondForeground);
@@ -849,7 +850,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var normalForegroundPath = TileImageResolver.ResolveForegroundPath(tile, _project, currentTime);
         var foregroundPath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(
-            tile, animationType, normalForegroundPath);
+            style.BlinkPresentation!, animationType, normalForegroundPath);
         var foregroundReplacement = ForegroundImageContentService.CreateReplacementFactory(
             _project, tile, currentTime, foregroundPath,
             !string.Equals(foregroundPath, normalForegroundPath, StringComparison.OrdinalIgnoreCase));
@@ -1045,7 +1046,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
             }
             var backgroundImagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, now);
             var animationType = style.AnimationOverride ?? tile.AnimationType;
-            var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile,
+            var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(style.BlinkPresentation!,
                 animationType, TileImageResolver.ResolveForegroundPath(tile, _project, now));
             if (!string.Equals(visual.BackgroundImagePath, backgroundImagePath, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(visual.ForegroundImagePath, foregroundImagePath, StringComparison.OrdinalIgnoreCase))
@@ -1059,7 +1060,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
                 refreshTiles.Add(tile);
                 continue;
             }
-            if ((styleChanged || textChanged && BlinkStateAnimationService.HasCustomStates(tile)) &&
+            if ((styleChanged || textChanged && BlinkStateAnimationService.HasCustomStates(style.BlinkPresentation!)) &&
                 animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
             {
                 refreshTiles.Add(tile);
@@ -1359,12 +1360,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         TextAlignmentCombo.SelectedItem = _textAlignmentOptions.First(option =>
             option.Alignment == (tile?.TextAlignment ?? TileTextAlignment.Center));
         ContinueAnimationAcrossFramesCheck.IsChecked = tile?.ContinueAnimationAcrossFrames ?? false;
-        AnimationState1TextColorBox.Text = tile?.AnimationState1TextColor ?? "";
-        AnimationState1BackgroundColorBox.Text = tile?.AnimationState1BackgroundColor ?? "";
-        AnimationState1ForegroundImagePathBox.Text = DisplayAssetPath(tile?.AnimationState1ForegroundImagePath);
-        AnimationState2TextColorBox.Text = tile?.AnimationState2TextColor ?? "";
-        AnimationState2BackgroundColorBox.Text = tile?.AnimationState2BackgroundColor ?? "";
-        AnimationState2ForegroundImagePathBox.Text = DisplayAssetPath(tile?.AnimationState2ForegroundImagePath);
+        LoadBlinkPresentationEditor(tile, selectedRun);
     }
 
     private void ApplyCellProperties_Click(object sender, RoutedEventArgs e) =>
@@ -1401,6 +1397,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         {
             run.ValueTemplates.Clear();
             run.ValuePresentations.Clear();
+            run.ValueBlinkPresentations.Clear();
         }
         run.DepartureOffset = int.TryParse(DepartureOffsetBox.Text, out var offset) ? Math.Max(0, offset) : 0;
         run.ValueTemplates ??= [];
@@ -1522,12 +1519,17 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         tile.ScrollSpeed = double.TryParse(ScrollSpeedBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var scrollSpeed) ? scrollSpeed : 60;
         tile.TextAlignment = (TextAlignmentCombo.SelectedItem as TextAlignmentOption)?.Alignment ?? TileTextAlignment.Center;
         tile.ContinueAnimationAcrossFrames = ContinueAnimationAcrossFramesCheck.IsChecked == true;
-        tile.AnimationState1TextColor = NormalizeOptionalColor(AnimationState1TextColorBox.Text);
-        tile.AnimationState1BackgroundColor = NormalizeOptionalColor(AnimationState1BackgroundColorBox.Text);
-        tile.AnimationState1ForegroundImagePath = EmptyToNull(AnimationState1ForegroundImagePathBox.Text);
-        tile.AnimationState2TextColor = NormalizeOptionalColor(AnimationState2TextColorBox.Text);
-        tile.AnimationState2BackgroundColor = NormalizeOptionalColor(AnimationState2BackgroundColorBox.Text);
-        tile.AnimationState2ForegroundImagePath = EmptyToNull(AnimationState2ForegroundImagePathBox.Text);
+        SaveBlinkPresentationEditor(tile, run);
+        if (isTemplateBatch && ApplyPartBlinkPresentationCheck.IsChecked == true &&
+            GetEditedBlinkValue(run) is { Length: > 0 } blinkValue)
+        {
+            var states = ReadBlinkPresentationEditor();
+            run.ValueBlinkPresentations[blinkValue] = states;
+            if (applyScope == TemplateApplyScope.SameDisplayAllCells)
+                ProjectStore.ApplyBlinkPresentationToMatchingCells(frame, run, blinkValue, states);
+            else
+                ProjectStore.ApplyBlinkPresentationToAllValues(_project, run, _clock.Current.TimeOfDay, states);
+        }
         tile.AnimationIntervalSeconds = TileAnimationEngine.GetIntervalSeconds(tile);
         tile.ScrollSpeed = TileAnimationEngine.GetScrollSpeed(tile);
         if (applyScope == TemplateApplyScope.CellAllFrames && CurrentScene is { } scene)
@@ -1545,6 +1547,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         TextRunList.Items.Refresh();
         LoadTextRunEditor(run);
         ProjectPathService.ResolvePaths(_project);
+        LoadBlinkPresentationEditor(tile, run);
         RenderCurrentScene();
     }
 
@@ -1695,12 +1698,77 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         target.Select(start + opening.Length, length);
     }
 
-    private void TextRunList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private (BoardTextRun? Run, TileContentSource Source, int Offset, string? Value) _blinkEditorTarget;
+    private BlinkStatePresentation? _loadedBlinkPresentation;
+
+    private void LoadBlinkPresentationEditor(BoardTile? tile, BoardTextRun? run)
+    {
+        var source = run?.ContentSource ?? TileContentSource.StaticText;
+        var value = run is not null && ProjectStore.UsesValueSpecificTemplate(source)
+            ? TileContentResolver.GetTemplateKey(run, _project, _clock.Current.TimeOfDay) : null;
+        _blinkEditorTarget = (run, source, run?.DepartureOffset ?? 0, value);
+        var states = tile is null ? new BlinkStatePresentation() : BlinkStateAnimationService.GetCellPresentation(tile);
+        var hasTemplate = false;
+        if (!string.IsNullOrEmpty(value) && run!.ValueBlinkPresentations.TryGetValue(value, out var template) &&
+            template is not null)
+        {
+            states = template;
+            hasTemplate = true;
+        }
+        BlinkTemplateValueText.Text = value switch
+        {
+            null => "セル共通の設定",
+            "" => "現在の値が空のため、状態別テンプレートを保存できません。",
+            _ => $"編集する値  {value}" + (hasTemplate ? "" : "（セル共通の設定を使用中）")
+        };
+        AnimationState1TextColorBox.Text = states.State1TextColor;
+        AnimationState1BackgroundColorBox.Text = states.State1BackgroundColor;
+        AnimationState1ForegroundImagePathBox.Text = DisplayAssetPath(states.State1ForegroundImagePath);
+        AnimationState2TextColorBox.Text = states.State2TextColor;
+        AnimationState2BackgroundColorBox.Text = states.State2BackgroundColor;
+        AnimationState2ForegroundImagePathBox.Text = DisplayAssetPath(states.State2ForegroundImagePath);
+        _loadedBlinkPresentation = ReadBlinkPresentationEditor();
+    }
+
+    private BlinkStatePresentation ReadBlinkPresentationEditor() => new(
+        NormalizeOptionalColor(AnimationState1TextColorBox.Text),
+        NormalizeOptionalColor(AnimationState1BackgroundColorBox.Text),
+        EmptyToNull(AnimationState1ForegroundImagePathBox.Text),
+        NormalizeOptionalColor(AnimationState2TextColorBox.Text),
+        NormalizeOptionalColor(AnimationState2BackgroundColorBox.Text),
+        EmptyToNull(AnimationState2ForegroundImagePathBox.Text));
+
+    private void SaveBlinkPresentationEditor(BoardTile tile, BoardTextRun run)
+    {
+        var states = ReadBlinkPresentationEditor();
+        if (states == _loadedBlinkPresentation) return;
+        if (ProjectStore.UsesValueSpecificTemplate(run.ContentSource))
+        {
+            if (GetEditedBlinkValue(run) is { Length: > 0 } value)
+                run.ValueBlinkPresentations[value] = states;
+            return;
+        }
+        if (_blinkEditorTarget.Value is not null) return;
+
+        tile.AnimationState1TextColor = states.State1TextColor;
+        tile.AnimationState1BackgroundColor = states.State1BackgroundColor;
+        tile.AnimationState1ForegroundImagePath = states.State1ForegroundImagePath;
+        tile.AnimationState2TextColor = states.State2TextColor;
+        tile.AnimationState2BackgroundColor = states.State2BackgroundColor;
+        tile.AnimationState2ForegroundImagePath = states.State2ForegroundImagePath;
+    }
+
+    private string? GetEditedBlinkValue(BoardTextRun run) =>
+        ReferenceEquals(_blinkEditorTarget.Run, run) && _blinkEditorTarget.Source == run.ContentSource &&
+        _blinkEditorTarget.Offset == run.DepartureOffset ? _blinkEditorTarget.Value : null;
+
+    private void TextRunList_SelectionChanged(object sender, RoutedEventArgs e)
     {
         var run = TextRunList.SelectedItem as BoardTextRun;
         LoadTextRunEditor(run);
         var tile = _selectionStart is null ? null : FindTileContaining(CurrentFrame, _selectionStart.Value);
         LoadImageEditor(tile, run);
+        LoadBlinkPresentationEditor(tile, run);
     }
 
     private void AddTextRun_Click(object sender, RoutedEventArgs e)
@@ -2382,15 +2450,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         var imported = (_project.FilterByPlatforms
             ? _oudia.GetDeparturesAllDirections(diagram, StationCombo.SelectedIndex, includePassing: true)
             : _oudia.GetDepartures(diagram, StationCombo.SelectedIndex, direction, includePassing: true)).ToList();
-        foreach (var departure in imported)
-        {
-            var old = previous.FirstOrDefault(item => !string.IsNullOrWhiteSpace(departure.SourceKey) &&
-                                                      item.SourceKey == departure.SourceKey)
-                      ?? previous.FirstOrDefault(item => item.TrainNumber == departure.TrainNumber &&
-                          item.DepartureTime == departure.DepartureTime && item.IsPassing == departure.IsPassing);
-            if (old is null) continue;
-            CopyDepartureEdits(old, departure);
-        }
+        OudiaDepartureEdits.Restore(imported, previous);
         _project.Departures = imported;
         _project.StationName = StationCombo.SelectedItem as string ?? _project.StationName;
         var board = _project.Scenes.FirstOrDefault(scene => scene.IsDepartureBoard);
@@ -2417,23 +2477,6 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         StationNameBox.Text = _project.StationName;
         _selectionStart = _selectionEnd = null;
         RefreshAll(board);
-    }
-
-    private static void CopyDepartureEdits(Departure source, Departure target)
-    {
-        target.DepartureTime = source.DepartureTime;
-        target.ArrivalTime = source.ArrivalTime;
-        target.TrainNumber = source.TrainNumber;
-        target.TrainName = source.TrainName;
-        target.TrainNameNumber = source.TrainNameNumber;
-        target.Destination = source.Destination;
-        target.Platform = source.Platform;
-        target.Type = source.Type;
-        target.DelayMinutes = source.DelayMinutes;
-        target.DelaySeconds = source.EffectiveDelaySeconds;
-        target.FormationCars = source.FormationCars;
-        target.Remarks = source.Remarks;
-        target.IsPassing = source.IsPassing;
     }
 
     private void ApplyDepartureDisplaySettings_Click(object sender, RoutedEventArgs e)

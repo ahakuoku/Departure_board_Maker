@@ -6,7 +6,7 @@ public sealed record EffectiveTileStyle(string TextColor, string BackgroundColor
     TileAnimationType? AnimationOverride = null, double AnimationIntervalSeconds = 1,
     double? BlinkVisibleSeconds = null, double? BlinkHiddenSeconds = null,
     string? AnimationPhaseId = null, Departure? AnimationDeparture = null,
-    ScopedPhaseBlinks? ScopedBlinks = null);
+    ScopedPhaseBlinks? ScopedBlinks = null, BlinkStatePresentation? BlinkPresentation = null);
 
 public sealed record PhaseBlinkRun(int Index, Departure Departure, DeparturePhaseRule Phase);
 
@@ -42,6 +42,7 @@ public static class TileStyleResolver
             string.IsNullOrWhiteSpace(rule.BackgroundColor) ? fallback.BackgroundColor : rule.BackgroundColor,
             Math.Max(6, fallback.FontSize * Math.Clamp(rule.FontSizeMultiplier, 0.25, 4)),
             rule.Bold);
+        styled = styled with { BlinkPresentation = BlinkStateAnimationService.ResolvePresentation(tile, project, currentTime) };
         var phase = departure is null ? null : DeparturePhaseEngine.GetActivePhase(project, departure, currentTime);
         var firstBlinkRun = tile.TextRuns.FirstOrDefault(run => UsesPhaseBlink(run.ContentSource));
         if (firstBlinkRun is null)

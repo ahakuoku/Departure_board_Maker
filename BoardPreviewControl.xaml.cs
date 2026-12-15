@@ -350,7 +350,8 @@ private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var backgroundImagePath = TileImageResolver.ResolveBackgroundPath(tile, _project!, currentTime);
         var normalForegroundImagePath = TileImageResolver.ResolveForegroundPath(tile, _project!, currentTime);
-        var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile, animationType,
+        var blinkStates = style.BlinkPresentation!;
+        var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(blinkStates, animationType,
             normalForegroundImagePath);
         var primary = CreateContentLayer(tile, currentTime, null,
             foregroundImagePath, style, true,
@@ -361,9 +362,9 @@ private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
         layers.Children.Add(primary.Root);
         var secondaryForegrounds = new List<FrameworkElement>();
         var customBlinkStates = animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
-                                BlinkStateAnimationService.HasCustomStates(tile);
+                                BlinkStateAnimationService.HasCustomStates(blinkStates);
         if (customBlinkStates && ForegroundImageContentService.CreateStandaloneImage(
-                tile.AnimationState2ForegroundImagePath, _project!, tile) is { } secondForeground)
+                blinkStates.State2ForegroundImagePath, _project!, tile) is { } secondForeground)
         {
             secondForeground.Opacity = 0;
             primary.Root.Children.Add(secondForeground);
@@ -522,7 +523,7 @@ private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
         var animationType = style.AnimationOverride ?? tile.AnimationType;
         var normalForegroundPath = TileImageResolver.ResolveForegroundPath(tile, _project!, currentTime);
         var foregroundPath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(
-            tile, animationType, normalForegroundPath);
+            style.BlinkPresentation!, animationType, normalForegroundPath);
         var foregroundReplacement = ForegroundImageContentService.CreateReplacementFactory(
             _project!, tile, currentTime, foregroundPath,
             !string.Equals(foregroundPath, normalForegroundPath, StringComparison.OrdinalIgnoreCase));
@@ -584,7 +585,7 @@ private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
             var animationType = style.AnimationOverride ?? tile.AnimationType;
             var animationInterval = style.AnimationOverride is not null ? style.AnimationIntervalSeconds : TileAnimationEngine.GetIntervalSeconds(tile);
             var backgroundImagePath = TileImageResolver.ResolveBackgroundPath(tile, _project, currentTime);
-            var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(tile, animationType,
+            var foregroundImagePath = BlinkStateAnimationService.GetPrimaryForegroundImagePath(style.BlinkPresentation!, animationType,
                 TileImageResolver.ResolveForegroundPath(tile, _project, currentTime));
             if (!string.Equals(visual.BackgroundImagePath, backgroundImagePath, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(visual.ForegroundImagePath, foregroundImagePath, StringComparison.OrdinalIgnoreCase))
@@ -597,7 +598,7 @@ private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
                 refreshTiles.Add(tile);
                 continue;
             }
-            if ((styleChanged || textChanged && BlinkStateAnimationService.HasCustomStates(tile)) &&
+            if ((styleChanged || textChanged && BlinkStateAnimationService.HasCustomStates(style.BlinkPresentation!)) &&
                 animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete)
             {
                 refreshTiles.Add(tile);
@@ -834,6 +835,11 @@ private void Render(TimeSpan simulationTime, TimeSpan displayControlTime,
                 hash.Add(run.Prefix); hash.Add(run.Suffix); hash.Add(run.FontFamily); hash.Add(run.FontSize); hash.Add(run.TextColor); hash.Add(run.Bold);
                 hash.Add(run.CharacterSpacing); hash.Add(run.VerticalCharacterSpacing); hash.Add(run.CharacterSpacingOverrides);
                 hash.Add(run.BaselineOffset);
+                foreach (var entry in run.ValueBlinkPresentations.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                {
+                    hash.Add(entry.Key);
+                    hash.Add(entry.Value);
+                }
                 hash.Add(ProjectStore.ResolveTextPresentation(run, project, currentTime));
             }
         }

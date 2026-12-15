@@ -143,6 +143,7 @@ public static class ProjectStore
         foreach (var run in tile.TextRuns)
         {
             run.ValueTemplates ??= [];
+            run.ValueBlinkPresentations ??= [];
             run.ValuePresentations ??= [];
             run.FontSize = Math.Max(6, run.FontSize);
             if (string.IsNullOrWhiteSpace(run.FontFamily)) run.FontFamily = "Yu Gothic UI";
@@ -310,6 +311,26 @@ public static class ProjectStore
             changed++;
         }
         return changed;
+    }
+
+    public static void ApplyBlinkPresentationToMatchingCells(BoardFrame frame, BoardTextRun source,
+        string value, BlinkStatePresentation presentation)
+    {
+        foreach (var tile in frame.Tiles)
+        {
+            Normalize(tile);
+            foreach (var run in tile.TextRuns.Where(run => run.ContentSource == source.ContentSource))
+                run.ValueBlinkPresentations[value] = presentation with { };
+        }
+    }
+
+    public static void ApplyBlinkPresentationToAllValues(BoardProject project, BoardTextRun run,
+        TimeSpan currentTime, BlinkStatePresentation presentation)
+    {
+        var values = TileContentResolver.GetAllTemplateKeys(run, project, currentTime)
+            .Concat(run.ValueBlinkPresentations.Keys).Where(value => value.Length > 0).Distinct().ToList();
+        foreach (var value in values)
+            run.ValueBlinkPresentations[value] = presentation with { };
     }
 
     public static int ApplyTileToAllFrames(BoardScene scene, BoardFrame sourceFrame, BoardTile sourceTile)

@@ -239,9 +239,11 @@ public static class FrameSequenceEngine
 
     private static bool HasResolvedContent(BoardTile tile, BoardProject? project, TimeSpan currentTime)
     {
+        var blinkStates = project is null ? BlinkStateAnimationService.GetCellPresentation(tile) :
+            BlinkStateAnimationService.ResolvePresentation(tile, project, currentTime);
         if (!string.IsNullOrWhiteSpace(tile.AlternateText) || !string.IsNullOrWhiteSpace(tile.AlternateImagePath) ||
-            !string.IsNullOrWhiteSpace(tile.AnimationState1ForegroundImagePath) ||
-            !string.IsNullOrWhiteSpace(tile.AnimationState2ForegroundImagePath))
+            !string.IsNullOrWhiteSpace(blinkStates.State1ForegroundImagePath) ||
+            !string.IsNullOrWhiteSpace(blinkStates.State2ForegroundImagePath))
             return true;
 
         if (project is null)

@@ -24,6 +24,11 @@ public static class ProjectPathService
             {
                 foreach (var key in paths.Keys.ToList()) paths[key] = Resolve(paths[key], directory);
             }
+            else if (child is IDictionary<string, BlinkStatePresentation> blinkPresentations)
+            {
+                foreach (var presentation in blinkPresentations.Values)
+                    if (presentation is not null) Visit(presentation, directory);
+            }
             else if (child is System.Collections.IEnumerable items && child is not string)
             {
                 foreach (var item in items)

@@ -55,6 +55,7 @@ internal static class Program
         ValidatePathsBlinkAndMonospacedSpacing();
         ValidateLedPixelAlignmentAndForegroundReplacement();
         ValidateBlinkStateStyles();
+        ValidateValueSpecificBlinkPresentation();
         ValidatePhaseBlinkAcrossDisplayFrames();
         ValidatePhaseBlinkWithMarquee();
         ValidateMixedDeparturePhaseBlink();
@@ -112,6 +113,58 @@ internal static class Program
                 ["--hardware-rendering"], true))
             throw new InvalidOperationException("リモート操作環境の描画方式を正しく判定できませんでした。");
         Console.WriteLine("OK: Chromeリモートデスクトップ接続中だけソフトウェア描画");
+    }
+
+    private static void ValidateValueSpecificBlinkPresentation()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"departure-board-maker-blink-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var run = new BoardTextRun { ContentSource = TileContentSource.Destination };
+            var tile = new BoardTile
+            {
+                AnimationType = TileAnimationType.BlinkDiscrete, TextRuns = [run],
+                AnimationState1TextColor = "#FF0000FF"
+            };
+            run.ValueBlinkPresentations["東京"] = new BlinkStatePresentation(
+                "#FFFF0000", "#FF111111", "tokyo-1.png", "#FF00FF00", "#FF222222", "tokyo-2.png");
+            run.ValueBlinkPresentations["新宿"] = new BlinkStatePresentation();
+            var neighboringRun = new BoardTextRun { ContentSource = TileContentSource.Destination };
+            var frame = new BoardFrame { Tiles = [tile, new BoardTile { Column = 1, TextRuns = [neighboringRun] }] };
+            var project = new BoardProject
+            {
+                ProjectDirectory = directory, Scenes = [new BoardScene { Frames = [frame] }],
+                Departures = [
+                    new Departure { DepartureTime = TimeSpan.FromHours(10), Destination = "東京" },
+                    new Departure { DepartureTime = TimeSpan.FromHours(11), Destination = "新宿" },
+                    new Departure { DepartureTime = TimeSpan.FromHours(12), Destination = "品川" }
+                ]
+            };
+            ProjectStore.ApplyBlinkPresentationToMatchingCells(frame, run, "東京",
+                run.ValueBlinkPresentations["東京"]);
+            if (neighboringRun.ValueBlinkPresentations.Count != 1 ||
+                !neighboringRun.ValueBlinkPresentations.ContainsKey("東京"))
+                throw new InvalidOperationException("点滅テンプレートの一括適用が別の値に波及しました。");
+
+            var path = Path.Combine(directory, "board.dbs");
+            ProjectStore.SaveAsync(path, project).GetAwaiter().GetResult();
+            if (!File.ReadAllText(path).Contains("\"State2ForegroundImagePath\": \"tokyo-2.png\"", StringComparison.Ordinal))
+                throw new InvalidOperationException("点滅テンプレートの画像が相対パスで保存されません。");
+            var restored = ProjectStore.LoadAsync(path).GetAwaiter().GetResult();
+            var restoredTile = restored.Scenes[0].Frames[0].Tiles[0];
+            var tokyo = TileStyleResolver.Resolve(restoredTile, restored, TimeSpan.FromMinutes(599));
+            var shinjuku = TileStyleResolver.Resolve(restoredTile, restored, TimeSpan.FromMinutes(659));
+            var shinagawa = TileStyleResolver.Resolve(restoredTile, restored, TimeSpan.FromMinutes(719));
+            if (tokyo.BlinkPresentation != new BlinkStatePresentation(
+                    "#FFFF0000", "#FF111111", Path.Combine(directory, "tokyo-1.png"),
+                    "#FF00FF00", "#FF222222", Path.Combine(directory, "tokyo-2.png")) ||
+                shinjuku.BlinkPresentation != new BlinkStatePresentation() ||
+                shinagawa.BlinkPresentation?.State1TextColor != "#FF0000FF")
+                throw new InvalidOperationException("行先別の点滅テンプレート、空の設定、または既存設定を復元できません。");
+        }
+        finally { Directory.Delete(directory, true); }
+        Console.WriteLine("OK: 値別の点滅テンプレート、状態画像の相対パス、旧設定との互換");
     }
 
     private static void ValidatePhaseBlinkAcrossDisplayFrames()

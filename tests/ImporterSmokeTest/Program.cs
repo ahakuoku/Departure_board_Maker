@@ -1,12 +1,58 @@
 using DepartureBoardMaker.Models;
 using DepartureBoardMaker.Services;
 
-if (args.Length != 2)
+if (args.Length is < 2 or > 3)
     throw new ArgumentException("sample.oud2 と sample2.oud2 のパスを指定してください。");
 
 var importer = new OudiaSecondV2Importer();
 var large = await importer.ImportAsync(args[0]);
 var small = await importer.ImportAsync(args[1]);
+
+var coincidentTime = new TimeSpan(7, 59, 55);
+var down = new Departure
+{
+    SourceKey = "down", DepartureTime = coincidentTime, Type = "準急", Destination = "大谷",
+    Platform = "2", PlatformStationIndex = 8, PlatformTrackIndex = 1
+};
+Departure FreshUp() => new()
+{
+    SourceKey = "up", DepartureTime = coincidentTime, Type = "急行", Destination = "今宿芝居町",
+    Platform = "3", PlatformStationIndex = 8, PlatformTrackIndex = 2
+};
+var savedDown = new Departure
+{
+    SourceKey = "down", DepartureTime = coincidentTime, Type = "準急", Destination = "大谷",
+    Platform = "2", FormationCars = 8
+};
+var up = FreshUp();
+OudiaDepartureEdits.Restore([down, up], [savedDown]);
+Assert(up.Platform == "3" && up.FormationCars == 0 && down.FormationCars == 8,
+    "無番号・同時刻の別列車へ編集内容を引き継がない");
+var savedDuplicate = new Departure
+{
+    SourceKey = "up", DepartureTime = coincidentTime, Type = "準急", Destination = "大谷",
+    Platform = "2", Remarks = "備考を保持"
+};
+up = FreshUp();
+OudiaDepartureEdits.Restore([down, up], [savedDown, savedDuplicate]);
+Assert(up.Platform == "3" && up.Destination == "今宿芝居町" && up.Remarks == "備考を保持",
+    "旧版で複製された表示を原ダイヤへ戻し、備考を保持する");
+
+if (args.Length == 3)
+{
+    var fixture = await ProjectStore.LoadAsync(args[2]);
+    var source = await importer.ImportAsync(fixture.OudiaFilePath);
+    var station = source.Stations.Select((item, index) => (item, index))
+        .First(pair => pair.item.Name == fixture.OudiaStationName).index;
+    var imported = source.GetDeparturesAllDirections(fixture.OudiaDiagramName, station, includePassing: true);
+    OudiaDepartureEdits.Restore(imported, fixture.Departures);
+    fixture.Departures = imported.ToList();
+    var atTime = DepartureDisplayService.GetVisibleDepartures(fixture)
+        .Where(train => train.DepartureTime == coincidentTime).ToList();
+    Assert(atTime.Count == 1 && atTime[0].Destination == "大谷" && atTime[0].Platform == "2",
+        "大角7:59:55は指定番線1・2の下り準急だけ出る");
+    Console.WriteLine("OK: okado_down.dbs 大角7:59:55発は準急大谷行き1本");
+}
 
 Assert(large.FileType == "OuDiaSecond.1.17", "sample.oud2 のFileType");
 Assert(large.Stations.Count == 93, "sample.oud2 の駅数");

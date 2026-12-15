@@ -43,41 +43,66 @@ public static class BlinkStateAnimationService
         Seek(clock, elapsed, animation.Duration.TimeSpan.TotalSeconds);
     }
 
-    public static bool HasCustomStates(BoardTile tile) =>
-        !string.IsNullOrWhiteSpace(tile.AnimationState1TextColor) ||
-        !string.IsNullOrWhiteSpace(tile.AnimationState1BackgroundColor) ||
-        !string.IsNullOrWhiteSpace(tile.AnimationState1ForegroundImagePath) ||
-        !string.IsNullOrWhiteSpace(tile.AnimationState2TextColor) ||
-        !string.IsNullOrWhiteSpace(tile.AnimationState2BackgroundColor) ||
-        !string.IsNullOrWhiteSpace(tile.AnimationState2ForegroundImagePath);
+    public static BlinkStatePresentation GetCellPresentation(BoardTile tile) => new(
+        tile.AnimationState1TextColor, tile.AnimationState1BackgroundColor, tile.AnimationState1ForegroundImagePath,
+        tile.AnimationState2TextColor, tile.AnimationState2BackgroundColor, tile.AnimationState2ForegroundImagePath);
 
-    public static string? GetPrimaryForegroundImagePath(BoardTile tile, TileAnimationType animationType,
+    public static BlinkStatePresentation ResolvePresentation(BoardTile tile, BoardProject project, TimeSpan currentTime)
+    {
+        foreach (var run in tile.TextRuns)
+        {
+            if (!ProjectStore.UsesValueSpecificTemplate(run.ContentSource) ||
+                run.ValueBlinkPresentations is not { Count: > 0 } presentations)
+                continue;
+            var key = TileContentResolver.GetTemplateKey(run, project, currentTime);
+            if (key.Length > 0 && presentations.TryGetValue(key, out var presentation) &&
+                presentation is not null)
+                return presentation;
+        }
+        return GetCellPresentation(tile);
+    }
+
+    public static bool HasCustomStates(BlinkStatePresentation states) =>
+        !string.IsNullOrWhiteSpace(states.State1TextColor) ||
+        !string.IsNullOrWhiteSpace(states.State1BackgroundColor) ||
+        !string.IsNullOrWhiteSpace(states.State1ForegroundImagePath) ||
+        !string.IsNullOrWhiteSpace(states.State2TextColor) ||
+        !string.IsNullOrWhiteSpace(states.State2BackgroundColor) ||
+        !string.IsNullOrWhiteSpace(states.State2ForegroundImagePath);
+
+    public static bool HasCustomStates(BoardTile tile) => HasCustomStates(GetCellPresentation(tile));
+
+    public static string? GetPrimaryForegroundImagePath(BlinkStatePresentation states, TileAnimationType animationType,
         string? normalPath) => animationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
-                              !string.IsNullOrWhiteSpace(tile.AnimationState1ForegroundImagePath)
-        ? tile.AnimationState1ForegroundImagePath
+                              !string.IsNullOrWhiteSpace(states.State1ForegroundImagePath)
+        ? states.State1ForegroundImagePath
         : normalPath;
+
+    public static string? GetPrimaryForegroundImagePath(BoardTile tile, TileAnimationType animationType, string? normalPath) =>
+        GetPrimaryForegroundImagePath(GetCellPresentation(tile), animationType, normalPath);
 
     public static void Apply(BoardTile tile, EffectiveTileStyle style, TextBlock? text,
         Border background, IReadOnlyList<FrameworkElement> primaryForegrounds,
         IReadOnlyList<FrameworkElement> secondaryForegrounds, double intervalSeconds,
         bool discrete, double elapsedSeconds)
     {
+        var states = style.BlinkPresentation ?? GetCellPresentation(tile);
         var interval = Math.Clamp(intervalSeconds, 0.2, 3600);
         var timingTile = BlinkTimingService.ResolveTile(tile, style);
         if (text is not null)
         {
-            if (!string.IsNullOrWhiteSpace(tile.AnimationState1TextColor) ||
-                !string.IsNullOrWhiteSpace(tile.AnimationState2TextColor))
+            if (!string.IsNullOrWhiteSpace(states.State1TextColor) ||
+                !string.IsNullOrWhiteSpace(states.State2TextColor))
             {
-                var first = ParseColor(tile.AnimationState1TextColor, ParseColor(style.TextColor, Colors.Orange));
-                var second = ParseColor(tile.AnimationState2TextColor, Colors.Transparent);
+                var first = ParseColor(states.State1TextColor, ParseColor(style.TextColor, Colors.Orange));
+                var second = ParseColor(states.State2TextColor, Colors.Transparent);
                 var brush = new SolidColorBrush(first);
                 ApplySharedTextBrush(text, brush);
                 AnimateColor(brush, first, second, interval, discrete, elapsedSeconds, timingTile);
                 // 前面画像は文字runの代替としてTextBlock内に置かれる。文字色だけを
                 // アニメーションする場合でも、2状態画像は従来どおり相互に切り替える。
-                if (!string.IsNullOrWhiteSpace(tile.AnimationState1ForegroundImagePath) ||
-                    !string.IsNullOrWhiteSpace(tile.AnimationState2ForegroundImagePath))
+                if (!string.IsNullOrWhiteSpace(states.State1ForegroundImagePath) ||
+                    !string.IsNullOrWhiteSpace(states.State2ForegroundImagePath))
                     foreach (var image in GetInlineImages(text))
                         AnimateOpacity(image, 1, 0, interval, discrete, elapsedSeconds, timingTile);
             }
@@ -87,12 +112,12 @@ public static class BlinkStateAnimationService
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(tile.AnimationState1BackgroundColor) ||
-            !string.IsNullOrWhiteSpace(tile.AnimationState2BackgroundColor))
+        if (!string.IsNullOrWhiteSpace(states.State1BackgroundColor) ||
+            !string.IsNullOrWhiteSpace(states.State2BackgroundColor))
         {
             var fallback = ParseColor(style.BackgroundColor, Colors.Black);
-            var first = ParseColor(tile.AnimationState1BackgroundColor, fallback);
-            var second = ParseColor(tile.AnimationState2BackgroundColor, fallback);
+            var first = ParseColor(states.State1BackgroundColor, fallback);
+            var second = ParseColor(states.State2BackgroundColor, fallback);
             var brush = new SolidColorBrush(first);
             background.Background = brush;
             AnimateColor(brush, first, second, interval, discrete, elapsedSeconds, timingTile);

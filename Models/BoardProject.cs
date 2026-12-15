@@ -253,6 +253,10 @@ public sealed class BoardTile
     public List<BoardTextRun> TextRuns { get; set; } = [];
 }
 
+public sealed record BlinkStatePresentation(
+    string State1TextColor = "", string State1BackgroundColor = "", string? State1ForegroundImagePath = null,
+    string State2TextColor = "", string State2BackgroundColor = "", string? State2ForegroundImagePath = null);
+
 public sealed class BoardTextRun
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -261,6 +265,7 @@ public sealed class BoardTextRun
     public bool UseCustomText { get; set; }
     /// <summary>OuDiaの元の値ごとに保存する表示テンプレート。Textは旧形式の共通テンプレート兼既定値。</summary>
     public Dictionary<string, string> ValueTemplates { get; set; } = [];
+    public Dictionary<string, BlinkStatePresentation> ValueBlinkPresentations { get; set; } = [];
     /// <summary>OuDiaの元の値ごとに保存する文字書式。別の種別・行先へ書式を漏らさない。</summary>
     public Dictionary<string, BoardTextPresentation> ValuePresentations { get; set; } = [];
     public bool BreakBefore { get; set; }
