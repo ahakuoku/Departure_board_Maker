@@ -598,7 +598,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         foreach (var run in tile.TextRuns)
         {
             hash.Add(run.BreakBefore);
-            hash.Add(TileContentResolver.Resolve(run, _project, currentTime));
+            hash.Add(TileContentResolver.Resolve(run, _project, currentTime, tile.BlankLeadingHourZeroInTimeGlyphImages));
             hash.Add(ProjectStore.ResolveTextPresentation(run, _project, currentTime));
         }
         return hash.ToHashCode();
@@ -684,7 +684,7 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
             ? style.AnimationIntervalSeconds
             : TileAnimationEngine.GetIntervalSeconds(tile);
         var animationElapsed = TileAnimationEngine.GetElapsedSeconds(tile, frame, _project,
-            _clock.Current.TimeOfDay, _displayControlClock.Current.TimeOfDay);
+            _clock.Current.TimeOfDay, _displayControlClock.Current.TimeOfDay, style);
         border.ClipToBounds = _isEditing;
         var hasInlineAnimation = TextInlineService.HasAnimatedInline(primary.Text);
         Image? ledRaster = null;
@@ -733,14 +733,14 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
                 case TileAnimationType.Blink:
                     if (customBlinkStates)
                         BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
-                            primary.ForegroundVisuals, secondaryForegrounds, animationInterval, false, animationElapsed);
+                            primary.ForegroundVisuals, secondaryForegrounds, animationInterval, false, animationElapsed, _project);
                     else
                         StartBlink(primary.Root, animationInterval, animationElapsed, BlinkTimingService.ResolveTile(tile, style));
                     break;
                 case TileAnimationType.BlinkDiscrete:
                     if (customBlinkStates)
                         BlinkStateAnimationService.Apply(tile, style, primary.Text, background,
-                            primary.ForegroundVisuals, secondaryForegrounds, animationInterval, true, animationElapsed);
+                            primary.ForegroundVisuals, secondaryForegrounds, animationInterval, true, animationElapsed, _project);
                     else
                         StartDiscreteBlink(primary.Root, animationInterval, animationElapsed, BlinkTimingService.ResolveTile(tile, style));
                     break;
@@ -1023,7 +1023,8 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         foreach (var tile in _previewTileVisuals.Keys.ToList())
         {
             if (!_previewTileVisuals.TryGetValue(tile, out var visual)) continue;
-            var text = string.Concat(tile.TextRuns.Select(run => TileContentResolver.Resolve(run, _project, now)));
+            var text = string.Concat(tile.TextRuns.Select(run =>
+                TileContentResolver.Resolve(run, _project, now, tile.BlankLeadingHourZeroInTimeGlyphImages)));
             var textChanged = !Equals(visual.Text.Tag, text);
             var style = TileStyleResolver.Resolve(tile, _project, now);
             var styleChanged = visual.Style != style;

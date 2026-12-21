@@ -56,6 +56,8 @@ internal static class Program
         ValidateLedPixelAlignmentAndForegroundReplacement();
         ValidateBlinkStateStyles();
         ValidateValueSpecificBlinkPresentation();
+        ValidateStateBlinkClockAcrossNormalFrames();
+        ValidateArrowBlinkDuringApproach();
         ValidatePhaseBlinkAcrossDisplayFrames();
         ValidatePhaseBlinkWithMarquee();
         ValidateMixedDeparturePhaseBlink();
@@ -167,6 +169,88 @@ internal static class Program
         Console.WriteLine("OK: 値別の点滅テンプレート、状態画像の相対パス、旧設定との互換");
     }
 
+    private static void ValidateArrowBlinkDuringApproach()
+    {
+        var time = TimeSpan.FromHours(8);
+        var phase = new DeparturePhaseRule { RelativeStartSeconds = -60, AnimationType = TileAnimationType.None };
+        var departure = new Departure { DepartureTime = time.Add(TimeSpan.FromSeconds(30)), Platform = "1" };
+        var project = new BoardProject
+        {
+            Departures = [departure], DeparturePhaseRules = [phase], LeftArrowPlatforms = "1", RightArrowPlatforms = "2"
+        };
+        var frame = new BoardFrame { RequiredPhaseRuleId = phase.Id };
+        var normal = new BoardFrame();
+        foreach (var (source, track, arrow) in new[]
+        {
+            (TileContentSource.PlatformLeftArrow, "1", "←"),
+            (TileContentSource.PlatformRightArrow, "2", "→")
+        })
+        {
+            departure.Platform = track;
+            var run = new BoardTextRun { ContentSource = source };
+            run.ValueBlinkPresentations[track] = new BlinkStatePresentation(State2ForegroundImagePath: "arrow.png");
+            var tile = new BoardTile { AnimationType = TileAnimationType.BlinkDiscrete, TextRuns = [run] };
+            var style = TileStyleResolver.Resolve(tile, project, time);
+            var clock = TimeSpan.FromSeconds(17.5);
+            if (style.AnimationOverride is not null || style.BlinkPresentation?.State2ForegroundImagePath != "arrow.png" ||
+                TileContentResolver.Resolve(run, project, time) != arrow ||
+                TileAnimationEngine.GetElapsedSeconds(tile, normal, project, time, clock, style) != 17.5 ||
+                TileAnimationEngine.GetElapsedSeconds(tile, frame, project, time, clock, style) != 17.5)
+                throw new InvalidOperationException("接近表示中の番線矢印の点滅、またはフレーム間の位相が失われました。");
+            departure.Platform = track == "1" ? "2" : "1";
+            if (TileStyleResolver.Resolve(tile, project, time).BlinkPresentation?.State2ForegroundImagePath is not null)
+                throw new InvalidOperationException("反対番線でも状態別矢印が表示されます。");
+        }
+        Console.WriteLine("OK: 接近表示中の左右矢印とフレーム切替に依存しない点滅位相");
+    }
+
+    private static void ValidateStateBlinkClockAcrossNormalFrames()
+    {
+        BoardTile MakeTile(string text) => new()
+        {
+            AnimationType = TileAnimationType.BlinkDiscrete,
+            BlinkVisibleSeconds = 1, BlinkHiddenSeconds = 1,
+            AnimationState1BackgroundColor = "#FFFF0000",
+            AnimationState2BackgroundColor = "#FF0000FF",
+            TextRuns = [new BoardTextRun { Text = text }]
+        };
+        var first = MakeTile("日本語");
+        var second = MakeTile("English");
+        var scene = new BoardScene
+        {
+            Frames = [new BoardFrame { DurationSeconds = 1, Tiles = [first] },
+                new BoardFrame { DurationSeconds = 1, Tiles = [second] }]
+        };
+        var project = new BoardProject { Scenes = [scene], Rows = 1, Columns = 1 };
+        var preview = new BoardPreviewControl();
+        preview.ShowBoard(project, scene, TimeSpan.Zero, TimeSpan.FromSeconds(0.1));
+        var visuals = (System.Collections.IDictionary)typeof(BoardPreviewControl)
+            .GetField("_tileVisuals", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(preview)!;
+        SolidColorBrush Background(BoardTile tile)
+        {
+            var visual = visuals[tile]!;
+            return (SolidColorBrush)((Border)visual.GetType().GetProperty("Background")!.GetValue(visual)!).Background;
+        }
+        var before = Background(first);
+        if (before.Color != Colors.Red)
+            throw new InvalidOperationException("状態別点滅の最初の色を表示できません。");
+
+        // 切替時に別の経過時刻を渡しても、描画側で同じ時計を引き継ぐ。
+        preview.ShowBoard(project, scene, TimeSpan.Zero, TimeSpan.FromSeconds(1.1), checkLayout: false);
+        WaitForDispatcherCondition(() => visuals.Contains(second), TimeSpan.FromSeconds(2),
+            "状態別点滅の確認用フレームに切り替わりません。");
+        var after = Background(second);
+        if (after.Color != before.Color)
+            throw new InvalidOperationException($"フレーム切替時に状態別点滅の色が飛びました: 切替前 {before.Color}、切替後 {after.Color}");
+        var initialColor = after.Color;
+        WaitForDispatcherCondition(() => after.Color != initialColor, TimeSpan.FromSeconds(2),
+            "フレーム切替後に状態別点滅が進行しません。");
+        if (after.Color != before.Color)
+            throw new InvalidOperationException("切替前後の状態別点滅が同じ時計で進行していません。");
+        Console.WriteLine("OK: 表示内容が変わるフレーム切替でも状態別点滅の時計が継続");
+    }
+
     private static void ValidatePhaseBlinkAcrossDisplayFrames()
     {
         foreach (var animation in new[] { TileAnimationType.BlinkDiscrete, TileAnimationType.Blink })
@@ -196,10 +280,19 @@ internal static class Program
             var simulation = TimeSpan.FromHours(10) - TimeSpan.FromSeconds(30);
             var preview = new BoardPreviewControl();
             preview.ShowBoard(project, scene, simulation, TimeSpan.FromSeconds(0.1));
-            preview.ShowBoard(project, scene, simulation, TimeSpan.FromSeconds(0.8), checkLayout: false);
             var visuals = (System.Collections.IDictionary)typeof(BoardPreviewControl)
                 .GetField("_tileVisuals", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .GetValue(preview)!;
+            UIElement? previousText = null;
+            if (custom)
+            {
+                var firstVisual = visuals[firstTile]!;
+                var firstText = (UIElement)firstVisual.GetType().GetProperty("Text")!.GetValue(firstVisual)!;
+                previousText = firstText;
+                WaitForDispatcherCondition(() => firstText.Opacity < 0.4, TimeSpan.FromSeconds(2),
+                    "運行フェーズの状態別点滅が消灯側へ進みません。");
+            }
+            preview.ShowBoard(project, scene, simulation, TimeSpan.FromSeconds(0.8), checkLayout: false);
             WaitForDispatcherCondition(() => visuals.Contains(secondTile), TimeSpan.FromSeconds(2),
                 "点滅確認用の表示フレームへ切り替わりません。");
             var frame = new DispatcherFrame();
@@ -208,7 +301,13 @@ internal static class Program
             Dispatcher.PushFrame(frame);
             var visual = visuals[secondTile]!;
             var target = (UIElement)visual.GetType().GetProperty(custom ? "Text" : "Root")!.GetValue(visual)!;
-            if (target.Opacity >= 0.7)
+            if (custom)
+            {
+                var prior = (UIElement)previousText!;
+                if (Math.Abs(target.Opacity - prior.Opacity) >= 0.01)
+                    throw new InvalidOperationException($"点滅の時計が一致しません: {animation}, 旧={prior.Opacity}, 新={target.Opacity}");
+            }
+            else if (target.Opacity >= 0.7)
                 throw new InvalidOperationException($"フレーム切替で運行フェーズの点滅が先頭へ戻りました: {animation}, 状態別={custom}, opacity={target.Opacity}");
             var elapsed = TileAnimationEngine.GetElapsedSeconds(secondTile, second, project, simulation,
                 TimeSpan.FromSeconds(0.8));
@@ -1176,6 +1275,13 @@ internal static class Program
                 tile.BlankLeadingHourZeroInTimeGlyphImages = blankLeadingZero;
                 var departureTime = new TimeSpan(hour, 25, 0);
                 project.Departures[0].DepartureTime = departureTime;
+                var displayTime = departureTime - TimeSpan.FromMinutes(1);
+                var expectedText = blankLeadingZero && hour < 10 ? $" {hour}:25" : $"{hour:00}:25";
+                var textBlock = new TextBlock();
+                var shown = TextInlineService.Populate(textBlock, tile, project, displayTime,
+                    TileStyleResolver.Resolve(tile, project, displayTime));
+                if (shown != expectedText)
+                    throw new InvalidOperationException($"通常文字の時の十の位が正しく処理されません: {hour:00}:25");
                 if (!TimeGlyphImageService.TryResolve(tile, project, departureTime - TimeSpan.FromMinutes(1),
                         out _, out var glyphs) || glyphs.Count != 5 ||
                     glyphs[0].IsBlank != (blankLeadingZero && hour < 10) ||

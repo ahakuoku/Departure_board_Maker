@@ -5,9 +5,13 @@ namespace DepartureBoardMaker.Services;
 public static class TileAnimationEngine
 {
     public static double GetElapsedSeconds(BoardTile tile, BoardFrame frame, BoardProject project,
-        TimeSpan simulationTime, TimeSpan displayControlTime) =>
+        TimeSpan simulationTime, TimeSpan displayControlTime, EffectiveTileStyle? style = null) =>
         DeparturePhaseAnimationService.GetElapsedSeconds(tile, project, simulationTime, displayControlTime) ??
-        GetFrameElapsedSeconds(tile, frame, displayControlTime);
+        (style is not null &&
+         (style.AnimationOverride ?? tile.AnimationType) is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete &&
+         style.BlinkPresentation is { } states && BlinkStateAnimationService.HasCustomStates(states)
+            ? displayControlTime.TotalSeconds
+            : GetFrameElapsedSeconds(tile, frame, displayControlTime));
 
     public static double GetFrameElapsedSeconds(BoardTile tile, BoardFrame frame, TimeSpan displayControlTime) =>
         tile.ContinueAnimationAcrossFrames ? displayControlTime.TotalSeconds :

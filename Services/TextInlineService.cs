@@ -30,7 +30,7 @@ public static class TextInlineService
         var lineHeight = 1d;
         foreach (var (run, runIndex) in tile.TextRuns.Select((run, index) => (run, index)))
         {
-            var value = TileContentResolver.Resolve(run, project, currentTime);
+            var value = TileContentResolver.Resolve(run, project, currentTime, tile.BlankLeadingHourZeroInTimeGlyphImages);
             contentSignature.Add(value);
             var presentation = ProjectStore.ResolveTextPresentation(run, project, currentTime);
             if (presentation.BreakBefore && block.Inlines.Count > 0)

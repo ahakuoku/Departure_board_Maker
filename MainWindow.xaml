@@ -352,7 +352,7 @@
                 <Button Click="ClearForegroundImage_Click" Padding="8,3" Margin="6,0,0,0">画像を解除</Button>
               </StackPanel>
               <CheckBox x:Name="TimeGlyphImagesCheck" Content="時刻を0～9とコロンの前面画像で表示" Foreground="White" Margin="0,9,0,3"/>
-              <CheckBox x:Name="BlankLeadingHourZeroCheck" Content="時の十の位の0を空白にする" Foreground="White" Margin="0,0,0,3"/>
+              <CheckBox x:Name="BlankLeadingHourZeroCheck" Content="時の十の位の0を空白にする（文字・画像）" Foreground="White" Margin="0,0,0,3"/>
               <TextBlock x:Name="TimeGlyphImagesSummary" Foreground="#AAAAAA" TextWrapping="Wrap" Margin="0,0,0,4"/>
               <StackPanel Orientation="Horizontal">
                 <Button Click="BrowseTimeGlyphImages_Click" Padding="8,3">0～9・コロン画像を選択</Button>

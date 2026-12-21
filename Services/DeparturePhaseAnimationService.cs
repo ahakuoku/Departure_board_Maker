@@ -49,5 +49,18 @@ public static class DeparturePhaseAnimationService
         }
     }
 
-    private sealed record PhaseClock(DeparturePhaseRule Phase, double StartSeconds);
+    internal static object? GetSession(BoardProject project, EffectiveTileStyle style)
+    {
+        if (style.AnimationOverride is not (TileAnimationType.Blink or TileAnimationType.BlinkDiscrete) ||
+            style.AnimationDeparture is not { } departure || !Clocks.TryGetValue(project, out var clocks))
+            return null;
+        lock (clocks)
+            return clocks.TryGetValue(departure, out var clock) ? clock : null;
+    }
+
+    private sealed class PhaseClock(DeparturePhaseRule phase, double startSeconds)
+    {
+        public DeparturePhaseRule Phase { get; } = phase;
+        public double StartSeconds { get; } = startSeconds;
+    }
 }

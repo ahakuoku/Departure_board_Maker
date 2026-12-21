@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -9,6 +10,8 @@ namespace DepartureBoardMaker.Services;
 
 public static class BlinkStateAnimationService
 {
+    private static readonly ConditionalWeakTable<BoardProject, BlinkStateClockPool> StateClocks = new();
+
     internal static void ApplyScoped(BoardTile tile, BoardProject project, PhaseBlinkRun target,
         Inline? first, TimeSpan displayControlTime)
     {
@@ -49,6 +52,10 @@ public static class BlinkStateAnimationService
 
     public static BlinkStatePresentation ResolvePresentation(BoardTile tile, BoardProject project, TimeSpan currentTime)
     {
+        if (TileStyleResolver.IsPlatformArrowTile(tile) &&
+            tile.TextRuns.All(run => TileContentResolver.Resolve(run, project, currentTime).Length == 0))
+            return new BlinkStatePresentation();
+
         foreach (var run in tile.TextRuns)
         {
             if (!ProjectStore.UsesValueSpecificTemplate(run.ContentSource) ||
@@ -84,11 +91,15 @@ public static class BlinkStateAnimationService
     public static void Apply(BoardTile tile, EffectiveTileStyle style, TextBlock? text,
         Border background, IReadOnlyList<FrameworkElement> primaryForegrounds,
         IReadOnlyList<FrameworkElement> secondaryForegrounds, double intervalSeconds,
-        bool discrete, double elapsedSeconds)
+        bool discrete, double elapsedSeconds, BoardProject? project = null)
     {
         var states = style.BlinkPresentation ?? GetCellPresentation(tile);
         var interval = Math.Clamp(intervalSeconds, 0.2, 3600);
         var timingTile = BlinkTimingService.ResolveTile(tile, style);
+        var cycle = project is null
+            ? new BlinkStateClockPool.Cycle(timingTile, interval, discrete, elapsedSeconds)
+            : StateClocks.GetOrCreateValue(project).GetCycle(timingTile, interval, discrete, elapsedSeconds,
+                DeparturePhaseAnimationService.GetSession(project, style));
         if (text is not null)
         {
             if (!string.IsNullOrWhiteSpace(states.State1TextColor) ||
@@ -98,17 +109,17 @@ public static class BlinkStateAnimationService
                 var second = ParseColor(states.State2TextColor, Colors.Transparent);
                 var brush = new SolidColorBrush(first);
                 ApplySharedTextBrush(text, brush);
-                AnimateColor(brush, first, second, interval, discrete, elapsedSeconds, timingTile);
+                ApplyColor(brush, cycle.Color(first, second), first);
                 // 前面画像は文字runの代替としてTextBlock内に置かれる。文字色だけを
                 // アニメーションする場合でも、2状態画像は従来どおり相互に切り替える。
                 if (!string.IsNullOrWhiteSpace(states.State1ForegroundImagePath) ||
                     !string.IsNullOrWhiteSpace(states.State2ForegroundImagePath))
                     foreach (var image in GetInlineImages(text))
-                        AnimateOpacity(image, 1, 0, interval, discrete, elapsedSeconds, timingTile);
+                        ApplyOpacity(image, cycle.Opacity(1, 0), 1);
             }
             else
             {
-                AnimateOpacity(text, 1, 0, interval, discrete, elapsedSeconds, timingTile);
+                ApplyOpacity(text, cycle.Opacity(1, 0), 1);
             }
         }
 
@@ -120,13 +131,26 @@ public static class BlinkStateAnimationService
             var second = ParseColor(states.State2BackgroundColor, fallback);
             var brush = new SolidColorBrush(first);
             background.Background = brush;
-            AnimateColor(brush, first, second, interval, discrete, elapsedSeconds, timingTile);
+            ApplyColor(brush, cycle.Color(first, second), first);
         }
 
         foreach (var foreground in primaryForegrounds)
-            AnimateOpacity(foreground, 1, 0, interval, discrete, elapsedSeconds, timingTile);
+            ApplyOpacity(foreground, cycle.Opacity(1, 0), 1);
         foreach (var foreground in secondaryForegrounds)
-            AnimateOpacity(foreground, 0, 1, interval, discrete, elapsedSeconds, timingTile);
+            ApplyOpacity(foreground, cycle.Opacity(0, 1), 0);
+    }
+
+    private static void ApplyColor(SolidColorBrush brush, AnimationClock clock, Color initial)
+    {
+        // 新しい描画要素の初回合成にも、時計が示す状態を渡す。
+        brush.Color = (Color)clock.GetCurrentValue(initial, initial);
+        brush.ApplyAnimationClock(SolidColorBrush.ColorProperty, clock);
+    }
+
+    private static void ApplyOpacity(UIElement element, AnimationClock clock, double initial)
+    {
+        element.Opacity = (double)clock.GetCurrentValue(initial, initial);
+        element.ApplyAnimationClock(UIElement.OpacityProperty, clock);
     }
 
     private static void ApplySharedTextBrush(TextBlock block, Brush brush)
@@ -148,69 +172,6 @@ public static class BlinkStateAnimationService
         if (inline is InlineUIContainer { Child: TextBlock childBlock }) childBlock.Foreground = brush;
     }
 
-    private static void AnimateColor(SolidColorBrush brush, Color first, Color second,
-        double interval, bool discrete, double elapsed, BoardTile tile)
-    {
-        AnimationTimeline animation;
-        double cycleSeconds;
-        if (discrete)
-        {
-            var cycle = TimeSpan.FromSeconds(interval * 2);
-            var frames = new ColorAnimationUsingKeyFrames
-                { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
-            frames.KeyFrames.Add(new DiscreteColorKeyFrame(first, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            frames.KeyFrames.Add(new DiscreteColorKeyFrame(second, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(interval))));
-            frames.KeyFrames.Add(new DiscreteColorKeyFrame(second, KeyTime.FromTimeSpan(cycle)));
-            animation = frames;
-            cycleSeconds = cycle.TotalSeconds;
-        }
-        else
-        {
-            animation = new ColorAnimation(first, second, TimeSpan.FromSeconds(interval / 2))
-                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
-            cycleSeconds = interval;
-        }
-        if (BlinkTimingService.HasCustomTiming(tile))
-        {
-            animation = BlinkTimingService.CreateColor(tile, interval, discrete, first, second);
-            cycleSeconds = animation.Duration.TimeSpan.TotalSeconds;
-        }
-        var clock = (AnimationClock)animation.CreateClock(true);
-        brush.ApplyAnimationClock(SolidColorBrush.ColorProperty, clock);
-        Seek(clock, elapsed, cycleSeconds);
-    }
-
-    private static void AnimateOpacity(UIElement element, double first, double second,
-        double interval, bool discrete, double elapsed, BoardTile tile)
-    {
-        AnimationTimeline animation;
-        double cycleSeconds;
-        if (discrete)
-        {
-            var cycle = TimeSpan.FromSeconds(interval * 2);
-            var frames = new DoubleAnimationUsingKeyFrames
-                { Duration = cycle, RepeatBehavior = RepeatBehavior.Forever };
-            frames.KeyFrames.Add(new DiscreteDoubleKeyFrame(first, KeyTime.FromTimeSpan(TimeSpan.Zero)));
-            frames.KeyFrames.Add(new DiscreteDoubleKeyFrame(second, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(interval))));
-            frames.KeyFrames.Add(new DiscreteDoubleKeyFrame(second, KeyTime.FromTimeSpan(cycle)));
-            animation = frames;
-            cycleSeconds = cycle.TotalSeconds;
-        }
-        else
-        {
-            animation = new DoubleAnimation(first, second, TimeSpan.FromSeconds(interval / 2))
-                { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
-            cycleSeconds = interval;
-        }
-        if (BlinkTimingService.HasCustomTiming(tile))
-        {
-            animation = BlinkTimingService.CreateOpacity(tile, interval, discrete, first, second);
-            cycleSeconds = animation.Duration.TimeSpan.TotalSeconds;
-        }
-        var clock = (AnimationClock)animation.CreateClock(true);
-        element.ApplyAnimationClock(UIElement.OpacityProperty, clock);
-        Seek(clock, elapsed, cycleSeconds);
-    }
 
     private static void Seek(AnimationClock clock, double elapsed, double cycleSeconds)
     {

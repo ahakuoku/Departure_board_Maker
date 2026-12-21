@@ -44,6 +44,9 @@ public static class TileStyleResolver
             rule.Bold);
         styled = styled with { BlinkPresentation = BlinkStateAnimationService.ResolvePresentation(tile, project, currentTime) };
         var phase = departure is null ? null : DeparturePhaseEngine.GetActivePhase(project, departure, currentTime);
+        // 接近表示だけを指定したフェーズでは、番線矢印のセル固有の点滅を継続する。
+        if (phase?.AnimationType == TileAnimationType.None && IsPlatformArrowTile(tile))
+            return ApplyPhase(styled, phase, departure) with { AnimationOverride = null };
         var firstBlinkRun = tile.TextRuns.FirstOrDefault(run => UsesPhaseBlink(run.ContentSource));
         if (firstBlinkRun is null)
             return phase?.AnimationType is TileAnimationType.Blink or TileAnimationType.BlinkDiscrete
@@ -107,6 +110,9 @@ public static class TileStyleResolver
         TileContentSource.DelayOrDepartureTime or TileContentSource.DeparturePhase or
         TileContentSource.FormationCars or TileContentSource.Remarks or TileContentSource.PlatformLeftArrow or
         TileContentSource.PlatformRightArrow;
+
+    internal static bool IsPlatformArrowTile(BoardTile tile) => tile.TextRuns.Count > 0 &&
+        tile.TextRuns.All(run => run.ContentSource is TileContentSource.PlatformLeftArrow or TileContentSource.PlatformRightArrow);
 
     private static bool UsesPhaseBlink(TileContentSource source) =>
         source != TileContentSource.Remarks && UsesDeparture(source);

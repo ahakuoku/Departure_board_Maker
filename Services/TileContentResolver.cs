@@ -8,12 +8,13 @@ public static class TileContentResolver
         => ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, run.Prefix, run.Suffix,
             departures, currentTime, "", "", null, run.UseCustomText, run.ValueTemplates);
 
-    public static string Resolve(BoardTextRun run, BoardProject project, TimeSpan currentTime)
+    public static string Resolve(BoardTextRun run, BoardProject project, TimeSpan currentTime,
+        bool blankLeadingHourZero = false)
     {
         var presentation = ProjectStore.ResolveTextPresentation(run, project, currentTime);
         return ResolveCore(run.ContentSource, run.Text, run.DepartureOffset, presentation.Prefix, presentation.Suffix,
             project.Departures, currentTime, project.StationName, project.NoticeText, project, run.UseCustomText,
-            run.ValueTemplates);
+            run.ValueTemplates, blankLeadingHourZero);
     }
 
     public static string Resolve(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime)
@@ -21,17 +22,18 @@ public static class TileContentResolver
 
     public static string Resolve(BoardTile tile, BoardProject project, TimeSpan currentTime) =>
         ResolveCore(tile.ContentSource, tile.Text, tile.DepartureOffset, tile.Prefix, tile.Suffix,
-            project.Departures, currentTime, project.StationName, project.NoticeText, project, false, null);
+            project.Departures, currentTime, project.StationName, project.NoticeText, project, false, null,
+            tile.BlankLeadingHourZeroInTimeGlyphImages);
 
     private static string ResolveCore(BoardTile tile, IReadOnlyList<Departure> departures, TimeSpan currentTime,
         string stationName, string noticeText)
         => ResolveCore(tile.ContentSource, tile.Text, tile.DepartureOffset, tile.Prefix, tile.Suffix,
-            departures, currentTime, stationName, noticeText, null, false, null);
+            departures, currentTime, stationName, noticeText, null, false, null, tile.BlankLeadingHourZeroInTimeGlyphImages);
 
     private static string ResolveCore(TileContentSource contentSource, string? text, int departureOffset,
         string prefix, string suffix, IReadOnlyList<Departure> departures, TimeSpan currentTime,
         string stationName, string noticeText, BoardProject? project, bool useCustomText,
-        IReadOnlyDictionary<string, string>? valueTemplates)
+        IReadOnlyDictionary<string, string>? valueTemplates, bool blankLeadingHourZero = false)
     {
         var projectValue = contentSource switch
         {
@@ -46,7 +48,9 @@ public static class TileContentResolver
             // 動的項目の元本文が空なら、表示テンプレートや前後置文字だけを残さない。
             // StaticText は入力文字列自体が本文なので、文字が入力されていれば通常どおり表示する。
             if (projectValue.Length == 0) return "";
-            var projectBody = Customize(projectValue, projectValue, contentSource, text, useCustomText, valueTemplates);
+            var displayed = blankLeadingHourZero && contentSource == TileContentSource.CurrentTime
+                ? BlankHourTens(projectValue) : projectValue;
+            var projectBody = Customize(displayed, projectValue, contentSource, text, useCustomText, valueTemplates);
             return projectBody.Length == 0 ? "" : prefix + projectBody + suffix;
         }
 
@@ -95,9 +99,14 @@ public static class TileContentResolver
             ? ""
             : prefix;
         var effectiveSuffix = contentSource == TileContentSource.Platform && project?.ShowPlatformSuffix == false ? "" : suffix;
+        if (blankLeadingHourZero && (contentSource == TileContentSource.DepartureTime ||
+            contentSource == TileContentSource.DelayOrDepartureTime && !IsDisplayDelay(project, departure)))
+            value = BlankHourTens(value);
         var departureBody = Customize(value, templateKey, contentSource, text, useCustomText, valueTemplates);
         return departureBody.Length == 0 ? "" : effectivePrefix + departureBody + effectiveSuffix;
     }
+
+    private static string BlankHourTens(string clock) => clock.StartsWith('0') ? " " + clock[1..] : clock;
 
     private static string Customize(string value, string templateKey, TileContentSource source, string? text,
         bool useCustomText, IReadOnlyDictionary<string, string>? valueTemplates)
