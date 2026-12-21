@@ -3446,23 +3446,23 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         if (_project.DeparturePhaseRules.Count == 0)
             _project.DeparturePhaseRules.AddRange(CreateDefaultPhaseRules());
         while (_project.Rows < 6) { _project.Rows++; _project.RowHeights.Add(76); }
-        while (_project.Columns < 5) { _project.Columns++; _project.ColumnWidths.Add(150); }
+        while (_project.Columns < 4) { _project.Columns++; _project.ColumnWidths.Add(150); }
         var heights = new[] { 72d, 40d, 76d, 76d, 76d, 58d };
-        var widths = new[] { 105d, 140d, 300d, 100d, 155d };
+        var widths = new[] { 140d, 105d, 300d, 155d };
         for (var index = 0; index < heights.Length; index++) _project.RowHeights[index] = heights[index];
         for (var index = 0; index < widths.Length; index++) _project.ColumnWidths[index] = widths[index];
         scene.Tiles.Clear();
         scene.Tiles.Add(new BoardTile
         {
-            Row = 0, Column = 0, ColumnSpan = 4, ContentSource = TileContentSource.StationName,
+            Row = 0, Column = 0, ColumnSpan = 3, ContentSource = TileContentSource.StationName,
             Suffix = " 発車案内", FontSize = 34, TextColor = "#FFFFFFFF", BackgroundColor = "#FF102030"
         });
         scene.Tiles.Add(new BoardTile
         {
-            Row = 0, Column = 4, ContentSource = TileContentSource.CurrentTime,
+            Row = 0, Column = 3, ContentSource = TileContentSource.CurrentTime,
             FontSize = 28, TextColor = "#FF70FF70", BackgroundColor = "#FF102030"
         });
-        var headers = new[] { "時刻", "種別", "行先", "番線", "運行状況" };
+        var headers = new[] { "種別", "時刻", "行先", "番線" };
         for (var column = 0; column < headers.Length; column++)
             scene.Tiles.Add(new BoardTile
             {
@@ -3472,19 +3472,14 @@ private void Render(BoardScene? scene, bool preserveUnchangedTiles = false, Hash
         for (var departureIndex = 0; departureIndex < 3; departureIndex++)
         {
             var row = departureIndex + 2;
-            scene.Tiles.Add(new BoardTile { Row = row, Column = 0, ContentSource = TileContentSource.DepartureTime, DepartureOffset = departureIndex, FontSize = 28 });
-            scene.Tiles.Add(new BoardTile { Row = row, Column = 1, ContentSource = TileContentSource.TrainType, DepartureOffset = departureIndex, FontSize = 23 });
+            scene.Tiles.Add(new BoardTile { Row = row, Column = 0, ContentSource = TileContentSource.TrainType, DepartureOffset = departureIndex, FontSize = 23 });
+            scene.Tiles.Add(new BoardTile { Row = row, Column = 1, ContentSource = TileContentSource.DepartureTime, DepartureOffset = departureIndex, FontSize = 28 });
             scene.Tiles.Add(new BoardTile { Row = row, Column = 2, ContentSource = TileContentSource.Destination, DepartureOffset = departureIndex, FontSize = 28 });
             scene.Tiles.Add(new BoardTile { Row = row, Column = 3, ContentSource = TileContentSource.Platform, DepartureOffset = departureIndex, Suffix = "番線", FontSize = 22 });
-            scene.Tiles.Add(new BoardTile
-            {
-                Row = row, Column = 4, ContentSource = TileContentSource.DeparturePhase, DepartureOffset = departureIndex,
-                FontSize = 20, TextColor = "#FF70FF70"
-            });
         }
         scene.Tiles.Add(new BoardTile
         {
-            Row = 5, Column = 0, ColumnSpan = 5, ContentSource = TileContentSource.Notice,
+            Row = 5, Column = 0, ColumnSpan = 4, ContentSource = TileContentSource.Notice,
             FontSize = 22, TextColor = "#FFFFFF00", AnimationType = TileAnimationType.Marquee, ScrollSpeed = 55
         });
     }

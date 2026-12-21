@@ -65,6 +65,7 @@ internal static class Program
         ValidateMarqueeWaitDuration();
         ValidateUnchangedMarqueeIsRetainedAcrossOtherRowSwitch();
         ValidateInterruptedRowIsShiftedWithSameTileInstance();
+        ValidateStandardDepartureBoardTemplate();
         var timeline = new TimelineWindow(project, () => { }, () => { }) { Opacity = 0, ShowInTaskbar = false };
         var display = new DisplayWindow { Opacity = 0, ShowInTaskbar = false };
         var main = new MainWindow { Opacity = 0, ShowInTaskbar = false };
@@ -202,6 +203,34 @@ internal static class Program
                 throw new InvalidOperationException("反対番線でも状態別矢印が表示されます。");
         }
         Console.WriteLine("OK: 接近表示中の左右矢印とフレーム切替に依存しない点滅位相");
+    }
+
+    private static void ValidateStandardDepartureBoardTemplate()
+    {
+        var main = new MainWindow();
+        try
+        {
+            const System.Reflection.BindingFlags instancePrivate =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(MainWindow).GetMethod("CreateStandardTemplate_Click", instancePrivate)!
+                .Invoke(main, [main, new RoutedEventArgs()]);
+            var project = (BoardProject)typeof(MainWindow).GetField("_project", instancePrivate)!.GetValue(main)!;
+            var tiles = project.Scenes.Single(scene => scene.IsDepartureBoard).Frames.Single().Tiles;
+            if (project.Rows != 6 || project.Columns != 4 ||
+                !project.ColumnWidths.SequenceEqual(new double[] { 140, 105, 300, 155 }) ||
+                !tiles.Where(tile => tile.Row == 1).OrderBy(tile => tile.Column)
+                    .Select(tile => tile.TextRuns.Single().Text).SequenceEqual(new[] { "種別", "時刻", "行先", "番線" }) ||
+                tiles.Single(tile => tile.Row == 0 && tile.Column == 0).ColumnSpan != 3 ||
+                tiles.Single(tile => tile.Row == 5).ColumnSpan != 4)
+                throw new InvalidOperationException("標準発車標テンプレートの4列レイアウトが正しくありません。");
+            var timeRuns = tiles.Where(tile => tile.Row is >= 2 and <= 4 && tile.Column == 1)
+                .OrderBy(tile => tile.Row).Select(tile => tile.TextRuns.Single()).ToList();
+            if (timeRuns.Any(run => run.ContentSource != TileContentSource.DepartureTime) ||
+                !timeRuns.Select(run => run.DepartureOffset).SequenceEqual(new[] { 0, 1, 2 }))
+                throw new InvalidOperationException("標準発車標テンプレートの3本分の時刻欄が正しくありません。");
+        }
+        finally { main.Close(); }
+        Console.WriteLine("OK: 標準発車標の4列レイアウトと3本分の時刻欄");
     }
 
     private static void ValidateStateBlinkClockAcrossNormalFrames()
